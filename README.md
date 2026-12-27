@@ -24,6 +24,20 @@ bun install
 bun run tauri:dev
 ```
 
+## Local Emulator Stack (Slack, Linear, GitHub)
+
+Tota ships with a Docker Compose dev stack powered by [`brekkylab/backlot`](https://github.com/brekkylab/backlot) so you can develop and test Slack, Linear, and GitHub workflows locally without live workspace tokens or rate limits:
+
+```bash
+docker compose up -d
+```
+
+Default emulated endpoints:
+- **Backlot root:** `http://127.0.0.1:8000`
+- **Slack Web API:** `http://127.0.0.1:8000/slack/api`
+- **Linear GraphQL:** `http://127.0.0.1:8000/linear/graphql`
+- **GitHub API:** `http://127.0.0.1:8000/github`
+
 ## Production Bundle
 
 ```bash

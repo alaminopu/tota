@@ -168,6 +168,14 @@ async fn run_cmd(bin: &str, args: &[&str], cwd: &str) -> Option<String> {
 }
 
 pub async fn inspect_workspace(cwd: &str) -> WorkspaceSnapshot {
+    // Resolve to git repo root when inside a subfolder (e.g. src-tauri during tauri dev)
+    let resolved_path = run_cmd("git", &["rev-parse", "--show-toplevel"], cwd)
+        .await
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| cwd.to_string());
+    let cwd = resolved_path.as_str();
+
     let name = Path::new(cwd)
         .file_name()
         .and_then(|s| s.to_str())

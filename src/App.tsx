@@ -552,13 +552,11 @@ export default function App() {
             cmdRef.current?.focus();
           }}
         >
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Plus size={15} strokeWidth={2.2} color="var(--accent)" />
-            New coding or review task
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Plus size={16} strokeWidth={2.1} />
+            <span>New task</span>
           </span>
-          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: 11 }}>
-            ⌘K
-          </span>
+          <span className="compose-kbd">⌘K</span>
         </button>
 
         <nav className="nav-section">
