@@ -1,6 +1,8 @@
 pub mod engine;
 pub mod git;
 pub mod integrations;
+#[cfg(windows)]
+mod job;
 pub mod mcp;
 pub mod pi_config;
 pub mod routines;

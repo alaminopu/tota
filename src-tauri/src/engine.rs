@@ -594,6 +594,10 @@ impl Engine {
             .stderr(Stdio::piped());
         let child = cmd.spawn().map_err(|e| format!("Setup command failed to start: {e}"))?;
         let pid = child.id().unwrap_or(0);
+        #[cfg(windows)]
+        if let Some(h) = child.raw_handle() {
+            crate::job::hold(pid, h);
+        }
         self.pids.lock().unwrap().insert(id.into(), pid);
         let mut wait = std::pin::pin!(child.wait_with_output());
         let deadline = Instant::now() + Duration::from_secs(900);
@@ -621,6 +625,8 @@ impl Engine {
                 (false, String::new(), Some(End::Stopped(why)))
             }
         };
+        #[cfg(windows)]
+        crate::job::release(pid);
         self.finish_tool(id, &msg.id, ok, output);
         if !ok && end.is_none() {
             return Err("The setup command for this workspace failed. Fix it in Settings → Workspace, then retry.".into());
@@ -738,8 +744,12 @@ impl Engine {
             Err(e) => return End::Failed(e),
         };
         let pid = child.id().unwrap_or(0);
+        #[cfg(windows)]
+        if let Some(h) = child.raw_handle() {
+            crate::job::hold(pid, h);
+        }
         self.pids.lock().unwrap().insert(id.into(), pid);
-        let mut stdin = child.stdin.take().expect("piped");
+        let mut stdin = child.stdin.take();
         let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
         let mut stderr = child.stderr.take().expect("piped");
         let errors = tokio::spawn(async move {
@@ -785,8 +795,8 @@ impl Engine {
             })
             .unwrap_or_default()
         };
-        let _ = send(&mut stdin, json!({ "id": "start", "type": "prompt", "message": prompt })).await;
-        let _ = send(&mut stdin, json!({ "id": "state", "type": "get_state" })).await;
+        send(&mut stdin, json!({ "id": "start", "type": "prompt", "message": prompt })).await;
+        send(&mut stdin, json!({ "id": "state", "type": "get_state" })).await;
 
         let mut stopping: Option<Option<String>> = None;
         let mut deadline: Option<Instant> = None;
@@ -805,7 +815,7 @@ impl Engine {
                         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                         match w.handle(&v) {
                             Flow::Continue => {}
-                            Flow::Reply(reply) => { let _ = send(&mut stdin, reply).await; }
+                            Flow::Reply(reply) => send(&mut stdin, reply).await,
                             Flow::Integration(call, request) => {
                                 let (mcp, bridge, writes) = (self.mcp.clone(), bridge.clone(), r.mode == "code");
                                 let key = call.clone();
@@ -820,7 +830,7 @@ impl Engine {
                         if stopping.is_none() {
                             let cap = self.config().daily_cap_usd;
                             if cap > 0.0 && self.spent_today() >= cap && w.running {
-                                let _ = send(&mut stdin, json!({ "type": "abort" })).await;
+                                send(&mut stdin, json!({ "type": "abort" })).await;
                                 break End::Failed(format!("Stopped at today's ${cap:.2} spending limit. Raise it in Settings → Limits, then send a message to continue."));
                             }
                         }
@@ -841,12 +851,12 @@ impl Engine {
                 },
                 Some(reply) = bridged.recv() => {
                     if calls.remove(reply["id"].as_str().unwrap_or("")).is_some() {
-                        let _ = send(&mut stdin, reply).await;
+                        send(&mut stdin, reply).await;
                     }
                 }
                 cmd = rx.recv() => match cmd {
                     Some(Cmd::Steer(text)) => {
-                        let _ = send(&mut stdin, json!({ "id": "steer", "type": "prompt", "message": text, "streamingBehavior": "steer" })).await;
+                        send(&mut stdin, json!({ "id": "steer", "type": "prompt", "message": text, "streamingBehavior": "steer" })).await;
                         if !w.running && w.settle.is_some() {
                             w.settle = Some(Instant::now() + Duration::from_secs(5));
                         }
@@ -856,7 +866,7 @@ impl Engine {
                             held.push(reply);
                             if self.resume(id) {
                                 for reply in held.drain(..) {
-                                    let _ = send(&mut stdin, reply).await;
+                                    send(&mut stdin, reply).await;
                                 }
                             }
                         }
@@ -864,13 +874,13 @@ impl Engine {
                     Some(Cmd::Stop(why)) => {
                         // Release any pending question so pi can reach the abort.
                         let gates = self.get_run(id).map(|r| r.gates).unwrap_or_default();
-                        let _ = send(&mut stdin, json!({ "type": "abort" })).await;
+                        send(&mut stdin, json!({ "type": "abort" })).await;
                         let waiting = gates.into_iter().map(|g| json!(g.id)).chain(held.drain(..).map(|h| h["id"].clone())).chain(calls.drain().map(|(id, call)| {
                             call.abort();
                             json!(id)
                         }));
                         for gate in waiting {
-                            let _ = send(&mut stdin, json!({ "type": "extension_ui_response", "id": gate, "cancelled": true })).await;
+                            send(&mut stdin, json!({ "type": "extension_ui_response", "id": gate, "cancelled": true })).await;
                         }
                         stopping = Some(why);
                         deadline = Some(Instant::now() + Duration::from_secs(3));
@@ -880,7 +890,7 @@ impl Engine {
                 _ = tokio::time::sleep(SLOT_POLL), if !held.is_empty() => {
                     if self.resume(id) {
                         for reply in held.drain(..) {
-                            let _ = send(&mut stdin, reply).await;
+                            send(&mut stdin, reply).await;
                         }
                     }
                 }
@@ -902,6 +912,8 @@ impl Engine {
             let _ = child.kill().await;
         }
         self.pids.lock().unwrap().remove(id);
+        #[cfg(windows)]
+        crate::job::release(pid);
         end
     }
 
@@ -1373,9 +1385,18 @@ impl Worker<'_> {
     }
 }
 
-async fn send(stdin: &mut ChildStdin, v: Value) -> std::io::Result<()> {
-    stdin.write_all(format!("{v}\n").as_bytes()).await?;
-    stdin.flush().await
+/// Tell pi something. After a failed write pi is gone, and on Windows writing
+/// again would panic, so the pipe is closed and later messages are dropped.
+async fn send(stdin: &mut Option<ChildStdin>, v: Value) {
+    let Some(pipe) = stdin else { return };
+    let line = format!("{v}\n");
+    let sent = async {
+        pipe.write_all(line.as_bytes()).await?;
+        pipe.flush().await
+    };
+    if sent.await.is_err() {
+        *stdin = None;
+    }
 }
 
 /// Let `kill_tree` signal the whole worker, and stop it if we go away.
@@ -1426,6 +1447,9 @@ fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        if crate::job::kill(pid) {
+            return;
+        }
         let _ = std::process::Command::new("taskkill").creation_flags(0x0800_0000).args(["/F", "/T", "/PID", &pid.to_string()]).output();
     }
 }
