@@ -44,7 +44,7 @@ async fn an_app_runs_while_the_task_does() {
     // Someone else's server is left alone, and an app that fails says why.
     let theirs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = theirs.local_addr().unwrap().port();
-    let id = t.start(&tools(&[("serve", json!({ "op": "start", "command": APP, "port": taken })), ("serve", json!({ "op": "start", "command": "echo no such script; exit 3" }))]), "code").await;
+    let id = t.start(&tools(&[("serve", json!({ "op": "start", "command": APP, "port": taken })), ("serve", json!({ "op": "start", "command": "node -e \"console.log('no such script'); process.exit(3)\"" }))]), "code").await;
     let r = t.done(&id).await;
     let out = |n: usize| (tool(&r, "serve")[n].ok.unwrap(), tool(&r, "serve")[n].output.clone().unwrap());
     assert!(!out(0).0 && out(0).1.contains("already in use"), "{r:#?}");
@@ -54,7 +54,7 @@ async fn an_app_runs_while_the_task_does() {
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_leave_notes_for_the_next_one() {
     let Some(t) = setup("notes") else { return };
-    let ws = t.repo.display().to_string();
+    let ws = tota_lib::git::inspect(&t.repo.display().to_string()).await.path;
     let save = |args: Value| tools(&[("save_project_notes", args)]);
     let id = t.start(&save(json!({ "setup": "bun install", "check": "bun test" })), "code").await;
     assert_eq!(tool(&t.done(&id).await, "save_project_notes")[0].ok, Some(true));
