@@ -466,7 +466,6 @@ async fn ask_mode_cannot_write() {
     assert!(tool(&r, "git_read")[0].output.as_ref().unwrap().contains("+changed"));
 }
 
-<<<<<<< HEAD
 /// From a task to a merged pull request with nobody answering anything.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
@@ -546,7 +545,8 @@ async fn autopilot_carries_a_task_to_merge() {
     let r = t.until(&id, "hand back", |r| !r.autopilot).await;
     assert_eq!(r.status, Status::Review);
     assert!(r.pr.is_none());
-=======
+}
+
 /// Without the OS sandbox (as on Linux and Windows) a task switched to editing
 /// must still never touch the user's own folder.
 #[tokio::test(flavor = "multi_thread")]
@@ -566,7 +566,6 @@ async fn access_switched_without_a_sandbox_stays_in_the_copy() {
     let session = std::fs::read_to_string(r.session_file.unwrap()).unwrap();
     let head: Value = serde_json::from_str(session.lines().next().unwrap()).unwrap();
     assert_eq!(head["cwd"].as_str(), r.worktree.as_deref());
->>>>>>> feat/ask-edits
 }
 
 /// Every kind of task can be read-only or allowed to edit, and only ever edits its own copy.
