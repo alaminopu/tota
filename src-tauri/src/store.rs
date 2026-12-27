@@ -1,0 +1,474 @@
+//! Everything Tota keeps under `~/.tota`: config, secrets, one file per run,
+//! and an append-only log of decisions and outward actions.
+
+use crate::util::{home_dir, now_ms, write_atomic};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    pub version: u32,
+    pub active_workspace: String,
+    pub recent_workspaces: Vec<String>,
+    pub workspaces: BTreeMap<String, WorkspaceConfig>,
+    pub memory: Vec<MemoryRule>,
+    pub integration_mode: String,
+    pub emulator_url: String,
+    pub slack_channels: String,
+    pub linear_team: String,
+    pub github_draft_default: bool,
+    pub daily_cap_usd: f64,
+    pub max_steps_per_run: u32,
+    pub max_concurrent: usize,
+    pub max_routine_runs_per_day: u32,
+    pub plan_gate_sensitive: bool,
+    pub sensitive_paths: Vec<String>,
+    pub sandbox: bool,
+    pub notifications: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            version: 2,
+            active_workspace: String::new(),
+            recent_workspaces: vec![],
+            workspaces: BTreeMap::new(),
+            memory: vec![],
+            integration_mode: "live".into(),
+            emulator_url: "http://127.0.0.1:8000".into(),
+            slack_channels: String::new(),
+            linear_team: String::new(),
+            github_draft_default: true,
+            daily_cap_usd: 25.0,
+            max_steps_per_run: 80,
+            max_concurrent: 3,
+            max_routine_runs_per_day: 20,
+            plan_gate_sensitive: true,
+            sensitive_paths: ["**/auth/**", "**/migrations/**", ".github/workflows/**", ".env*"]
+                .map(String::from)
+                .to_vec(),
+            sandbox: true,
+            notifications: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkspaceConfig {
+    /// Shell command run in each new worktree, e.g. `bun install`.
+    pub setup_command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRule {
+    pub id: String,
+    pub rule: String,
+    /// Workspace path, or empty for every workspace.
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Trigger {
+    /// slack | linear | github | schedule
+    pub kind: String,
+    pub channel: String,
+    pub keyword: String,
+    pub label: String,
+    pub every_minutes: u32,
+    pub daily_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Routine {
+    pub id: String,
+    pub title: String,
+    pub enabled: bool,
+    pub workspace: String,
+    pub trigger: Trigger,
+    pub instruction: String,
+    pub mode: String,
+    pub created_at: u64,
+    pub last_fired_at: Option<u64>,
+    pub last_checked_at: Option<u64>,
+    pub last_error: Option<String>,
+    /// Events already handled. `None` until the first check, which records
+    /// what exists so that history does not start a flood of runs.
+    pub seen: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Secrets {
+    pub slack_token: String,
+    pub linear_api_key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Queued,
+    Running,
+    /// Paused on a question or approval.
+    Waiting,
+    /// Finished with changes that need a decision.
+    Review,
+    Done,
+    Stopped,
+    Error,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Message {
+    pub id: String,
+    /// user | assistant | tool | error | info
+    pub role: String,
+    pub text: String,
+    pub at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// Tools: `None` while running, then whether it succeeded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ok: Option<bool>,
+}
+
+/// Where a run came from, so results can be sent back there.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Source {
+    /// linear | slack | github
+    pub kind: String,
+    pub id: String,
+    pub label: String,
+    pub url: String,
+    pub channel: String,
+    pub ts: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gate {
+    pub id: String,
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PullRequest {
+    pub url: String,
+    pub number: u64,
+    pub state: String,
+    pub is_draft: bool,
+    /// pass | fail | pending | none
+    pub checks: String,
+    pub review: String,
+    pub checked_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub title: String,
+    pub mode: String,
+    pub workspace: String,
+    pub status: Status,
+    pub created_at: u64,
+    pub updated_at: u64,
+    #[serde(default)]
+    pub base_sha: Option<String>,
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default)]
+    pub session_file: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub plan_first: bool,
+    #[serde(default)]
+    pub include_uncommitted: bool,
+    /// Started from an outside message, so commands need approval.
+    #[serde(default)]
+    pub untrusted: bool,
+    #[serde(default)]
+    pub routine_id: Option<String>,
+    #[serde(default)]
+    pub source: Option<Source>,
+    #[serde(default)]
+    pub evidence: Option<Value>,
+    #[serde(default)]
+    pub pr: Option<PullRequest>,
+    /// applied | discarded | pr
+    #[serde(default)]
+    pub outcome: Option<String>,
+    /// Tree last applied or pushed. Work beyond it needs a new decision.
+    #[serde(default)]
+    pub settled_tree: Option<String>,
+    #[serde(default)]
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub steps: u32,
+    #[serde(default)]
+    pub files_changed: usize,
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+    #[serde(default)]
+    pub gates: Vec<Gate>,
+    #[serde(default)]
+    pub messages: Vec<Message>,
+}
+
+impl Run {
+    pub fn active(&self) -> bool {
+        matches!(self.status, Status::Queued | Status::Running | Status::Waiting)
+    }
+
+    /// List entry: the run without its transcript.
+    pub fn summary(&mut self) -> Run {
+        let messages = std::mem::take(&mut self.messages);
+        let copy = self.clone();
+        self.messages = messages;
+        copy
+    }
+
+    pub fn push(&mut self, role: &str, text: impl Into<String>) -> Message {
+        let m = Message {
+            id: format!("m{}-{}", now_ms(), self.messages.len()),
+            role: role.into(),
+            text: text.into(),
+            at: now_ms(),
+            ..Default::default()
+        };
+        self.messages.push(m.clone());
+        m
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEntry {
+    pub at: u64,
+    pub action: String,
+    pub detail: String,
+    #[serde(default)]
+    pub run_id: Option<String>,
+}
+
+pub struct Paths {
+    pub home: PathBuf,
+}
+
+impl Paths {
+    pub fn default_home() -> PathBuf {
+        std::env::var_os("TOTA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home_dir().join(".tota"))
+    }
+    pub fn config(&self) -> PathBuf {
+        self.home.join("state.json")
+    }
+    pub fn routines(&self) -> PathBuf {
+        self.home.join("routines.json")
+    }
+    pub fn secrets(&self) -> PathBuf {
+        self.home.join("secrets.json")
+    }
+    pub fn audit(&self) -> PathBuf {
+        self.home.join("audit.jsonl")
+    }
+    pub fn runs(&self) -> PathBuf {
+        self.home.join("runs")
+    }
+    pub fn run(&self, id: &str) -> PathBuf {
+        self.runs().join(format!("{id}.json"))
+    }
+    pub fn worktrees(&self) -> PathBuf {
+        self.home.join("worktrees")
+    }
+    pub fn worker(&self) -> PathBuf {
+        self.home.join("worker")
+    }
+}
+
+pub fn save<T: Serialize>(path: &Path, value: &T, private: bool) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    write_atomic(path, &json, private)
+}
+
+/// Read a JSON file. A damaged file is set aside, never silently overwritten.
+pub fn load<T: for<'a> Deserialize<'a>>(path: &Path) -> Option<T> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&raw) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("tota: {} is unreadable ({e}); keeping a copy", path.display());
+            let _ = std::fs::rename(path, path.with_extension(format!("broken-{}", now_ms())));
+            None
+        }
+    }
+}
+
+pub fn load_runs(paths: &Paths) -> Vec<Run> {
+    let Ok(dir) = std::fs::read_dir(paths.runs()) else {
+        return vec![];
+    };
+    dir.flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| load::<Run>(&p))
+        .collect()
+}
+
+pub fn read_audit(paths: &Paths, limit: usize) -> Vec<AuditEntry> {
+    let raw = std::fs::read_to_string(paths.audit()).unwrap_or_default();
+    raw.lines()
+        .rev()
+        .take(limit)
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// Version 1 kept everything, tokens and transcripts included, in one
+/// world-readable `state.json`. Split it up and keep the original privately.
+pub fn migrate_v1(paths: &Paths) {
+    let Ok(raw) = std::fs::read_to_string(paths.config()) else {
+        return;
+    };
+    let Ok(old) = serde_json::from_str::<Value>(&raw) else {
+        return;
+    };
+    if old.get("version").is_some() {
+        return;
+    }
+    if write_atomic(&paths.home.join("state.v1.json"), &raw, true).is_err() {
+        return;
+    }
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+
+    let secrets = Secrets {
+        slack_token: Some(s(&old, "slackWebhook"))
+            .filter(|t| t.starts_with("xox"))
+            .unwrap_or_default(),
+        linear_api_key: s(&old, "linearApiKey"),
+    };
+    if !secrets.slack_token.is_empty() || !secrets.linear_api_key.is_empty() {
+        let _ = save(&paths.secrets(), &secrets, true);
+    }
+
+    for r in old["runs"].as_array().into_iter().flatten() {
+        let id = s(r, "id");
+        if id.is_empty() || !valid_id(&id) {
+            continue;
+        }
+        let at = r["createdAt"].as_u64().unwrap_or(0);
+        let mut messages: Vec<Message> = vec![];
+        for (i, m) in r["messages"].as_array().into_iter().flatten().enumerate() {
+            let role = match m["role"].as_str().unwrap_or("") {
+                "me" => "user",
+                "tota" => "assistant",
+                "tool" => "tool",
+                "error" => "error",
+                _ => "info",
+            };
+            let text = s(m, "text");
+            if messages.last().is_some_and(|l| l.role == "error" && l.text == text) {
+                continue; // v1 recorded errors twice
+            }
+            messages.push(Message {
+                id: format!("v1-{i}"),
+                role: role.into(),
+                text,
+                at,
+                tool: m["toolName"].as_str().map(String::from),
+                ok: (role == "tool").then_some(true),
+                ..Default::default()
+            });
+        }
+        let run = serde_json::json!({
+            "id": id, "title": s(r, "title"), "mode": s(r, "mode"), "workspace": s(r, "workspace"),
+            "status": if r["status"] == "error" { "error" } else { "stopped" },
+            "createdAt": at, "updatedAt": at, "messages": messages,
+        });
+        let _ = save(&paths.run(&id), &run, true);
+    }
+
+    let mut cfg = Config {
+        active_workspace: s(&old, "activeWorkspace"),
+        linear_team: s(&old, "linearTeam"),
+        ..Config::default()
+    };
+    cfg.recent_workspaces = serde_json::from_value(old["recentWorkspaces"].clone()).unwrap_or_default();
+    if let Some(cap) = old["dailyCapUsd"].as_f64() {
+        cfg.daily_cap_usd = cap;
+    }
+    if let Some(b) = old["planGateSensitive"].as_bool() {
+        cfg.plan_gate_sensitive = b;
+    }
+    if let Some(b) = old["githubDraftDefault"].as_bool() {
+        cfg.github_draft_default = b;
+    }
+    for m in old["memory"].as_array().into_iter().flatten() {
+        cfg.memory.push(MemoryRule {
+            id: s(m, "id"),
+            rule: s(m, "rule"),
+            workspace: String::new(),
+            created_at: m["createdAt"].as_u64().unwrap_or(0),
+        });
+    }
+    let routines: Vec<Routine> = old["routines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        // The two built-in samples never ran; the new form offers templates.
+        .filter(|r| !matches!(r["id"].as_str(), Some("r-slack" | "r-pr")))
+        .map(|r| Routine {
+            id: s(r, "id"),
+            title: s(r, "title"),
+            instruction: s(r, "instruction"),
+            workspace: cfg.active_workspace.clone(),
+            mode: "ask".into(),
+            created_at: now_ms(),
+            trigger: Trigger {
+                kind: match s(r, "triggerSource").as_str() {
+                    "Slack" => "slack",
+                    "Linear" => "linear",
+                    "GitHub" => "github",
+                    _ => "schedule",
+                }
+                .into(),
+                daily_at: "09:00".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .collect();
+    let _ = save(&paths.routines(), &routines, true);
+    let _ = save(&paths.config(), &cfg, true);
+}
+
+/// Ids become file names, so keep them boring.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() < 80
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}

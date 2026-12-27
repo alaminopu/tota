@@ -1,0 +1,513 @@
+//! Drives the real `pi` binary against a scripted local model, so the whole
+//! path is covered: worker, guardrails, OS sandbox, worktrees, publishing.
+//! Skipped when `pi` is not installed.
+#![cfg(unix)]
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tota_lib::engine::{Engine, PublishRequest, StartRequest};
+use tota_lib::routines;
+use tota_lib::store::*;
+
+static SLACK: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+static POSTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+struct Env {
+    root: PathBuf,
+    port: u16,
+}
+
+/// Fixtures live under target/, not /tmp: the sandbox lets workers write to
+/// temp folders, which would hide a broken sandbox.
+fn env() -> Option<&'static Env> {
+    static E: OnceLock<Option<Env>> = OnceLock::new();
+    E.get_or_init(|| {
+        if Command::new("pi").arg("--version").output().is_err() {
+            eprintln!("pi not installed; skipping");
+            return None;
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/e2e").join(std::process::id().to_string());
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("pi")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+                let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tx.send(l.local_addr().unwrap().port()).unwrap();
+                loop {
+                    let (s, _) = l.accept().await.unwrap();
+                    tokio::spawn(serve(s));
+                }
+            })
+        });
+        let port = rx.recv().unwrap();
+        let models = json!({ "providers": { "mock": {
+            "baseUrl": format!("http://127.0.0.1:{port}/v1"), "api": "openai-completions", "apiKey": "x",
+            "models": [{ "id": "m", "cost": { "input": 1000, "output": 1000, "cacheRead": 0, "cacheWrite": 0 } }]
+        }}});
+        std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
+        std::fs::write(root.join("pi/settings.json"), r#"{"defaultProvider":"mock","defaultModel":"m"}"#).unwrap();
+        let gh = root.join("bin/gh");
+        std::fs::write(&gh, "#!/bin/sh\ncase \"$2\" in\ncreate) echo https://github.com/acme/app/pull/7;;\nview) echo '{\"url\":\"https://github.com/acme/app/pull/7\",\"number\":7,\"state\":\"OPEN\",\"isDraft\":true,\"statusCheckRollup\":[],\"reviewDecision\":\"\"}';;\nesac\n").unwrap();
+        Command::new("chmod").arg("+x").arg(&gh).status().unwrap();
+        // SAFETY: runs once, before any test starts an engine.
+        unsafe {
+            std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
+            std::env::set_var("PI_OFFLINE", "1");
+            std::env::set_var("PATH", format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap()));
+        }
+        Some(Env { root, port })
+    })
+    .as_ref()
+}
+
+fn call(name: &str, args: Value) -> Value {
+    json!({ "tool": name, "args": args })
+}
+fn say(t: &str) -> Value {
+    json!({ "text": t })
+}
+
+/// The scripted model: scenario name in the latest user message, step = number
+/// of assistant turns since then.
+fn script(messages: &[Value]) -> Value {
+    let text = |m: &Value| match &m["content"] {
+        Value::String(s) => s.clone(),
+        v => v.as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect(),
+    };
+    let last = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(0);
+    let prompt = text(&messages[last]);
+    let step = messages[last..].iter().filter(|m| m["role"] == "assistant").count();
+    let users = messages.iter().filter(|m| m["role"] == "user").count();
+    let name = prompt.split_whitespace().next().unwrap_or("");
+    let evidence = call("submit_evidence", json!({ "summary": "Added a file", "verification": "Read it back", "prTitle": "Add hello" }));
+    let steps: Vec<Value> = match name {
+        "BUILD" => vec![
+            call("write", json!({ "path": "hello.txt", "content": "hello\n" })),
+            call("bash", json!({ "command": "cat hello.txt; echo x > \"$HOME/tota-e2e-escape\" || echo DENIED" })),
+            evidence,
+            say("All done."),
+        ],
+        "MORE" => vec![call("write", json!({ "path": "more.txt", "content": "more\n" })), say(&format!("users={users}"))],
+        "COMMIT" => vec![
+            call("write", json!({ "path": "c.txt", "content": "c\n" })),
+            call("bash", json!({ "command": "git add -A && git commit -qm agent && git log --oneline | head -1" })),
+            say("Committed."),
+        ],
+        "PLAN" => vec![
+            call("write", json!({ "path": "early.txt", "content": "no" })),
+            call("submit_plan", json!({ "plan": "1. Write late.txt" })),
+            call("write", json!({ "path": "late.txt", "content": "yes" })),
+            say("Planned and done."),
+        ],
+        "RISK" => vec![
+            call("write", json!({ "path": "src/auth/login.ts", "content": "x" })),
+            call("bash", json!({ "command": "git push origin HEAD" })),
+            call("bash", json!({ "command": "sudo true" })),
+            call("write", json!({ "path": "../outside.txt", "content": "x" })),
+            say("Tried."),
+        ],
+        "READONLY" => vec![
+            call("write", json!({ "path": "nope.txt", "content": "x" })),
+            call("git_read", json!({ "op": "diff" })),
+            say("Read only."),
+        ],
+        "QUESTION" => vec![call("ask_user", json!({ "question": "Tabs or spaces?", "options": ["Tabs", "Spaces"] })), say("Thanks.")],
+        "SLEEP" => vec![call("bash", json!({ "command": prompt.to_lowercase() })), say("Woke up.")],
+        "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
+        "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
+        "BASH" => vec![call("bash", json!({ "command": "echo hi" })), say("Ran it.")],
+        "LOOP" => (0..20).map(|i| call("read", json!({ "path": format!("f{i}") }))).collect(),
+        "FAIL" => return json!({ "error": "bad key" }),
+        _ => vec![say("ok")],
+    };
+    steps.get(step).cloned().unwrap_or(say("end"))
+}
+
+async fn serve(mut s: tokio::net::TcpStream) {
+    let mut buf = vec![];
+    let mut chunk = [0u8; 65536];
+    let (head, body) = loop {
+        let n = s.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+        let head = String::from_utf8_lossy(&buf[..i]).to_string();
+        let len: usize = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
+        if buf.len() >= i + 4 + len {
+            break (head, buf[i + 4..i + 4 + len].to_vec());
+        }
+    };
+    let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let (code, kind, out) = if path.contains("/slack/api/") {
+        let v = if path.contains("conversations.list") {
+            json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })
+        } else if path.contains("conversations.history") {
+            let m: Vec<Value> = SLACK.lock().unwrap().iter().rev().map(|(ts, t)| json!({ "ts": ts, "text": t, "user": "U1" })).collect();
+            json!({ "ok": true, "messages": m })
+        } else {
+            if path.contains("postMessage") {
+                POSTED.lock().unwrap().push(body.to_string());
+            }
+            json!({ "ok": true, "user": { "name": "maya" } })
+        };
+        (200, "application/json", v.to_string())
+    } else {
+        let r = script(body["messages"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+        if let Some(e) = r["error"].as_str() {
+            (401, "application/json", json!({ "error": { "message": e } }).to_string())
+        } else {
+            let delta = match r["tool"].as_str() {
+                Some(t) => json!({ "role": "assistant", "tool_calls": [{ "index": 0, "id": format!("call_{}", N.fetch_add(1, Ordering::Relaxed)), "type": "function", "function": { "name": t, "arguments": r["args"].to_string() } }] }),
+                None => json!({ "role": "assistant", "content": r["text"] }),
+            };
+            let finish = if r["tool"].is_string() { "tool_calls" } else { "stop" };
+            let ev = |d: Value, f: Value, u: Value| format!("data: {}\n\n", json!({ "id": "c", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": [{ "index": 0, "delta": d, "finish_reason": f }], "usage": u }));
+            let usage = json!({ "prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110 });
+            (200, "text/event-stream", format!("{}{}data: [DONE]\n\n", ev(delta, Value::Null, Value::Null), ev(json!({}), json!(finish), usage)))
+        }
+    };
+    let _ = s.write_all(format!("HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes()).await;
+}
+static N: AtomicUsize = AtomicUsize::new(0);
+
+struct T {
+    engine: Arc<Engine>,
+    repo: PathBuf,
+}
+
+fn sh(dir: &Path, cmd: &str) -> String {
+    let o = Command::new("sh").args(["-c", cmd]).current_dir(dir).output().unwrap();
+    assert!(o.status.success(), "{cmd}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn setup(name: &str) -> Option<T> {
+    let e = env()?;
+    let dir = e.root.join(name);
+    let repo = dir.join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    sh(&repo, "git init -q -b main && git config user.email t@t && git config user.name t && echo base > base.txt && git add -A && git commit -qm init");
+    let engine = Engine::new(dir.join("home"), Arc::new(|_, _| {}));
+    let mut c = engine.config();
+    c.daily_cap_usd = 0.0;
+    c.integration_mode = "emulator".into();
+    c.emulator_url = format!("http://127.0.0.1:{}", e.port);
+    engine.save_config(c).unwrap();
+    Some(T { engine, repo })
+}
+
+impl T {
+    async fn start(&self, prompt: &str, mode: &str) -> String {
+        self.start_with(prompt, mode, |_| {}).await
+    }
+    async fn start_with(&self, prompt: &str, mode: &str, f: impl FnOnce(&mut StartRequest)) -> String {
+        let mut req = StartRequest { prompt: prompt.into(), mode: mode.into(), workspace: self.repo.display().to_string(), ..Default::default() };
+        f(&mut req);
+        self.engine.start(req).await.unwrap().id
+    }
+    async fn until(&self, id: &str, what: &str, f: impl Fn(&Run) -> bool) -> Run {
+        for _ in 0..600 {
+            let r = self.engine.get_run(id).unwrap();
+            if f(&r) {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("timed out waiting for {what}: {:#?}", self.engine.get_run(id).unwrap());
+    }
+    async fn done(&self, id: &str) -> Run {
+        let r = self.until(id, "finish", |r| !r.active()).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        r
+    }
+    async fn gate(&self, id: &str, kind: &str, answer: Value) {
+        let r = self.until(id, kind, |r| r.gates.iter().any(|g| g.kind == kind)).await;
+        assert_eq!(r.status, Status::Waiting);
+        self.engine.answer(id, &r.gates[0].id, answer).unwrap();
+        self.until(id, "gate to clear", |x| x.gates.iter().all(|g| g.id != r.gates[0].id)).await;
+    }
+}
+
+fn tool<'a>(r: &'a Run, name: &str) -> Vec<&'a Message> {
+    r.messages.iter().filter(|m| m.tool.as_deref() == Some(name)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn code_run_is_isolated_reviewed_applied_and_resumable() {
+    let Some(t) = setup("code") else { return };
+    let id = t.start("BUILD it", "code").await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert_eq!((r.files_changed, r.additions), (1, 1));
+    assert_eq!(r.evidence.as_ref().unwrap()["prTitle"], "Add hello");
+    assert!(r.cost_usd > 0.0);
+    assert_eq!(r.model.as_deref(), Some("mock/m"));
+    assert!(!t.repo.join("hello.txt").exists(), "checkout must stay untouched");
+    let bash = tool(&r, "bash")[0].output.clone().unwrap();
+    assert!(bash.contains("hello"), "{bash}");
+    if cfg!(target_os = "macos") {
+        assert!(bash.contains("DENIED"), "sandbox did not hold: {bash}");
+    }
+
+    let c = t.engine.changes(&id).await.unwrap();
+    assert!(c.diff.contains("+hello"));
+    let stale = t.engine.apply(&id, "0000").await.unwrap_err();
+    assert!(stale.contains("different"), "{stale}");
+    t.engine.apply(&id, &c.tree).await.unwrap();
+    assert_eq!(std::fs::read_to_string(t.repo.join("hello.txt")).unwrap(), "hello\n");
+    assert!(sh(&t.repo, "git diff --cached --name-only").is_empty());
+
+    t.engine.send(&id, "MORE please").unwrap();
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review);
+    assert!(r.messages.iter().any(|m| m.text == "users=2"), "session was not resumed: {r:#?}");
+    let c = t.engine.changes(&id).await.unwrap();
+    t.engine.apply(&id, &c.tree).await.unwrap();
+    assert!(t.repo.join("more.txt").exists());
+
+    let wt = r.worktree.unwrap();
+    t.engine.delete(&id).await.unwrap();
+    assert!(!Path::new(&wt).exists());
+    assert_eq!(sh(&t.repo, "git branch --list 'tota/*'"), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_gate_blocks_edits_until_approved() {
+    let Some(t) = setup("plan") else { return };
+    let id = t.start_with("PLAN it", "code", |r| r.plan_first = true).await;
+    t.gate(&id, "plan", json!({ "approved": true })).await;
+    let r = t.done(&id).await;
+    let wt = PathBuf::from(r.worktree.clone().unwrap());
+    assert!(!wt.join("early.txt").exists());
+    assert!(wt.join("late.txt").exists(), "{r:#?}");
+    assert!(!r.plan_first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn risky_actions_need_approval_and_publishing_is_blocked() {
+    let Some(t) = setup("risk") else { return };
+    let id = t.start("RISK it", "code").await;
+    t.gate(&id, "path", json!({ "approved": false, "feedback": "Leave auth alone" })).await;
+    t.gate(&id, "command", json!({ "approved": false })).await;
+    let r = t.done(&id).await;
+    let writes = tool(&r, "write");
+    assert!(writes[0].output.as_ref().unwrap().contains("Leave auth alone"));
+    assert!(writes[1].output.as_ref().unwrap().contains("Only files inside"));
+    assert!(tool(&r, "bash")[0].output.as_ref().unwrap().contains("Tota pushes"));
+    assert_eq!(r.status, Status::Done);
+    assert!(read_audit(&t.engine.paths, 10).iter().any(|a| a.action == "sensitive_path"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_mode_cannot_write() {
+    let Some(t) = setup("ask") else { return };
+    std::fs::write(t.repo.join("base.txt"), "changed\n").unwrap();
+    let id = t.start("READONLY", "ask").await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Done, "{r:#?}");
+    assert!(!t.repo.join("nope.txt").exists());
+    assert!(tool(&r, "git_read")[0].output.as_ref().unwrap().contains("+changed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn questions_reach_the_user() {
+    let Some(t) = setup("question") else { return };
+    let id = t.start("QUESTION", "ask").await;
+    t.gate(&id, "question", json!({ "answer": "Tabs" })).await;
+    let r = t.done(&id).await;
+    assert!(tool(&r, "ask_user")[0].output.as_ref().unwrap().contains("Tabs"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_kills_children_quickly() {
+    let Some(t) = setup("stop") else { return };
+    let id = t.start(&format!("SLEEP 7{}", std::process::id()), "code").await;
+    t.until(&id, "sleep", |r| !tool(r, "bash").is_empty()).await;
+    let at = std::time::Instant::now();
+    t.engine.stop(&id);
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Stopped);
+    assert!(at.elapsed() < Duration::from_secs(6));
+    gone(&format!("sleep 7{}", std::process::id())).await;
+    assert_eq!(tool(&r, "bash")[0].ok, Some(false));
+
+    // Quitting the app kills workers outright, without pi's help.
+    let id = t.start(&format!("NAP 8{}", std::process::id()), "code").await;
+    t.until(&id, "nap", |r| !tool(r, "bash").is_empty()).await;
+    t.engine.kill_all();
+    assert_eq!(t.done(&id).await.status, Status::Error);
+    gone(&format!("sleep 8{}", std::process::id())).await;
+}
+
+async fn gone(pattern: &str) {
+    for _ in 0..40 {
+        if !Command::new("pgrep").args(["-f", pattern]).output().unwrap().status.success() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let ps = Command::new("sh").args(["-c", "ps -axo pid,ppid,pgid,stat,command | grep \"[s]leep [0-9][0-9][0-9][0-9][0-9]\""]).output().unwrap();
+    panic!("`{pattern}` left behind:\n{}", String::from_utf8_lossy(&ps.stdout));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn steering_reaches_a_running_task() {
+    let Some(t) = setup("steer") else { return };
+    let id = t.start("SLOW", "code").await;
+    t.until(&id, "bash", |r| !tool(r, "bash").is_empty()).await;
+    t.engine.send(&id, "MORE now").unwrap();
+    let r = t.done(&id).await;
+    assert!(r.messages.iter().any(|m| m.text == "users=2"), "{r:#?}");
+    assert_eq!(r.status, Status::Review);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn model_errors_show_once() {
+    let Some(t) = setup("fail") else { return };
+    let id = t.start("FAIL", "ask").await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Error);
+    let errs: Vec<_> = r.messages.iter().filter(|m| m.role == "error").collect();
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert!(errs[0].text.contains("bad key"), "{}", errs[0].text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn limits_are_enforced() {
+    let Some(t) = setup("limits") else { return };
+    let mut c = t.engine.config();
+    c.max_steps_per_run = 3;
+    t.engine.save_config(c.clone()).unwrap();
+    let id = t.start("LOOP", "ask").await;
+    t.gate(&id, "steps", json!({ "approved": false })).await;
+    let r = t.done(&id).await;
+    assert!(r.steps <= 5, "{}", r.steps);
+
+    c.max_steps_per_run = 50;
+    c.daily_cap_usd = t.engine.spent_today() + 0.15;
+    t.engine.save_config(c).unwrap();
+    let id = t.start("LOOP", "ask").await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Error);
+    assert!(r.messages.last().unwrap().text.contains("spending limit"), "{r:#?}");
+    let e = t.engine.start(StartRequest { prompt: "x".into(), mode: "ask".into(), workspace: t.repo.display().to_string(), ..Default::default() }).await;
+    assert!(e.unwrap_err().contains("spending limit"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn publish_pushes_exactly_what_was_reviewed_and_reports_back() {
+    let Some(t) = setup("publish") else { return };
+    sh(&t.repo, "git init -q --bare ../remote.git && git remote add origin \"$PWD/../remote.git\" && git push -q origin main");
+    let src = Source { kind: "slack".into(), label: "#eng".into(), channel: "C1".into(), ts: "77.7".into(), ..Default::default() };
+    let id = t.start_with("COMMIT it", "code", |r| r.source = Some(src)).await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert_eq!(tool(&r, "bash")[0].ok, Some(true), "agent could not commit: {r:#?}");
+    let c = t.engine.changes(&id).await.unwrap();
+    let wt = PathBuf::from(r.worktree.unwrap());
+    let req = |tree: &str| PublishRequest { run_id: id.clone(), tree: tree.into(), title: "Add c".into(), body: "Why".into(), draft: true, report_back: true };
+
+    std::fs::write(wt.join("late.txt"), "sneaky").unwrap();
+    assert!(t.engine.publish(req(&c.tree)).await.unwrap_err().contains("different"));
+    let c = t.engine.changes(&id).await.unwrap();
+    let (pr, warning) = t.engine.publish(req(&c.tree)).await.unwrap();
+    assert_eq!((pr.number, warning), (7, None));
+    let branch = r.branch.unwrap();
+    assert_eq!(sh(&t.repo, &format!("git --git-dir ../remote.git rev-parse '{branch}^{{tree}}'")), c.tree);
+    assert!(POSTED.lock().unwrap().iter().any(|p| p.contains("pull/7") && p.contains("77.7")));
+    let r = t.engine.get_run(&id).unwrap();
+    assert_eq!((r.status, r.outcome.as_deref()), (Status::Done, Some("pr")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uncommitted_work_and_setup_command() {
+    let Some(t) = setup("dirty") else { return };
+    std::fs::write(t.repo.join("base.txt"), "edited\n").unwrap();
+    std::fs::write(t.repo.join("new.txt"), "new\n").unwrap();
+    let ws = t.repo.canonicalize().unwrap().display().to_string();
+    let mut c = t.engine.config();
+    c.workspaces.insert(ws, WorkspaceConfig { setup_command: "cat base.txt new.txt && test -d \"$TOTA_WORKSPACE\"".into() });
+    t.engine.save_config(c).unwrap();
+    let id = t.start_with("BUILD it", "code", |r| r.include_uncommitted = true).await;
+    let r = t.done(&id).await;
+    assert_eq!(tool(&r, "setup")[0].output.as_deref().map(str::trim), Some("edited\nnew"));
+    assert_eq!(r.files_changed, 1, "only the agent's work counts: {r:#?}");
+    let c = t.engine.changes(&id).await.unwrap();
+    t.engine.apply(&id, &c.tree).await.unwrap();
+    assert_eq!(sh(&t.repo, "git status --short"), "M base.txt\n?? hello.txt\n?? new.txt");
+    t.engine.discard(&id).await.unwrap();
+    assert!(t.engine.send(&id, "MORE").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn slack_routine_fires_once_per_new_message_and_gates_commands() {
+    let Some(t) = setup("routine") else { return };
+    SLACK.lock().unwrap().push(("1.0".into(), "@tota old message".into()));
+    let ws = t.repo.display().to_string();
+    t.engine
+        .update_routines(|all| {
+            all.push(Routine {
+                id: "r1".into(),
+                title: "R".into(),
+                enabled: true,
+                workspace: ws,
+                mode: "code".into(),
+                instruction: "BASH from slack".into(),
+                trigger: Trigger { kind: "slack".into(), channel: "#eng".into(), keyword: "@tota".into(), ..Default::default() },
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    routines::tick(&t.engine).await;
+    assert_eq!(t.engine.routines()[0].last_error, None);
+    assert!(t.engine.list_runs().is_empty(), "history must not start runs");
+    SLACK.lock().unwrap().push(("2.0".into(), "@tota new message".into()));
+    SLACK.lock().unwrap().push(("3.0".into(), "unrelated".into()));
+    routines::tick(&t.engine).await;
+    routines::tick(&t.engine).await;
+    let runs = t.engine.list_runs();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].untrusted);
+    t.gate(&runs[0].id, "command", json!({ "approved": true })).await;
+    let r = t.done(&runs[0].id).await;
+    assert!(r.messages[0].text.contains("new message"));
+    assert!(tool(&r, "bash")[0].output.as_ref().unwrap().contains("hi"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn migrates_old_state_and_recovers_interrupted_runs() {
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/e2e").join(format!("mig-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let old = json!({
+        "activeWorkspace": "/x", "recentWorkspaces": ["/x"], "memory": [{ "id": "a", "rule": "Be kind", "scope": "x", "createdAt": 1 }],
+        "routines": [{ "id": "r-slack", "title": "t", "triggerSource": "Slack", "instruction": "i", "enabled": false, "shadowMode": true }],
+        "runs": [{ "id": "run-1", "title": "T", "mode": "code", "workspace": "/x", "status": "running", "createdAt": 5, "shaAtRun": null,
+            "messages": [{ "id": "1", "role": "me", "text": "hi", "meta": null, "toolName": null }, { "id": "2", "role": "error", "text": "e" }, { "id": "2", "role": "error", "text": "e" }] }],
+        "linearApiKey": "lin_1", "slackWebhook": "https://hooks", "dailyCapUsd": 9.0
+    });
+    std::fs::write(home.join("state.json"), old.to_string()).unwrap();
+    let e = Engine::new(home.clone(), Arc::new(|_, _| {}));
+    let r = e.get_run("run-1").unwrap();
+    assert_eq!((r.status, r.messages.len()), (Status::Stopped, 2));
+    assert_eq!(e.config().daily_cap_usd, 9.0);
+    assert_eq!(e.config().memory.len(), 1);
+    assert_eq!(e.secrets().linear_api_key, "lin_1");
+    assert!(e.routines().is_empty());
+    assert!(!std::fs::read_to_string(home.join("state.json")).unwrap().contains("lin_1"));
+
+    let mut r = r;
+    r.status = Status::Waiting;
+    save(&e.paths.run("run-1"), &r, true).unwrap();
+    let e = Engine::new(home, Arc::new(|_, _| {}));
+    assert_eq!(e.get_run("run-1").unwrap().status, Status::Stopped);
+}

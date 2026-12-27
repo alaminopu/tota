@@ -1,0 +1,248 @@
+//! Routines start tasks from schedules and from Slack, Linear and GitHub.
+//! They poll while the app is open.
+
+use crate::engine::{Engine, StartRequest, untrusted_block};
+use crate::integrations as api;
+use crate::store::{Routine, Source};
+use crate::util::now_ms;
+use chrono::{DateTime, Local, NaiveTime, TimeZone};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+struct Event {
+    key: String,
+    title: String,
+    context: String,
+    source: Option<Source>,
+}
+
+pub fn spawn(engine: Arc<Engine>) {
+    tokio::spawn(async move {
+        let mut n = 0u64;
+        loop {
+            tokio::time::sleep(Duration::from_secs(if n == 0 { 5 } else { 60 })).await;
+            tick(&engine).await;
+            if n % 2 == 0 {
+                engine.refresh_prs().await;
+            }
+            n += 1;
+        }
+    });
+}
+
+pub async fn tick(engine: &Arc<Engine>) {
+    if engine.paused() {
+        return;
+    }
+    for r in engine.routines().into_iter().filter(|r| r.enabled) {
+        let result = check(engine, &r).await;
+        let _ = engine.update_routines(|all| {
+            if let Some(x) = all.iter_mut().find(|x| x.id == r.id) {
+                x.last_checked_at = Some(now_ms());
+                x.last_error = result.err();
+            }
+        });
+    }
+}
+
+async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
+    if r.trigger.kind == "schedule" {
+        if schedule_due(r, Local::now()) {
+            mark(engine, &r.id, None, true)?;
+            fire(engine, r, None).await?;
+        }
+        return Ok(());
+    }
+    let events = events(engine, r).await?;
+    let Some(seen) = &r.seen else {
+        // First look: remember what is already there and wait for new things.
+        return mark(engine, &r.id, Some(events.into_iter().map(|e| e.key).collect()), false);
+    };
+    let seen: HashSet<&String> = seen.iter().collect();
+    for ev in events.into_iter().rev().filter(|e| !seen.contains(&e.key)) {
+        let cap = engine.config().max_routine_runs_per_day;
+        if started_today(engine) >= cap {
+            return Err(format!("Reached the limit of {cap} routine tasks for today."));
+        }
+        // Record it first: a crash may skip an event but never repeat one.
+        mark(engine, &r.id, Some(vec![ev.key.clone()]), true)?;
+        fire(engine, r, Some(ev)).await?;
+    }
+    Ok(())
+}
+
+fn started_today(engine: &Engine) -> u32 {
+    let today = Local::now().date_naive();
+    let is_today = |ms: u64| Local.timestamp_millis_opt(ms as i64).single().is_some_and(|d| d.date_naive() == today);
+    engine.list_runs().iter().filter(|r| r.routine_id.is_some() && is_today(r.created_at)).count() as u32
+}
+
+fn mark(engine: &Engine, id: &str, keys: Option<Vec<String>>, fired: bool) -> Result<(), String> {
+    engine.update_routines(|all| {
+        if let Some(x) = all.iter_mut().find(|x| x.id == id) {
+            if let Some(keys) = keys {
+                let seen = x.seen.get_or_insert_with(Vec::new);
+                seen.extend(keys);
+                let extra = seen.len().saturating_sub(1000);
+                seen.drain(..extra);
+            }
+            if fired {
+                x.last_fired_at = Some(now_ms());
+            }
+        }
+    })
+}
+
+fn schedule_due(r: &Routine, now: DateTime<Local>) -> bool {
+    let since = r.last_fired_at.unwrap_or(r.created_at) as i64;
+    if r.trigger.every_minutes > 0 {
+        let gap = i64::from(r.trigger.every_minutes.max(5)) * 60_000;
+        return now.timestamp_millis() - since >= gap;
+    }
+    let Ok(at) = NaiveTime::parse_from_str(&r.trigger.daily_at, "%H:%M") else {
+        return false;
+    };
+    let Some(slot) = now.date_naive().and_time(at).and_local_timezone(Local).earliest() else {
+        return false;
+    };
+    now >= slot && since < slot.timestamp_millis()
+}
+
+async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
+    let t = &r.trigger;
+    let keyword = t.keyword.trim().to_lowercase();
+    match t.kind.as_str() {
+        "slack" => {
+            let channels = api::parse_channels(&t.channel);
+            if channels.is_empty() {
+                return Err("Choose a Slack channel for this routine.".into());
+            }
+            let msgs = api::slack_messages(engine, &channels).await?;
+            Ok(msgs
+                .into_iter()
+                // Ignoring bots keeps two agents from triggering each other.
+                .filter(|m| !m.is_bot && (keyword.is_empty() || m.text.to_lowercase().contains(&keyword)))
+                .map(|m| Event {
+                    key: format!("{}:{}", m.channel_id, m.ts),
+                    title: format!("#{}: {}", m.channel, m.text.lines().next().unwrap_or("")),
+                    context: untrusted_block(&format!("{} in Slack #{}", m.user, m.channel), &m.text),
+                    source: Some(Source {
+                        kind: "slack".into(),
+                        id: m.ts.clone(),
+                        label: format!("#{}", m.channel),
+                        channel: m.channel_id,
+                        ts: m.ts,
+                        ..Default::default()
+                    }),
+                })
+                .collect())
+        }
+        "linear" => {
+            let label = t.label.trim().to_lowercase();
+            let (_, issues) = api::linear_issues(engine).await?;
+            Ok(issues
+                .into_iter()
+                .filter(|i| label.is_empty() || i.labels.iter().any(|l| l.to_lowercase() == label))
+                .map(|i| Event {
+                    key: i.id.clone(),
+                    title: format!("{} {}", i.identifier, i.title),
+                    context: untrusted_block(&format!("Linear issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
+                    source: Some(Source { kind: "linear".into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
+                })
+                .collect())
+        }
+        "github" => Ok(api::pull_requests(&r.workspace)
+            .await?
+            .into_iter()
+            .filter(|p| !p.is_draft && !p.branch.starts_with("tota/"))
+            .map(|p| Event {
+                key: p.url.clone(),
+                title: format!("PR #{} {}", p.number, p.title),
+                context: untrusted_block(&format!("GitHub pull request #{} by {}", p.number, p.author), &p.title),
+                source: Some(Source { kind: "github".into(), id: p.number.to_string(), label: format!("PR #{}", p.number), url: p.url, ..Default::default() }),
+            })
+            .collect()),
+        other => Err(format!("Unknown trigger: {other}")),
+    }
+}
+
+async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<(), String> {
+    let untrusted = ev.is_some();
+    let (title, prompt, source) = match ev {
+        Some(ev) => (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source),
+        None => (r.title.clone(), r.instruction.clone(), None),
+    };
+    engine
+        .start(StartRequest {
+            prompt,
+            title,
+            mode: r.mode.clone(),
+            workspace: r.workspace.clone(),
+            source,
+            untrusted,
+            routine_id: Some(r.id.clone()),
+            ..Default::default()
+        })
+        .await
+        .map(|_| ())
+}
+
+/// "Run now": use the most recent matching event, whether or not it is new.
+pub async fn run_now(engine: &Arc<Engine>, id: &str) -> Result<(), String> {
+    let r = engine.routines().into_iter().find(|r| r.id == id).ok_or("That routine no longer exists.")?;
+    if r.trigger.kind == "schedule" {
+        return fire(engine, &r, None).await;
+    }
+    let ev = events(engine, &r).await?.into_iter().next().ok_or("Nothing matches this trigger right now, so there is nothing to run on.")?;
+    fire(engine, &r, Some(ev)).await
+}
+
+pub fn validate(r: &Routine) -> Result<(), String> {
+    if r.title.trim().is_empty() || r.instruction.trim().is_empty() {
+        return Err("Give the routine a name and instructions.".into());
+    }
+    if !matches!(r.mode.as_str(), "code" | "review" | "ask") {
+        return Err("Choose what the routine does.".into());
+    }
+    let t = &r.trigger;
+    match t.kind.as_str() {
+        "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
+        "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
+        "slack" | "linear" | "github" | "schedule" => Ok(()),
+        _ => Err("Choose a trigger.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Trigger;
+
+    #[test]
+    fn daily_schedule_fires_once() {
+        let at = |h, m| Local.with_ymd_and_hms(2026, 6, 10, h, m, 0).unwrap();
+        let mut r = Routine {
+            created_at: at(8, 0).timestamp_millis() as u64,
+            trigger: Trigger { daily_at: "09:00".into(), ..Default::default() },
+            ..Default::default()
+        };
+        let due = schedule_due;
+        assert!(!due(&r, at(8, 59)));
+        assert!(due(&r, at(9, 1)));
+        r.last_fired_at = Some(at(9, 1).timestamp_millis() as u64);
+        assert!(!due(&r, at(12, 0)));
+        assert!(due(&r, at(9, 30) + chrono::Duration::days(1)));
+    }
+
+    #[test]
+    fn created_after_todays_slot_waits_until_tomorrow() {
+        let at = |h| Local.with_ymd_and_hms(2026, 6, 10, h, 0, 0).unwrap();
+        let r = Routine {
+            created_at: at(15).timestamp_millis() as u64,
+            trigger: Trigger { daily_at: "09:00".into(), ..Default::default() },
+            ..Default::default()
+        };
+        assert!(!schedule_due(&r, at(16)));
+    }
+}

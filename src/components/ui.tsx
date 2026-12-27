@@ -1,0 +1,179 @@
+import React, { useEffect, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { MoreHorizontal } from 'lucide-react';
+import type { Run } from '../lib/types';
+import { statusText, statusTone } from '../lib/format';
+
+export const openLink = (url: string) => void openUrl(url).catch(() => {});
+
+export const Md = React.memo(function Md({ text }: { text: string }) {
+  return (
+    <div className="md">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) => (
+            <a
+              href={href}
+              onClick={(e) => {
+                e.preventDefault();
+                if (href && /^https?:/.test(href)) openLink(href);
+              }}
+            >
+              {children}
+            </a>
+          ),
+          // Remote images would let model output call out to other servers.
+          img: ({ alt }) => <em>[image: {alt || 'no description'}]</em>,
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  );
+});
+
+export function StatusTag({ run }: { run: Run }) {
+  return (
+    <span className={`tag ${statusTone(run)}`}>
+      {(run.status === 'running' || run.status === 'queued') && <span className="spinner" />}
+      {statusText(run)}
+    </span>
+  );
+}
+
+export function Toggle({
+  on,
+  onChange,
+  label,
+  disabled,
+}: {
+  on: boolean;
+  onChange: (on: boolean) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      className={`toggle ${on ? '' : 'off'}`}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
+
+export function Setting({
+  title,
+  help,
+  children,
+}: {
+  title: string;
+  help?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="setting">
+      <div className="setting-text">
+        <div className="setting-title">{title}</div>
+        {help && <div className="setting-help">{help}</div>}
+      </div>
+      <div className="setting-control">{children}</div>
+    </div>
+  );
+}
+
+/** Text field that saves when you leave it or press Enter. */
+export function SavedInput({
+  value,
+  onSave,
+  ...rest
+}: { value: string; onSave: (v: string) => void } & Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  'value' | 'onChange' | 'onBlur'
+>) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <input
+      {...rest}
+      className={`field ${rest.className ?? ''}`}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onSave(draft)}
+      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+    />
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  icon?: React.ReactNode;
+  danger?: boolean;
+  /** Ask once more, in place, before running. */
+  confirm?: string;
+  run: () => void;
+}
+
+export function Menu({ items, label = 'More actions' }: { items: MenuItem[]; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const [armed, setArmed] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) {
+      setArmed(null);
+      return;
+    }
+    const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('mousedown', away);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button className="btn icon" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <MoreHorizontal size={15} />
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          {items.map((i) => (
+            <button
+              key={i.label}
+              role="menuitem"
+              className={i.danger ? 'danger' : ''}
+              onClick={() => {
+                if (i.confirm && armed !== i.label) {
+                  setArmed(i.label);
+                  return;
+                }
+                setOpen(false);
+                i.run();
+              }}
+            >
+              {i.icon}
+              {armed === i.label ? i.confirm : i.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Empty({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="empty">
+      <div className="empty-title">{title}</div>
+      {children}
+    </div>
+  );
+}
