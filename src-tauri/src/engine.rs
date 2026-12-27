@@ -647,7 +647,7 @@ impl Engine {
         let cfg = self.config();
         let root = PathBuf::from(r.worktree.as_deref().unwrap_or(&r.workspace));
         let root = real_path(&root).map_err(|_| format!("Folder not found: {}", root.display()))?;
-        if crate::util::pi_outdated() {
+        if crate::util::pi_outdated().await {
             return Err("This version of pi is no longer supported. Open Settings → Agent for the update command.".into());
         }
         let worker = self.paths.worker();
@@ -683,9 +683,7 @@ impl Engine {
         let tools = if services.is_empty() { tools.to_string() } else { format!("{tools},integration_tools,integration_call") };
         let mut cmd = command("pi");
         own_group(&mut cmd);
-        // Settings, extensions and MCP servers inside the project would run outside
-        // the sandbox and the approvals, and an agent can write them itself.
-        cmd.args(["--mode", "rpc", "--no-approve", "--no-mcp", "--tools", &tools])
+        cmd.args(["--mode", "rpc", "--tools", &tools]).args(crate::util::PI_ISOLATED)
             .arg("--extension")
             .arg(&ext)
             .arg("--session-dir")
