@@ -8,7 +8,7 @@ pub fn steps(prompt: &str) -> Vec<Value> {
     calls.into_iter().map(step).chain([say("Done.")]).collect()
 }
 
-fn tools(calls: &[(&str, Value)]) -> String {
+pub fn tools(calls: &[(&str, Value)]) -> String {
     format!("TOOLS {}", json!(calls))
 }
 
