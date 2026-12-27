@@ -16,7 +16,7 @@ export const CATALOG: Preset[] = [
   { id: 'linear', name: 'Linear', about: 'Issues, projects and comments', url: 'https://mcp.linear.app/mcp' },
   {
     id: 'slack', name: 'Slack', about: 'Search and read conversations, send messages', url: 'https://mcp.slack.com/mcp',
-    token: { label: 'User token', help: 'Create a Slack app in your workspace, turn on MCP for it, add user scopes such as search:read.public and channels:history, install it, then copy its User OAuth Token (xoxp-…).', link: 'https://docs.slack.dev/ai/slack-mcp-server' },
+    token: { label: 'User token', help: 'Open your Slack app, go to OAuth & Permissions and copy its User OAuth Token (xoxp-…).', link: 'https://api.slack.com/apps' },
   },
   {
     id: 'github', name: 'GitHub', about: 'Code, issues, pull requests and Actions', url: 'https://api.githubcopilot.com/mcp/',
@@ -39,3 +39,20 @@ export const CATALOG: Preset[] = [
   { id: 'cloudflare', name: 'Cloudflare', about: 'Workers, storage and DNS', url: 'https://mcp.cloudflare.com/mcp' },
   { id: 'stripe', name: 'Stripe', about: 'Payments, customers and subscriptions', url: 'https://mcp.stripe.com' },
 ];
+
+/** What Tota asks for in Slack: public and private channels the user is in, but not their direct messages. */
+const SLACK_APP = {
+  display_information: { name: 'Tota', description: 'Your messages and channels in Tota, on your computer.' },
+  oauth_config: {
+    scopes: {
+      user: [
+        'channels:read', 'channels:history', 'groups:read', 'groups:history', 'users:read', 'chat:write', 'files:read',
+        'search:read.public', 'search:read.private', 'search:read.files', 'search:read.users',
+      ],
+    },
+  },
+  settings: { is_mcp_enabled: true, org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false },
+};
+
+/** Slack's page for a new app, with everything filled in. Slack lets no app register itself. */
+export const SLACK_APP_LINK = `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(SLACK_APP))}`;
