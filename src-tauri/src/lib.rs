@@ -1,7 +1,8 @@
 pub mod engine;
 pub mod git;
 pub mod integrations;
-mod pi_config;
+pub mod mcp;
+pub mod pi_config;
 pub mod routines;
 pub mod store;
 pub mod util;
@@ -14,6 +15,7 @@ use store::*;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
 
 type Eng<'a> = State<'a, Arc<Engine>>;
 type Res<T> = Result<T, String>;
@@ -235,7 +237,72 @@ async fn save_pi_api_key(provider: String, api_key: String) -> Res<()> {
 #[tauri::command]
 async fn test_pi_connection(provider: String, model: String) -> Res<pi_config::PiTestResult> {
     let cwd = std::env::temp_dir().display().to_string();
-    Ok(pi_config::test_pi_connection(&cwd, Some(&provider), Some(&model), None).await)
+    let model = match model.trim() {
+        "" => pi_config::automatic_model().await.ok_or("No model is ready yet. Sign in or add an API key first.")?,
+        m => format!("{provider}/{m}"),
+    };
+    let (provider, model) = model.split_once('/').unwrap_or((&provider, &model));
+    Ok(pi_config::test_pi_connection(&cwd, Some(provider), Some(model), None).await)
+}
+
+#[tauri::command]
+async fn remove_pi_provider(provider: String) -> Res<()> {
+    pi_config::remove_provider(&provider)
+}
+
+/// Only one sign-in at a time; starting or cancelling ends the one before.
+#[derive(Default)]
+struct PlanLogin(std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+
+#[tauri::command]
+async fn pi_sign_in(app: AppHandle, login: State<'_, PlanLogin>, provider: String) -> Res<()> {
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    *login.0.lock().unwrap() = Some(stop);
+    let show = |url: &str, code: &str| {
+        let _ = app.emit("tota:sign-in", json!({ "provider": provider, "url": url, "instructions": code }));
+        let _ = app.opener().open_url(url, None::<&str>);
+    };
+    tokio::select! {
+        r = pi_config::sign_in(&provider, show) => r,
+        _ = stopped => Err("Sign-in was cancelled.".into()),
+    }
+}
+
+#[tauri::command]
+async fn cancel_pi_sign_in(login: State<'_, PlanLogin>) -> Res<()> {
+    login.0.lock().unwrap().take();
+    Ok(())
+}
+
+#[tauri::command]
+async fn list_integrations(e: Eng<'_>) -> Res<Value> {
+    Ok(e.mcp.list())
+}
+
+#[tauri::command]
+async fn save_integration(e: Eng<'_>, server: mcp::Server, auth: Option<mcp::Auth>) -> Res<mcp::Server> {
+    e.mcp.save(server, auth).await
+}
+
+#[tauri::command]
+async fn remove_integration(e: Eng<'_>, id: String) -> Res<()> {
+    e.mcp.remove(&id).await
+}
+
+#[tauri::command]
+async fn connect_integration(e: Eng<'_>, id: String) -> Res<()> {
+    e.mcp.connect(&id).await
+}
+
+#[tauri::command]
+async fn sign_in_integration(app: AppHandle, e: Eng<'_>, id: String) -> Res<()> {
+    e.mcp.login(&id, |url| app.opener().open_url(url, None::<&str>).map_err(|e| format!("Could not open the browser: {e}"))).await
+}
+
+#[tauri::command]
+async fn cancel_integration_sign_in(e: Eng<'_>, id: String) -> Res<()> {
+    e.mcp.cancel_login(&id);
+    Ok(())
 }
 
 /// Open a run's folder in the user's editor, terminal or file manager.
@@ -296,6 +363,9 @@ pub fn run() {
             let handle = app.handle().clone();
             let engine = Engine::new(Paths::default_home(), Arc::new(move |ev, p| deliver(&handle, ev, p)));
             app.manage(engine.clone());
+            app.manage(PlanLogin::default());
+            let mcp = engine.mcp.clone();
+            tauri::async_runtime::spawn(async move { mcp.connect_all().await });
             tauri::async_runtime::spawn(async move { routines::spawn(engine) });
             Ok(())
         })
@@ -304,7 +374,8 @@ pub fn run() {
             send_message, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
             discard_run, delete_run, refresh_prs, fetch_inbox, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
-            test_pi_connection, open_run
+            test_pi_connection, open_run, remove_pi_provider, pi_sign_in, cancel_pi_sign_in, list_integrations,
+            save_integration, remove_integration, connect_integration, sign_in_integration, cancel_integration_sign_in
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Tota")

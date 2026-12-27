@@ -45,6 +45,20 @@ export const api = {
     invoke<void>('save_pi_settings', { provider, model, thinkingLevel }),
   savePiKey: (provider: string, apiKey: string) =>
     invoke<void>('save_pi_api_key', { provider, apiKey }),
+  removeProvider: (provider: string) => invoke<void>('remove_pi_provider', { provider }),
+  /** Opens the browser and resolves once signed in. */
+  signIn: (provider: string) => invoke<void>('pi_sign_in', { provider }),
+  cancelSignIn: () => invoke<void>('cancel_pi_sign_in'),
+  integrations: () => invoke<T.Integration[]>('list_integrations'),
+  /** `auth` replaces the saved secrets; leave it out to keep them. */
+  saveIntegration: (
+    server: Pick<T.Integration, 'id' | 'name' | 'preset' | 'url' | 'command' | 'enabled'>,
+    auth?: { token?: string; env?: Record<string, string> },
+  ) => invoke<T.Integration>('save_integration', { server, auth: auth ?? null }),
+  removeIntegration: (id: string) => invoke<void>('remove_integration', { id }),
+  connectIntegration: (id: string) => invoke<void>('connect_integration', { id }),
+  signInIntegration: (id: string) => invoke<void>('sign_in_integration', { id }),
+  cancelIntegrationSignIn: (id: string) => invoke<void>('cancel_integration_sign_in', { id }),
   testPi: (provider: string, model: string) =>
     invoke<{ ok: boolean; message: string }>('test_pi_connection', { provider, model }),
 };

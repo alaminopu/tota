@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, errorText } from './api';
 import { isActive, needsYou } from './format';
-import type { Boot, Config, Inbox, Message, PiConfig, Routine, Run, Workspace } from './types';
+import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
 /** App state. The Rust engine is the source of truth; this mirrors its events. */
 export function useTota() {
@@ -19,6 +19,7 @@ export function useTota() {
   const [pi, setPi] = useState<PiConfig | null>(null);
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [inboxLoading, setInboxLoading] = useState(false);
+  const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const toastTimer = useRef(0);
   const wsPath = useRef('');
@@ -84,6 +85,7 @@ export function useTota() {
         setRuns((all) => all.filter((r) => r.id !== payload.id)),
       ),
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
+      listen<Integration[]>('tota:integrations', ({ payload }) => setIntegrations(payload)),
     ];
     // Subscribe first so nothing is missed between loading and listening.
     void Promise.all(subs)
@@ -99,6 +101,7 @@ export function useTota() {
         setSecrets(b.secrets);
         wsPath.current = b.config.activeWorkspace;
         void refreshPi();
+        void api.integrations().then((all) => alive && setIntegrations(all));
         await refreshWorkspace();
         void refreshInbox();
       })
@@ -165,7 +168,7 @@ export function useTota() {
   );
 
   return {
-    boot, fatal, config, runs, routines, paused, spentToday, secrets, workspace, pi, inbox, inboxLoading, toast,
+    boot, fatal, config, runs, routines, paused, spentToday, secrets, workspace, pi, inbox, inboxLoading, integrations, toast,
     say, attempt, updateConfig, openWorkspace, setPaused, setSecrets, refreshWorkspace, refreshInbox, refreshPi,
   };
 }

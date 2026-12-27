@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use crate::util::{command, home_dir, run, write_atomic};
+use crate::util::{command, home_dir, pi_dist, run, write_atomic};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -25,6 +26,10 @@ pub struct PiConfig {
     pub default_thinking_level: String,
     pub configured_providers: Vec<String>,
     pub models: Vec<PiModelInfo>,
+    /// The model pi suggests for each provider that is ready to use.
+    pub recommended: BTreeMap<String, String>,
+    /// How each saved provider signs in: `api_key` or `oauth`.
+    pub kinds: BTreeMap<String, String>,
     pub settings_path: String,
     pub auth_path: String,
 }
@@ -111,7 +116,14 @@ pub async fn get_pi_config() -> PiConfig {
                 }
             }
 
+    let info: Info = match &binary_path {
+        Some(_) => helper(&["info"]).await.unwrap_or_default(),
+        None => Info::default(),
+    };
+
     PiConfig {
+        recommended: info.recommended,
+        kinds: info.kinds,
         binary_path,
         version,
         default_provider,
@@ -122,6 +134,85 @@ pub async fn get_pi_config() -> PiConfig {
         settings_path: settings_path.display().to_string(),
         auth_path: auth_path.display().to_string(),
     }
+}
+
+/// The model to use when none is chosen in settings: `provider/model`.
+pub async fn automatic_model() -> Option<String> {
+    let settings = read_object(&pi_agent_dir().join("settings.json")).ok()?;
+    let get = |k: &str| settings.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if !get("defaultModel").is_empty() {
+        return None;
+    }
+    pick_model(&get("defaultProvider"), &helper(&["info"]).await?.recommended)
+}
+
+/// The preferred provider's suggestion, or that of the best one that is ready.
+pub fn pick_model(provider: &str, recommended: &BTreeMap<String, String>) -> Option<String> {
+    const ORDER: [&str; 5] = ["anthropic", "openai-codex", "openai", "google", "github-copilot"];
+    let entry = std::iter::once(provider).chain(ORDER).find_map(|p| recommended.get_key_value(p)).or_else(|| recommended.iter().next());
+    entry.map(|(p, m)| format!("{p}/{m}"))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Info {
+    recommended: BTreeMap<String, String>,
+    kinds: BTreeMap<String, String>,
+}
+
+fn helper_command(args: &[&str]) -> Result<tokio::process::Command, String> {
+    const SCRIPT: &str = include_str!("../resources/pi-helper.mjs");
+    let dist = pi_dist().ok_or("This needs pi installed with npm.")?;
+    let mut cmd = command("node");
+    cmd.args(["--input-type=module", "-e", SCRIPT, "--"]).arg(dist).args(args).stdin(Stdio::null()).kill_on_drop(true);
+    Ok(cmd)
+}
+
+async fn helper(args: &[&str]) -> Option<Info> {
+    let out = tokio::time::timeout(Duration::from_secs(20), helper_command(args).ok()?.output()).await.ok()?.ok()?;
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+/// Plans whose owners let other apps sign in. Anthropic does not allow it for
+/// Claude plans, so those are left out on purpose.
+const PLANS: [&str; 2] = ["openai-codex", "github-copilot"];
+
+/// Sign in to a plan with the browser. `show` gets the page and any code to type.
+pub async fn sign_in(provider: &str, show: impl Fn(&str, &str)) -> Result<(), String> {
+    if !PLANS.contains(&provider) {
+        return Err("Signing in is not available for this provider. Use an API key.".into());
+    }
+    let mut child = helper_command(&["login", provider])?
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not run node: {e}"))?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("No output")?).lines();
+    let work = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if v["done"] == true {
+                return Ok(());
+            }
+            if let Some(url) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
+                show(url, v["instructions"].as_str().unwrap_or(""));
+            }
+        }
+        let out = child.wait_with_output().await.map_err(|e| e.to_string())?;
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        let why = err.lines().find_map(|l| l.split_once("Error: ").map(|(_, m)| m.to_string()));
+        Err(why.map_or("Sign-in did not finish.".into(), |w| format!("Sign-in failed: {w}")))
+    };
+    tokio::time::timeout(Duration::from_secs(600), work).await.unwrap_or_else(|_| Err("Sign-in timed out.".into()))
+}
+
+/// Forget a saved key or sign-in.
+pub fn remove_provider(provider: &str) -> Result<(), String> {
+    let path = pi_agent_dir().join("auth.json");
+    let mut obj = read_object(&path)?;
+    obj.remove(provider);
+    let json = serde_json::to_string_pretty(&obj).map_err(|e| e.to_string())?;
+    write_atomic(&path, &json, true)
 }
 
 /// Read a JSON object to edit. A file we can't parse is left alone.
@@ -152,11 +243,10 @@ pub fn save_pi_settings(
             serde_json::Value::String(provider.trim().to_string()),
         );
     }
-    if !model.trim().is_empty() {
-        obj.insert(
-            "defaultModel".to_string(),
-            serde_json::Value::String(model.trim().to_string()),
-        );
+    // Without a saved model, the recommended one is used.
+    match model.trim() {
+        "" => drop(obj.remove("defaultModel")),
+        m => drop(obj.insert("defaultModel".into(), m.into())),
     }
     if !thinking_level.trim().is_empty() {
         obj.insert(

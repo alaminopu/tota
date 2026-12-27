@@ -198,6 +198,23 @@ export interface PiConfig {
   defaultThinkingLevel: string;
   configuredProviders: string[];
   models: { provider: string; model: string; context: string; thinking: boolean }[];
+  /** pi's suggested model for each provider that is ready. */
+  recommended: Record<string, string>;
+  kinds: Record<string, 'api_key' | 'oauth'>;
+}
+
+export interface Integration {
+  id: string;
+  name: string;
+  preset: string;
+  url: string;
+  command: string;
+  enabled: boolean;
+  status: 'off' | 'connecting' | 'connected' | 'signin' | 'error';
+  error?: string | null;
+  tools: { name: string; description: string; readOnly: boolean }[];
+  hasToken: boolean;
+  envNames: string[];
 }
 
 export interface Boot {

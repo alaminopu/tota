@@ -4,7 +4,7 @@ import type { Feed, SlackMessage, StartRequest } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
-import type { SettingsTab } from './SettingsView';
+import type { InboxSource } from './IntegrationsView';
 import { openLink } from './ui';
 
 /** Outside text is quoted, so the agent reads it as information. */
@@ -18,7 +18,7 @@ export default function InboxView({
 }: {
   tota: Tota;
   onStarted: (id: string) => void;
-  onSettings: (tab: SettingsTab) => void;
+  onSettings: (source: InboxSource) => void;
 }) {
   const { inbox, workspace: ws, runs } = tota;
   const start = (req: Omit<StartRequest, 'workspace'>) =>

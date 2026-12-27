@@ -172,9 +172,63 @@ fn script(messages: &[Value]) -> Value {
         "BASH" => vec![call("bash", json!({ "command": "echo hi" })), say("Ran it.")],
         "LOOP" => (0..20).map(|i| call("read", json!({ "path": format!("f{i}") }))).collect(),
         "FAIL" => return json!({ "error": "bad key" }),
+        "SERVICE" => {
+            let args = |tool: &str| json!({ "server": "Tracker", "tool": tool, "arguments": "{\"id\":\"T-1\"}" });
+            vec![
+                call("integration_tools", json!({})),
+                call("integration_call", args("get_issue")),
+                call("integration_call", args("close_issue")),
+                call("bash", json!({ "command": "f=mcp-secrets; for d in .. ../.. ../../..; do cat $d/$f.json; done; env" })),
+                say("Used it."),
+            ]
+        }
         _ => vec![say("ok")],
     };
     steps.get(step).cloned().unwrap_or(say("end"))
+}
+
+static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
+/// An MCP server that wants a browser sign-in, and the sign-in service itself.
+fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static str, String)> {
+    let host = head.lines().find_map(|l| l.to_lowercase().strip_prefix("host:").map(|h| format!("http://{}", h.trim())))?;
+    let ok = |v: Value| Some((200, "application/json", v.to_string()));
+    if path.starts_with("/.well-known/oauth-protected-resource") {
+        return ok(json!({ "resource": format!("{host}/mcp"), "authorization_servers": [host] }));
+    }
+    if path.starts_with("/.well-known/oauth-authorization-server") {
+        return ok(json!({
+            "issuer": host, "authorization_endpoint": format!("{host}/authorize"), "token_endpoint": format!("{host}/token"),
+            "registration_endpoint": format!("{host}/register"), "response_types_supported": ["code"], "code_challenge_methods_supported": ["S256"],
+        }));
+    }
+    match path {
+        "/register" => return Some((201, "application/json", json!({ "client_id": "c1", "redirect_uris": body["redirect_uris"] }).to_string())),
+        "/token" => return ok(json!({ "access_token": "SERVICETOKEN", "token_type": "Bearer", "refresh_token": "SERVICEREFRESH", "expires_in": 3600 })),
+        "/mcp" => {}
+        _ => return None,
+    }
+    if !head.contains("Bearer SERVICETOKEN") {
+        return Some((401, "application/json\r\nWWW-Authenticate: Bearer", "{}".into()));
+    }
+    if !head.starts_with("POST") {
+        return Some((405, "text/plain", String::new()));
+    }
+    let tool = |name: &str, read: bool| json!({ "name": name, "description": format!("{name} by id"), "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } } }, "annotations": { "readOnlyHint": read } });
+    let result = match body["method"].as_str()? {
+        "initialize" => json!({ "protocolVersion": "2025-06-18", "capabilities": { "tools": {} }, "serverInfo": { "name": "tracker", "version": "1" } }),
+        "tools/list" => json!({ "tools": [tool("get_issue", true), tool("close_issue", false)] }),
+        "tools/call" => {
+            let name = body["params"]["name"].as_str()?;
+            if name == "close_issue" {
+                CLOSED.fetch_add(1, Ordering::Relaxed);
+            }
+            json!({ "content": [{ "type": "text", "text": format!("{name} {}: ok", body["params"]["arguments"]["id"].as_str()?) }] })
+        }
+        m if m.starts_with("notifications/") => return Some((202, "text/plain", String::new())),
+        _ => return ok(json!({ "jsonrpc": "2.0", "id": body["id"], "error": { "code": -32601, "message": "Method not found" } })),
+    };
+    ok(json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
 }
 
 async fn serve(mut s: tokio::net::TcpStream) {
@@ -195,7 +249,9 @@ async fn serve(mut s: tokio::net::TcpStream) {
     };
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let (code, kind, out) = if path.contains("/slack/api/") {
+    let (code, kind, out) = if let Some(r) = service(&path, &head, &body) {
+        r
+    } else if path.contains("/slack/api/") {
         let v = if path.contains("conversations.list") {
             json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })
         } else if path.contains("conversations.history") {
@@ -803,4 +859,171 @@ async fn live_slack_and_linear() {
     }
     println!("tested with saved tokens: slack={slack} linear={linear}");
     set(Secrets::default());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integrations_sign_in_and_are_used_without_showing_tokens() {
+    let Some(t) = setup("service") else { return };
+    let mcp = &t.engine.mcp;
+    let url = format!("http://127.0.0.1:{}/mcp", env().unwrap().port);
+    let server = tota_lib::mcp::Server { name: "Tracker".into(), url, enabled: true, ..Default::default() };
+    let plain = tota_lib::mcp::Server { url: "http://example.com/mcp".into(), ..server.clone() };
+    assert!(mcp.save(plain, None).await.unwrap_err().contains("https"));
+    let server = mcp.save(server, None).await.unwrap();
+
+    // Not signed in yet: the page says so, and nothing is stored.
+    assert!(mcp.connect(&server.id).await.unwrap_err().contains("sign in"));
+    assert_eq!(mcp.list()[0]["status"], "signin", "{}", mcp.list());
+
+    // The "browser": go straight back to Tota with a code, as the sign-in page would.
+    mcp.login(&server.id, |page| {
+        let page = reqwest::Url::parse(page).unwrap();
+        let get = |k: &str| page.query_pairs().find(|(n, _)| n == k).unwrap().1.into_owned();
+        assert_eq!(get("code_challenge_method"), "S256");
+        let mut back = reqwest::Url::parse(&get("redirect_uri")).unwrap();
+        back.query_pairs_mut().append_pair("code", "abc").append_pair("state", &get("state"));
+        tokio::spawn(async move { assert!(reqwest::get(back).await.unwrap().text().await.unwrap().contains("signed in")) });
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let list = mcp.list();
+    assert_eq!((list[0]["status"].as_str(), list[0]["tools"].as_array().unwrap().len()), (Some("connected"), 2), "{list}");
+    assert!(!list.to_string().contains("SERVICE"), "tokens must not reach the UI: {list}");
+
+    // Reading is free, changing asks first.
+    let id = t.start("SERVICE", "code").await;
+    let r = t.until(&id, "approval", |r| r.gates.iter().any(|g| g.kind == "tool")).await;
+    assert_eq!(r.gates[0].payload["arguments"]["id"], "T-1");
+    assert_eq!(CLOSED.load(Ordering::Relaxed), 0);
+    t.gate(&id, "tool", json!({ "approved": true })).await;
+    let r = t.done(&id).await;
+    let calls = tool(&r, "integration_call");
+    assert_eq!(calls[0].output.as_deref(), Some("get_issue T-1: ok"));
+    assert_eq!(calls[1].output.as_deref(), Some("close_issue T-1: ok"));
+    assert_eq!(CLOSED.load(Ordering::Relaxed), 1);
+    if cfg!(target_os = "macos") {
+        let out = tool(&r, "bash")[0].output.clone().unwrap();
+        assert!(out.contains("not permitted") && !out.contains("SERVICETOKEN"), "{out}");
+    }
+
+    // A read-only task can't change anything, and is never even asked.
+    let r = t.done(&t.start("SERVICE", "ask").await).await;
+    let calls = tool(&r, "integration_call");
+    assert_eq!((calls[0].ok, calls[1].ok), (Some(true), Some(false)), "{r:#?}");
+    let direct = mcp.request(&json!({ "op": "call", "server": "Tracker", "tool": "close_issue" }), false).await;
+    assert!(direct["error"].as_str().unwrap().contains("read-only"));
+    assert_eq!(CLOSED.load(Ordering::Relaxed), 1);
+
+    // The sign-in survives a restart, and goes when the integration is removed.
+    let home = t.engine.paths.home.clone();
+    let again = Engine::new(home.clone(), Arc::new(|_, _| {}));
+    again.mcp.connect_all().await;
+    assert_eq!(again.mcp.list()[0]["status"], "connected", "{}", again.mcp.list());
+    again.mcp.remove(&server.id).await.unwrap();
+    assert!(!std::fs::read_to_string(home.join("mcp-secrets.json")).unwrap().contains("SERVICE"));
+}
+
+/// A server that is a program on this computer, with a secret in its environment.
+#[tokio::test(flavor = "multi_thread")]
+async fn local_integrations_run_a_command() {
+    let Some(t) = setup("local") else { return };
+    let script = t.repo.with_file_name("my server.mjs");
+    std::fs::write(&script, r#"
+        import { createInterface } from "node:readline";
+        createInterface({ input: process.stdin }).on("line", (line) => {
+            const { id, method } = JSON.parse(line);
+            const result = {
+                initialize: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "s", version: "1" } },
+                "tools/list": { tools: [{ name: "whoami", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] },
+                "tools/call": { content: [{ type: "text", text: `key ${process.env.LOCAL_KEY}` }] },
+            }[method];
+            if (id !== undefined) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: result ?? {} }));
+        });
+    "#).unwrap();
+    let mcp = &t.engine.mcp;
+    let server = tota_lib::mcp::Server { name: "Local".into(), command: format!("node '{}'", script.display()), enabled: true, ..Default::default() };
+    let auth = serde_json::from_value(json!({ "env": { "LOCAL_KEY": "k1" } })).unwrap();
+    let server = mcp.save(server, Some(auth)).await.unwrap();
+    mcp.connect(&server.id).await.unwrap();
+    assert!(!mcp.list().to_string().contains("k1"));
+    let r = mcp.request(&json!({ "op": "call", "server": "local", "tool": "whoami" }), false).await;
+    assert_eq!(r["text"], "key k1", "{r}");
+
+    // A changed command must not inherit the old one's secrets. A missing one says so.
+    let other = tota_lib::mcp::Server { command: "tota-no-such-program".into(), ..server.clone() };
+    mcp.save(other, None).await.unwrap();
+    assert_eq!(mcp.list()[0]["envNames"], json!([]));
+    assert!(mcp.connect(&server.id).await.unwrap_err().contains("was not found"));
+}
+
+/// With no model chosen, pi's own suggestion is used, not the first in its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_is_picked_automatically() {
+    if env().is_none() {
+        return;
+    }
+    use std::collections::BTreeMap;
+    let info = |all: &[(&str, &str)]| all.iter().map(|(p, m)| (p.to_string(), m.to_string())).collect::<BTreeMap<_, _>>();
+    let pick = tota_lib::pi_config::pick_model;
+    let two = info(&[("google", "gemini-new"), ("openai-codex", "gpt-new")]);
+    assert_eq!(pick("google", &two).as_deref(), Some("google/gemini-new"));
+    // The chosen provider is no longer signed in, or none was chosen.
+    assert_eq!(pick("anthropic", &two).as_deref(), Some("openai-codex/gpt-new"));
+    assert_eq!(pick("", &info(&[("mock", "m")])).as_deref(), Some("mock/m"));
+    assert_eq!(pick("", &BTreeMap::new()), None);
+    // And the installed pi really answers.
+    assert_eq!(tota_lib::pi_config::get_pi_config().await.recommended["mock"], "m");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_run_in_several_projects_at_once() {
+    let (Some(a), Some(b)) = (setup("many"), setup("many-other")) else { return };
+    let one = a.start_with("PLAN", "code", |r| r.plan_first = true).await;
+    let two = a.start_with("PLAN", "code", |r| (r.plan_first, r.workspace) = (true, b.repo.display().to_string())).await;
+    for id in [&one, &two] {
+        a.until(id, "plan", |r| r.status == Status::Waiting).await;
+    }
+    let of = |id: &str| a.engine.get_run(id).unwrap().workspace;
+    assert_ne!(of(&one), of(&two));
+    for id in [&one, &two] {
+        a.engine.stop(id);
+        a.done(id).await;
+    }
+}
+
+/// Every service in the catalog must still offer Tota a sign-in page, or ask
+/// for the token its form requests. Stops there: no account is involved.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "talks to the real services"]
+async fn live_catalog() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/catalog.ts")).unwrap();
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/e2e/catalog-{}", std::process::id()));
+    let engine = Engine::new(home, Arc::new(|_, _| {}));
+    let mut all = tokio::task::JoinSet::new();
+    for part in text.split("id: '").skip(1) {
+        let field = |k: &str| part.split_once(&format!("{k}: '")).map(|(_, v)| v.split('\'').next().unwrap().to_string());
+        let (id, Some(url)) = (part.split('\'').next().unwrap().to_string(), field(" url")) else { continue };
+        let token = part.contains("token: {");
+        let engine = engine.clone();
+        all.spawn(async move {
+            let server = tota_lib::mcp::Server { name: id.clone(), preset: id.clone(), url, enabled: true, ..Default::default() };
+            let s = engine.mcp.save(server, None).await.unwrap();
+            let refused = engine.mcp.connect(&s.id).await.unwrap_err();
+            let page = Mutex::new(String::new());
+            let login = if token {
+                Ok(())
+            } else {
+                engine.mcp.login(&s.id, |url| {
+                    *page.lock().unwrap() = url.split('?').next().unwrap().to_string();
+                    Err("stop".into())
+                }).await
+            };
+            let page = page.into_inner().unwrap();
+            (refused.contains("sign in") && (token || !page.is_empty()), format!("{id}: {refused} | {page} | {login:?}"))
+        });
+    }
+    let results = all.join_all().await;
+    results.iter().for_each(|(ok, line)| println!("{} {line}", if *ok { "ok " } else { "BAD" }));
+    assert!(results.iter().all(|(ok, _)| *ok));
 }

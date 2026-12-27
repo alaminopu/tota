@@ -13,13 +13,26 @@ Tota is a desktop app for handing coding tasks to an agent and reviewing the res
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
 
+You can run tasks in several projects at once; the sidebar lists your projects and what is waiting in each.
+
 **Review** and **Ask** tasks are read-only. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
 
 ## Requirements
 
-- [`pi`](https://github.com/badlogic/pi-mono) and a model provider key or subscription login (set up under Settings, Agent)
+- [`pi`](https://github.com/badlogic/pi-mono) installed with npm, and a ChatGPT or GitHub Copilot plan or a model provider API key (set up under Settings, Agent). Anthropic does not allow other apps to sign in with Claude plans, so Claude needs an API key
 - git
 - [GitHub CLI](https://cli.github.com), signed in, for pull requests
+
+## Integrations
+
+The **Integrations** page connects [MCP](https://modelcontextprotocol.io) servers so tasks can use other services: Sentry, Linear, Slack, GitHub, PostHog, Grafana, Datadog, Notion, Atlassian, Vercel, Supabase, Cloudflare and Stripe, or any server you add by web address or command.
+
+- Most sign in with your browser. Slack and GitHub need a token, because they don't let new apps register themselves.
+- Tools the service marks as read-only run freely. Any other tool asks you first, with its exact input. Tota relies on the service's own marking here.
+- Review and Ask tasks can only use read-only tools. Tasks started by an outside message ask before every use.
+- Tota makes the calls itself, so the agent sees results but not your tokens. A server you add by command runs outside the sandbox with your permissions.
+
+The inbox and routines use separate Slack, Linear and GitHub connections, set up at the bottom of the same page.
 
 ## Safety, and its limits
 
@@ -28,7 +41,7 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 - **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
 - **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.
 - **Limits:** a daily spending limit (from pi's cost estimates), a step limit and a concurrency limit.
-- Tokens are stored in `~/.tota/secrets.json`, unencrypted and readable only by your user account.
+- Tokens are stored in `~/.tota/secrets.json` and `mcp-secrets.json`, unencrypted and readable only by your user account.
 
 ## Development
 
@@ -42,11 +55,12 @@ bun run test          # unit and end-to-end tests; needs pi, uses a scripted loc
 bun run tauri:build   # installable bundle
 ```
 
-Two tests use real services and only run when asked, from `src-tauri`:
+Three tests use real services and only run when asked, from `src-tauri`:
 
 ```bash
 TOTA_LIVE_REPO=/path/to/clone cargo test --test e2e live_github -- --ignored   # opens a draft PR there; close it yourself
 cargo test --test e2e live_slack -- --ignored --nocapture                      # reads with the tokens saved in Tota; never posts
+cargo test --test e2e live_catalog -- --ignored --nocapture                    # checks each integration still offers sign-in
 ```
 
 The macOS build is signed ad hoc, not notarized. On another Mac, allow it once under System Settings, Privacy & Security. To distribute it, set `APPLE_SIGNING_IDENTITY` and notarization credentials for a Developer ID ([guide](https://v2.tauri.app/distribute/sign/macos/)).
@@ -59,8 +73,9 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 | `src-tauri/src/git.rs` | Worktrees, diffs, commits |
 | `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
 | `src-tauri/src/routines.rs`, `integrations.rs` | Triggers; Slack, Linear and GitHub |
+| `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |
 | `src/lib/useTota.ts` | UI state, mirrored from engine events |
 
 ### Demo Slack and Linear data
 
-`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Then turn on **Use demo data** in Settings, Slack.
+`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Then turn on **Use demo data** under Integrations, Slack.

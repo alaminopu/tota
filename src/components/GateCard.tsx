@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CircleHelp, ClipboardList, FileWarning, Gauge, Terminal } from 'lucide-react';
+import { CircleHelp, ClipboardList, FileWarning, Gauge, Plug, Terminal } from 'lucide-react';
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -109,6 +109,22 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
           'Allow once',
           'Decline',
           <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
+            Allow for this task
+          </button>,
+        )}
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'tool') {
+    return (
+      <Shell icon={<Plug size={16} />} title={`Allow ${p.tool} in ${p.server}?`} sub={String(p.reason ?? '')}>
+        <pre className="gate-code">{JSON.stringify(p.arguments ?? {}, null, 2)}</pre>
+        {noteField('If you decline, say why (optional)')}
+        {buttons(
+          'Allow once',
+          'Decline',
+          <button className="btn" disabled={busy} title={`Any later use of ${p.tool} in this task won’t ask`} onClick={() => void answer({ approved: true, remember: true })}>
             Allow for this task
           </button>,
         )}

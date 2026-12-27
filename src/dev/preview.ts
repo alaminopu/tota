@@ -1,7 +1,7 @@
 /** Sample data for viewing the UI in a browser. Never part of a release build. */
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Boot, Changes, Message, Run } from '../lib/types';
+import type { Boot, Changes, Integration, Message, Run } from '../lib/types';
 
 const now = Date.now();
 const ws = '/Users/you/projects/storefront';
@@ -51,6 +51,8 @@ const runs: Run[] = [
     gates: [{ id: 'g', kind: 'command', payload: { command: 'curl -X POST https://api.example.com/flush', reason: 'Sends data to another server' } }] }),
   run({ id: 'rev', title: 'Apply discounts per line in the cart total', status: 'review', worktree: '/w', headSha: 'a', baseSha: 'b', filesChanged: 2, additions: 7, deletions: 1,
     evidence: { summary: 'The cart total ignored line discounts. It now applies them per line and rounds once per line.', verification: 'Ran the cart tests: 12 passed, including a new one that failed before the change.', assumptions: ['Prices are always in cents'], untested: ['Multi-currency carts'], prTitle: 'Apply discounts per line in the cart total' } }),
+  run({ id: 'tool', title: 'Fix the null cart crash from Sentry', workspace: '/Users/you/projects/api', status: 'waiting', worktree: '/w', updatedAt: now - 5e5,
+    gates: [{ id: 'g', kind: 'tool', payload: { server: 'Sentry', tool: 'update_issue', arguments: { issueId: 'API-41', status: 'resolved' }, reason: 'Can make changes in Sentry' } }] }),
   run({ id: 'err', title: 'Summarize this repository', mode: 'ask', status: 'error', costUsd: 0, steps: 0 }),
   run({ id: 'go', title: 'Move the image pipeline to sharp', status: 'running', worktree: '/w', updatedAt: now }),
   run({ id: 'pr', title: 'Retry failed webhooks with backoff', outcome: 'pr', worktree: '/w', filesChanged: 2, additions: 88, deletions: 12,
@@ -92,6 +94,17 @@ const boot: Boot = {
 const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 
+const server = (s: Partial<Integration>): Integration => ({ id: 'x', name: '', preset: '', url: 'https://example.com', command: '', enabled: true, status: 'connected', tools: [], hasToken: false, envNames: [], ...s });
+const integrations = [
+  server({ id: 's1', name: 'Sentry', preset: 'sentry', tools: [
+    { name: 'search_issues', description: 'Find issues by text, project or status', readOnly: true },
+    { name: 'get_issue_details', description: 'One issue with its latest stack trace', readOnly: true },
+    { name: 'update_issue', description: 'Resolve, assign or ignore an issue', readOnly: false },
+  ] }),
+  server({ id: 's2', name: 'Linear', preset: 'linear', status: 'signin' }),
+  server({ id: 's3', name: 'Grafana', preset: 'grafana', url: '', command: 'uvx mcp-grafana', status: 'error', error: 'uvx was not found. Install it first.' }),
+];
+
 mockWindows('main');
 mockIPC(
   (cmd, args: any) => {
@@ -110,13 +123,14 @@ mockIPC(
           [1.84, 3.1, 0.6, 0, 0, 4.42, 2.2, 7.9, 1.1, 0.4, 0, 0, 2.7, 3.3, 5.2, 0.9, 1.6, 0, 0, 2.1].map((usd, i) => [new Date(Date.now() - i * 864e5).toLocaleDateString('sv'), usd]),
         ), spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
       case 'get_pi_config':
-        return { binaryPath: '/usr/local/bin/pi', version: '0.73.1', defaultProvider: 'anthropic', defaultModel: 'claude-sonnet', defaultThinkingLevel: 'medium', configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
+        return { binaryPath: '/usr/local/bin/pi', version: '0.73.1', defaultProvider: 'anthropic', defaultModel: '', recommended: fresh ? {} : { anthropic: 'claude-sonnet', 'openai-codex': 'gpt-codex' }, kinds: fresh ? {} : { anthropic: 'api_key', 'openai-codex': 'oauth' }, defaultThinkingLevel: 'medium', configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
       case 'fetch_inbox':
         return {
           slack: { configured: false, account: '', items: [] },
           linear: { configured: true, account: 'You', items: [{ id: 'i2', identifier: 'ENG-107', title: 'Capacity model refresh for Q2', description: '', url: 'https://linear.app', priority: 2, state: 'Backlog', labels: ['infra'], assignee: 'Raj' }] },
           github: { configured: true, account: 'you', items: [{ number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com', author: 'maya', isDraft: false, checks: 'pass' }] },
         };
+      case 'list_integrations': return fresh ? [] : integrations;
       case 'answer_gate': {
         const r = boot.runs.find((x) => x.id === args.id)!;
         void emit('tota:run', { ...r, status: 'running', gates: [] });
