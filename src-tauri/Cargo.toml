@@ -26,6 +26,7 @@ async-trait = "0.1"
 shell-words = "1"
 dunce = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
