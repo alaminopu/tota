@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, errorText } from './api';
+import { withProject } from './projects';
 import { createSaver } from './saver';
-import { isActive, needsYou } from './format';
+import { baseName, isActive, needsYou } from './format';
 import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
 /** App state. The Rust engine is the source of truth; this mirrors its events. */
@@ -133,9 +134,13 @@ export function useTota() {
     [say, setConfig],
   );
 
+  const opening = useRef(0);
   const openWorkspace = useCallback(
     async (path: string) => {
+      const turn = ++opening.current;
       const w = await api.inspectWorkspace(path);
+      // Another project was picked in the meantime.
+      if (turn !== opening.current) return;
       if (!w.exists) {
         say(`Folder not found: ${path}`, true);
         return;
@@ -145,9 +150,12 @@ export function useTota() {
       setInbox(null);
       await updateConfig((c) => ({
         activeWorkspace: w.path,
-        recentWorkspaces: [w.path, ...c.recentWorkspaces.filter((p) => p !== w.path)].slice(0, 8),
+        recentWorkspaces: withProject(c.recentWorkspaces, path, w.path),
       }));
-      void refreshInbox();
+      // Still the open project, even if a pick after it led nowhere.
+      if (wsPath.current === w.path) void refreshInbox();
+      if (turn !== opening.current) return;
+      if (path.startsWith(`${w.path}/`) || path.startsWith(`${w.path}\\`)) say(`${baseName(path)} is part of the ${w.name} repository, so ${w.name} is open`);
     },
     [refreshInbox, say, updateConfig],
   );
