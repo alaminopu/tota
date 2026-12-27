@@ -216,11 +216,12 @@ fn is_dismissed(s: &Saved, f: &Found) -> bool {
 }
 
 fn level(cfg: &Config, f: &Found) -> Level {
+    let levels = cfg.levels_for(&workspace(cfg, f));
     match f.item.kind.as_str() {
-        "review" => cfg.desk.reviews,
-        "mention" => cfg.desk.mentions,
-        "pr" => cfg.desk.own_prs,
-        "issue" => cfg.desk.issues,
+        "review" => levels.reviews,
+        "mention" => levels.mentions,
+        "pr" => levels.own_prs,
+        "issue" => levels.issues,
         _ => Level::Off,
     }
 }
@@ -279,12 +280,11 @@ fn team(f: &Found) -> &str {
 }
 
 fn workspace(cfg: &Config, f: &Found) -> String {
-    let key = match f.item.source.kind.as_str() {
-        "github" => return f.item.workspace.clone(),
-        "slack" => "slack",
-        _ => team(f),
-    };
-    if let Some(p) = cfg.desk.projects.get(key).filter(|p| !p.is_empty()) {
+    let s = &f.item.source;
+    if s.kind == "github" {
+        return f.item.workspace.clone();
+    }
+    if let Some(p) = cfg.project_for(&s.kind, &s.label) {
         return p.clone();
     }
     match projects(cfg).as_slice() {
@@ -409,7 +409,7 @@ async fn slack(e: &Engine) -> Batch {
     let cfg = e.config();
     let user = cfg.desk.slack_user.trim();
     let result = match api::slack_connected(e) && !user.is_empty() {
-        true => mentions(e, &api::parse_channels(&cfg.slack_channels), user).await,
+        true => mentions(e, &cfg.channels(), user).await,
         false => Ok(vec![]),
     };
     Batch { source: "slack", place: "slack".into(), result }

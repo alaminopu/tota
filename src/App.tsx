@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Check, Folder, FolderOpen, FolderPlus, Inbox, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { Activity, AlertTriangle, Check, Folder, FolderOpen, FolderPlus, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou } from './lib/format';
 import { useTota } from './lib/useTota';
 import ActivityView from './components/ActivityView';
 import Composer, { useDrafts } from './components/Composer';
-import InboxView from './components/InboxView';
 import IntegrationsView, { type InboxSource } from './components/IntegrationsView';
+import ProjectView, { type ProjectTab } from './components/ProjectView';
 import PullRequest, { type PrPageOf } from './components/PullRequest';
 import RoutinesView from './components/RoutinesView';
 import RunView from './components/RunView';
@@ -14,7 +14,7 @@ import SettingsView, { type SettingsTab } from './components/SettingsView';
 import Today from './components/Today';
 import { still, useMarker } from './components/ui';
 
-type View = 'today' | 'inbox' | 'routines' | 'integrations' | 'activity' | 'settings';
+type View = 'today' | 'project' | 'routines' | 'integrations' | 'activity' | 'settings';
 
 export default function App() {
   const tota = useTota();
@@ -22,6 +22,7 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(null);
   const [pr, setPr] = useState<PrPageOf | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('agent');
+  const [project, setProject] = useState<{ path: string; tab: ProjectTab; missing?: boolean } | null>(null);
   const [source, setSource] = useState<InboxSource | null>(null);
   const [asking, setAsking] = useState(false);
   const drafts = useDrafts();
@@ -44,14 +45,24 @@ export default function App() {
   };
   const hasProject = useRef(false);
   hasProject.current = !!ws?.exists;
+  const openProject = async (path: string, tab: ProjectTab = 'overview') => {
+    go('project');
+    setProject({ path, tab });
+    let found: string | null = null;
+    const ok = await tota.attempt(async () => (found = await tota.openWorkspace(path)));
+    // It may be part of a larger repository, or gone. Unless another was opened in the meantime.
+    setProject((now) => (now?.path === path ? { ...now, path: found ?? path, missing: ok && !found } : now));
+    return ok && !!found;
+  };
   /** Asks for a folder and opens it. False when cancelled or it could not be opened. */
   const pick = async () => {
     let path: string | null = null;
-    const ok = await tota.attempt(async () => {
-      path = await api.pickFolder();
-      if (path) await tota.openWorkspace(path);
-    });
-    return ok && !!path;
+    await tota.attempt(async () => (path = await api.pickFolder()));
+    return !!path && openProject(path);
+  };
+  const remove = async (path: string) => {
+    if (project?.path === path && view === 'project') go('today');
+    if (await tota.removeProject(path)) tota.say(`${baseName(path)} was removed from Tota. Its folder is untouched`);
   };
   const newTask = () => {
     // A task needs a project, so without one this asks for the folder first.
@@ -69,10 +80,9 @@ export default function App() {
       if (k === 'k' || k === 'n') latestNewTask.current();
       else if (k === ',') go('settings');
       else if (k === '1') go('today');
-      else if (k === '2') go('inbox');
-      else if (k === '3') go('routines');
-      else if (k === '4') go('integrations');
-      else if (k === '5') go('activity');
+      else if (k === '2') go('routines');
+      else if (k === '3') go('integrations');
+      else if (k === '4') go('activity');
       else return;
       e.preventDefault();
     };
@@ -81,7 +91,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!runId) scroll.current?.scrollTo(0, 0);
-  }, [view, runId, pr]);
+  }, [view, runId, pr, project?.path, project?.tab]);
 
   if (tota.fatal) return <div className="splash">Tota could not start: {tota.fatal}</div>;
   if (!config) return <div className="splash" data-tauri-drag-region />;
@@ -90,13 +100,9 @@ export default function App() {
   const needs = runs.filter(needsYou).length;
   const active = runs.filter((r) => isActive(r.status));
   const projects = config.recentWorkspaces;
-  const open = (path: string) => {
-    setRunId(null);
-    setPr(null);
-    // Go where the project shows. These pages look the same for every project.
-    if (['routines', 'integrations', 'activity'].includes(view) || (view === 'settings' && settingsTab !== 'workspace')) go('today');
-    if (path !== ws?.path) void tota.attempt(() => tota.openWorkspace(path));
-  };
+  const inProject = view === 'project' ? project : null;
+  // An open task or pull request shows which project it is in.
+  const current = run?.workspace ?? pr?.workspace ?? inProject?.path;
 
   const nav = (id: View, name: string, icon: React.ReactNode, count?: number) => (
     <button className="nav" aria-current={view === id && !run && !pr ? 'page' : undefined} onClick={() => go(id)}>
@@ -129,7 +135,6 @@ export default function App() {
         </button>
         <nav ref={pages}>
           {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs)}
-          {nav('inbox', 'Inbox', <Inbox size={16} className="nav-inbox" />)}
           {nav('routines', 'Routines', <Repeat size={16} className="nav-routines" />)}
           {nav('integrations', 'Integrations', <Plug size={16} className="nav-integrations" />, tota.integrations.filter((s) => s.enabled && s.status === 'signin').length)}
           {nav('activity', 'Activity', <Activity size={16} className="nav-activity" />)}
@@ -146,17 +151,17 @@ export default function App() {
             const waiting = runs.filter((r) => r.workspace === p && needsYou(r)).length;
             return (
               <div key={p} className="project">
-                <button className="side-run" aria-current={ws?.path === p ? 'true' : undefined} title={p} onClick={() => open(p)}>
+                <button className="side-run" aria-current={current === p ? 'page' : undefined} title={p} onClick={() => void openProject(p)}>
                   <Folder size={14} />
                   <span>{baseName(p)}</span>
                   {waiting > 0 ? <span key={waiting} className="nav-count">{waiting}</span> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
                 </button>
-                {ws?.path !== p && here.length === 0 && (
+                {here.length === 0 && (
                   <button
                     className="project-hide"
-                    aria-label={`Hide ${baseName(p)}`}
-                    title="Hide from this list. Nothing is deleted"
-                    onClick={() => void tota.updateConfig((c) => ({ recentWorkspaces: c.recentWorkspaces.filter((x) => x !== p) }))}
+                    aria-label={`Remove ${baseName(p)}`}
+                    title="Remove from Tota. The folder stays"
+                    onClick={() => void remove(p)}
                   >
                     <X size={12} />
                   </button>
@@ -203,7 +208,7 @@ export default function App() {
           </div>
         )}
         <div className="scroll" ref={scroll}>
-          {!ws?.exists && !run && (view === 'inbox' || (view === 'today' && runs.length === 0)) ? (
+          {!ws?.exists && !run && !pr && view === 'today' && runs.length === 0 ? (
             <div className="welcome">
               <h1>Welcome to Tota</h1>
               <p>Hand coding tasks to an agent that works in its own copy of your project, then review what it did.</p>
@@ -222,19 +227,29 @@ export default function App() {
               onPr={setPr}
               tota={tota}
               onOpen={setRunId}
-              onStarted={setRunId}
               onSettings={agentSettings}
               onCalendar={() => {
                 setSource('calendar');
                 go('integrations');
               }}
             />
-          ) : view === 'inbox' ? (
-            <InboxView
-              onPr={setPr}
+          ) : inProject ? (
+            <ProjectView
+              key={inProject.path}
               tota={tota}
-              onStarted={setRunId}
-              onSettings={(id) => {
+              path={inProject.path}
+              tab={inProject.tab}
+              onTab={(tab) => setProject({ ...inProject, tab })}
+              missing={!!inProject.missing}
+              onRemove={() => void remove(inProject.path)}
+              onOpen={setRunId}
+              onPr={setPr}
+              onSettings={agentSettings}
+              onAutomation={() => {
+                setSettingsTab('automation');
+                go('settings');
+              }}
+              onConnect={(id) => {
                 setSource(id);
                 go('integrations');
               }}
@@ -246,11 +261,11 @@ export default function App() {
           ) : view === 'activity' ? (
             <ActivityView tota={tota} onOpen={setRunId} />
           ) : (
-            <SettingsView tota={tota} tab={settingsTab} onTab={setSettingsTab} />
+            <SettingsView tota={tota} tab={settingsTab} onTab={setSettingsTab} onProject={(p) => void openProject(p, 'settings')} />
           )}
         </div>
-        {ws?.exists && (run || (!pr && (view === 'today' || view === 'inbox'))) && (
-          <Composer tota={tota} run={run} onStarted={setRunId} drafts={drafts} />
+        {(run || (!pr && ((view === 'today' && ws?.exists) || (inProject && !inProject.missing && ['overview', 'inbox', 'tasks'].includes(inProject.tab))))) && (
+          <Composer tota={tota} run={run} project={inProject?.path} onStarted={setRunId} drafts={drafts} />
         )}
       </main>
 
@@ -259,6 +274,7 @@ export default function App() {
           <Composer
             tota={tota}
             run={null}
+            project={inProject && !inProject.missing ? inProject.path : null}
             drafts={drafts}
             onStarted={(id) => {
               setAsking(false);

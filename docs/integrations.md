@@ -7,4 +7,4 @@ The **Integrations** page connects [MCP](https://modelcontextprotocol.io) server
 - Read-only tasks can only use read-only tools. Tasks started by an outside message ask before every use.
 - Tota makes the calls itself, so the agent sees results but not your tokens. A server you add by command runs outside the sandbox with your permissions.
 
-Today, the inbox and routines use separate GitHub, Linear and Slack connections, set up at the bottom of the same page. Your calendar is there too: pick Google, Outlook, iCloud, Proton (paid plans) or another one, and paste its private iCal link. Tota only reads it.
+Today, project inboxes and routines use separate GitHub, Linear and Slack connections, set up at the bottom of the same page. Your calendar is there too: pick Google, Outlook, iCloud, Proton (paid plans) or another one, and paste its private iCal link. Tota only reads it.

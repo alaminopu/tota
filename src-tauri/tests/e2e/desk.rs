@@ -537,3 +537,30 @@ async fn live_pr() {
     let f = v.files.iter().find(|f| f.status != "D" && f.additions > 0).unwrap();
     println!("{}: {} characters", f.path, tota_lib::pr::file(&url, &v.head, &f.path, &here).await.unwrap().len());
 }
+
+/// Each project decides for itself what Tota does there, and with which model.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_can_have_its_own_settings() {
+    use tota_lib::store::{Levels, WorkspaceConfig};
+    let Some(d) = desk("desk-own").await else { return };
+    let web = d.web.display().to_string();
+    github(&d.t.repo, "pr-list-review", json!([pr(&format!("{APP}/81"), "a", "", T1)]));
+    github(&d.web, "pr-list-review", json!([pr("https://github.com/acme/web/pull/82", "a", "", T1)]));
+    d.levels(Level::Prepare, Level::Off, Level::Off, Level::Off);
+    d.set(|c| drop(c.workspaces.insert(web.clone(), WorkspaceConfig { levels: Some(Levels::default()), ..Default::default() })));
+    d.refresh().await;
+    d.run(&format!("review:{APP}/81")).await;
+    assert_eq!(d.runs().len(), 1, "nothing starts in the project that turned it off");
+
+    d.set(|c| c.workspaces.get_mut(&web).unwrap().levels = Some(Levels { reviews: Level::Prepare, ..Default::default() }));
+    d.refresh().await;
+    d.run("review:https://github.com/acme/web/pull/82").await;
+
+    // A model of its own, which a task can still override.
+    d.set(|c| c.workspaces.get_mut(&web).unwrap().model = "acme/none".into());
+    let ask = |model: Option<&str>| StartRequest { prompt: "ECHO".into(), mode: "ask".into(), workspace: web.clone(), model: model.map(String::from), ..Default::default() };
+    assert_eq!(d.t.engine.start(ask(None)).await.unwrap().model.as_deref(), Some("acme/none"));
+    assert_eq!(d.t.engine.start(ask(Some("acme/other"))).await.unwrap().model.as_deref(), Some("acme/other"));
+    d.all_done().await;
+}

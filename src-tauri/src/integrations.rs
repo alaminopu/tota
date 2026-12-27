@@ -353,10 +353,10 @@ fn readable(e: &Engine, raw: &str) -> String {
 }
 
 pub async fn linear_issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
-    let team = e.config().linear_team.trim().to_uppercase();
+    let teams = e.config().teams();
     let mut filter = json!({ "state": { "type": { "nin": ["completed", "canceled"] } } });
-    if !team.is_empty() {
-        filter["team"] = json!({ "key": { "eq": team } });
+    if !teams.is_empty() {
+        filter["team"] = json!({ "key": { "in": teams } });
     }
     issues(e, filter).await
 }
@@ -573,7 +573,7 @@ pub async fn merge(pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String
 }
 
 pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
-    let watched = parse_channels(&e.config().slack_channels);
+    let watched = e.config().channels();
     let slack_feed = async {
         let Some(ep) = slack(e) else { return Feed::off() };
         Feed::from(
@@ -642,10 +642,9 @@ pub struct NewIssue {
     pub team: String,
 }
 
-/// Create an issue in the chosen team, or in the only one there is.
-pub async fn linear_create(e: &Engine, title: &str, body: &str) -> Result<NewIssue, String> {
+/// Create an issue in the team with this key, or in the only one there is.
+pub async fn linear_create(e: &Engine, chosen: &str, title: &str, body: &str) -> Result<NewIssue, String> {
     let ep = linear(e).ok_or("Linear is not connected.")?;
-    let chosen = e.config().linear_team.trim().to_uppercase();
     let filter = if chosen.is_empty() { json!({}) } else { json!({ "key": { "eq": chosen } }) };
     let q = "query($filter: TeamFilter) { teams(first: 50, filter: $filter) { nodes { id key } } }";
     let d = ep.graphql(q, json!({ "filter": filter })).await?;

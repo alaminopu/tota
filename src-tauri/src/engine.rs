@@ -349,6 +349,7 @@ impl Engine {
         let title = Some(req.title.trim())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
+        let own = self.config().workspaces.get(&ws.path).map(|w| w.model.clone());
         let now = now_ms();
         let id = format!("run-{now}-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let mut r = Run {
@@ -359,7 +360,7 @@ impl Engine {
             status: Status::Queued,
             created_at: now,
             updated_at: now,
-            model: req.model.filter(|m| !m.trim().is_empty()),
+            model: req.model.or(own).filter(|m| !m.trim().is_empty()),
             plan_first: req.plan_first && edits && !req.autopilot,
             autopilot: req.autopilot && edits,
             auto_rounds: 0,

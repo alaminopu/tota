@@ -3,12 +3,13 @@ import { ChevronRight, Sparkles } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { baseName, isActive, modeName, money, needsYou, plural, timeAgo } from '../lib/format';
-import { brief, dayKey, deskGroups, fromKey, greeting, readyProposals, sortNeeds, taskOf } from '../lib/desk';
+import { baseName, modeName, money, plural, timeAgo } from '../lib/format';
+import { brief, dayKey, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
+import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
 import DayStrip from './DayStrip';
-import DeskList, { todoCount } from './DeskList';
+import DeskList from './DeskList';
 import GateCard from './GateCard';
 import PastDay, { pastBrief } from './PastDay';
 import type { PrPageOf } from './PullRequest';
@@ -44,43 +45,77 @@ export function RunRow({ run, onOpen, showRepo, open }: { run: Run; onOpen: (id:
 export default function Today({
   tota,
   onOpen,
-  onStarted,
   onSettings,
   onCalendar,
   onPr,
 }: {
   tota: Tota;
   onOpen: (id: string) => void;
-  onStarted: (id: string) => void;
   onSettings: () => void;
   onCalendar: () => void;
   onPr: (pr: PrPageOf) => void;
 }) {
-  const { runs, workspace: ws, pi, desk } = tota;
   const now = useNow();
   const today = dayKey(now);
   const [picked, setPicked] = useState<string | null>(null);
   const day = picked ?? today;
   const onDay = (key: string) => setPicked(key === dayKey(Date.now()) ? null : key);
   const data = useDay(day, tota.secrets.calendar);
-  const [later, setLater] = useState(() => localStorage.getItem(LATER) === 'yes');
-  // A failure keeps its place here until you leave, so nothing jumps once you have seen it.
-  const failed = runs.filter((r) => r.status === 'error' && !r.seen).map((r) => r.id);
-  const kept = useRef(new Set<string>()).current;
-  failed.forEach((id) => kept.add(id));
-  const needs = sortNeeds(runs.filter((r) => needsYou(r) || (r.status === 'error' && kept.has(r.id))));
-  const working = runs.filter((r) => isActive(r.status) && r.status !== 'waiting');
-  const onDesk = new Set(desk ? deskGroups(desk.items, runs).flatMap((g) => g.items.map((i) => taskOf(i, runs)?.id)) : []);
-  const finished = runs.filter((r) => !needs.includes(r) && !onDesk.has(r.id) && !isActive(r.status) && dayKey(r.updatedAt) === today);
-  const multi = new Set(runs.map((r) => r.workspace)).size > 1;
+  const work = useWork(tota);
   const meetings = (data.day?.events ?? []).filter((e) => !e.allDay && e.start > now).length;
 
-  const start = (prompt: string, title: string, mode: 'review' | 'ask') =>
-    tota.attempt(async () => onStarted((await api.start({ prompt, title, mode, workspace: ws!.path })).id));
+  return (
+    <section>
+      <header className="page-head day-head">
+        <div>
+          <h1>{day === today ? greeting(new Date(now).getHours()) : fromKey(day).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
+          <p>
+            {day === today
+              ? brief(work.needs, work.working.length, todoCount(work.desk), meetings)
+              : day < today ? pastBrief(data.day) : 'Not here yet.'}
+          </p>
+        </div>
+        <DayStrip day={day} today={today} runs={tota.runs} onDay={onDay} />
+      </header>
+      <div className="day-grid" key={day}>
+        <Schedule events={data.day?.events ?? null} error={data.day?.calendarError} live={day === today} connected={tota.secrets.calendar} onConnect={onCalendar} />
+        <div className="day-main">
+          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} /> : <PastDay day={data.day} past={day < today} onOpen={onOpen} />}
+        </div>
+      </div>
+    </section>
+  );
+}
 
+/** What waits, what is going on and what there is to do, everywhere or in one project. */
+export function Board({
+  tota,
+  work,
+  project,
+  onOpen,
+  onSettings,
+  onPr,
+  onAll,
+}: {
+  tota: Tota;
+  work: Work;
+  project?: string;
+  onOpen: (id: string) => void;
+  onSettings: () => void;
+  onPr: (pr: PrPageOf) => void;
+  /** Opens the list of every task. */
+  onAll?: () => void;
+}) {
+  const { pi } = tota;
+  const { desk, needs, working, runs } = work;
+  const [later, setLater] = useState(() => localStorage.getItem(LATER) === 'yes');
+  const ws = tota.workspace?.exists && (!project || tota.workspace.path === project) ? tota.workspace : null;
+  const many = !project && new Set(runs.map((r) => r.workspace)).size > 1;
   const setup = pi && (!pi.binaryPath || pi.configuredProviders.length === 0);
-
-  const board = () => (
+  const done = project ? work.rest.slice(0, 5) : work.finished;
+  const start = (prompt: string, title: string, mode: 'review' | 'ask') =>
+    tota.attempt(async () => onOpen((await api.start({ prompt, title, mode, workspace: ws!.path })).id));
+  return (
     <>
       {setup && (
         <div className="notice">
@@ -94,7 +129,7 @@ export default function Today({
         </div>
       )}
 
-      {!setup && !tota.config!.desk.on && !later && ws?.exists && (
+      {!project && !setup && !tota.config!.desk.on && !later && ws && (
         <AutomationCard
           tota={tota}
           onLater={() => {
@@ -109,7 +144,7 @@ export default function Today({
         <div className="group">
           <h2>Needs you</h2>
           {needs.map((r, n) => (
-            <NeedRow key={r.id} run={r} first={n === 0} tota={tota} onOpen={onOpen} showRepo={multi} />
+            <NeedRow key={r.id} run={r} first={n === 0} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}
@@ -118,25 +153,32 @@ export default function Today({
         <div className="group">
           <h2>In progress</h2>
           {working.map((r) => (
-            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo={multi} />
+            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}
 
       {desk && <DeskList onPr={onPr} tota={tota} desk={desk} onOpen={onOpen} />}
 
-      {finished.length > 0 && (
+      {done.length > 0 && (
         <div className="group">
-          <h2>Finished today</h2>
-          {finished.map((r) => (
-            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo={multi} />
+          <div className="group-head">
+            <h2>{project ? 'Recent tasks' : 'Finished today'}</h2>
+            {project && work.rest.length > done.length && (
+              <button className="link-btn" onClick={onAll}>
+                All tasks
+              </button>
+            )}
+          </div>
+          {done.map((r) => (
+            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}
 
-      {ws?.exists && ws.changedFiles > 0 && (
+      {project && ws && ws.changedFiles > 0 && (
         <div className="group">
-          <h2>Your working tree in {ws.name}</h2>
+          <h2>Your own changes</h2>
           <div className="line">
             <span>
               {plural(ws.changedFiles, 'uncommitted file')} on <span className="mono">{ws.branch}</span>
@@ -157,8 +199,8 @@ export default function Today({
         </div>
       )}
 
-      {runs.length === 0 && ws?.exists && todoCount(desk) === 0 && (
-        <Empty icon={<Sparkles size={20} className="nav-today" />} title="Hand off your first task">
+      {runs.length === 0 && ws && todoCount(desk) === 0 && (
+        <Empty icon={<Sparkles size={20} className="nav-today" />} title={project ? `Hand off the first task in ${ws.name}` : 'Hand off your first task'}>
           <p>
             Describe a change below. Tota works on its own branch in a separate copy of the project, then shows you the
             diff. Your files stay as they are until you apply it.
@@ -178,28 +220,6 @@ export default function Today({
         </Empty>
       )}
     </>
-  );
-
-  return (
-    <section>
-      <header className="page-head day-head">
-        <div>
-          <h1>{day === today ? greeting(new Date(now).getHours()) : fromKey(day).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
-          <p>
-            {day === today
-              ? brief(needs, working.length, todoCount(desk), meetings)
-              : day < today ? pastBrief(data.day) : 'Not here yet.'}
-          </p>
-        </div>
-        <DayStrip day={day} today={today} runs={runs} onDay={onDay} />
-      </header>
-      <div className="day-grid" key={day}>
-        <Schedule events={data.day?.events ?? null} error={data.day?.calendarError} live={day === today} connected={tota.secrets.calendar} onConnect={onCalendar} />
-        <div className="day-main">
-          {day === today ? board() : <PastDay day={data.day} past={day < today} onOpen={onOpen} />}
-        </div>
-      </div>
-    </section>
   );
 }
 

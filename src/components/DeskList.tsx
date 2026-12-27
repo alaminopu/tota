@@ -117,6 +117,3 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
     </div>
   );
 }
-
-/** How many things are on the desk without a task yet. */
-export const todoCount = (desk: Desk | null) => desk?.items.filter((i) => !i.dismissed && !i.runId).length ?? 0;

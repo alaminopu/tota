@@ -37,7 +37,7 @@ pub async fn offers(e: &Engine, r: &Run) -> Vec<Offer> {
             add("linear_comment", or(&s.label, "Linear"));
         }
         // Without a chosen team the only one is looked up when sending.
-        add("linear_issue", or(&e.config().linear_team.trim().to_uppercase(), "Linear"));
+        add("linear_issue", or(&e.config().team_for(&r.workspace), "Linear"));
     }
     let remote = exec("git", &["remote", "get-url", "origin"], Path::new(&r.workspace)).await.unwrap_or_default();
     if let Some(repo) = github_repo(&remote) {
@@ -411,7 +411,7 @@ async fn deliver(e: &Engine, r: &Run, p: &Proposal, review: Option<&ReviewPost>)
             Sent { url, note: format!("Commented on {target}."), target }
         }
         "linear_issue" => {
-            let issue = api::linear_create(e, &p.title, &p.body).await?;
+            let issue = api::linear_create(e, &e.config().team_for(&r.workspace), &p.title, &p.body).await?;
             Sent { note: format!("Created {} {}", issue.identifier, issue.url), url: issue.url, target: issue.team }
         }
         "github_issue" => {

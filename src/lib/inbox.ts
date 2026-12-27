@@ -1,3 +1,4 @@
+import { projectFor } from './projects';
 import type { Inbox, Run, SlackMessage, StartRequest } from './types';
 
 /** Outside text is quoted, so the agent reads it as information. */
@@ -90,6 +91,15 @@ export function sortInbox(items: Item[], runs: Run[], dismissed: Record<string, 
     (findTask(i, runs, workspace) ? out.handed : away ? out.dismissed : out.todo).push(i);
   }
   return out;
+}
+
+/** The inbox of one project. What nobody gave to a project yet shows in all of them. */
+export function inboxOf(inbox: Inbox, homes: Record<string, string>, path: string, runs: Run[], dismissed: Record<string, number>, only?: keyof Inbox | null) {
+  const here = collect(inbox).filter((i) => {
+    const home = i.source === 'github' ? path : projectFor(homes, i.source, i.request.source!.label);
+    return !home || home === path;
+  });
+  return sortInbox(here, runs, dismissed, path, only);
 }
 
 /** Remembers each item's own last activity, so anything newer brings it back whatever this computer's clock says. */

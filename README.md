@@ -36,7 +36,7 @@ Then open **Settings, Agent** and sign in with a ChatGPT or GitHub Copilot plan,
 
 ## Docs
 
-- [How it works](docs/how-it-works.md): your day, tasks, Autopilot, the inbox and routines
+- [How it works](docs/how-it-works.md): tasks, projects and their settings, your day, Autopilot
 - [Integrations](docs/integrations.md): GitHub, Linear, Slack, calendars, Sentry and any MCP server
 - [Safety](docs/safety.md): the sandbox, approvals and their limits
 - [Development](docs/development.md): running, testing and finding your way around the code

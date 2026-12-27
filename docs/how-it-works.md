@@ -7,17 +7,30 @@
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
 
-You can run tasks in several projects at once; the sidebar lists your projects and what is waiting in each.
+You can run tasks in several projects at once. The sidebar lists your projects and what is waiting in each.
 
 Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit** or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits always works in its own copy.
 
-**Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
+## Projects
+
+**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear issues, pull requests and Slack messages to hand to an agent. The message box on a project's page always works in that project.
+
+Each project has its own **Settings**. What you don't set there follows the general settings.
+
+- **Automation**: how far Tota goes by itself in this project, for each kind of work, and whether Autopilot may merge.
+- **Work that belongs here**: its Linear teams and Slack channels. Work that no project has claimed shows in the inbox of each.
+- **New tasks**: the access level Code tasks start with, the model, and a setup command for fresh copies.
+- **Rules** for the agent, and the project's AGENTS.md. Rules for all projects are in the general settings.
+
+Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay.
+
+**Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
 
 ## Your day
 
 **Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear issues assigned to you. Your calendar is next to it. Pick another day to see what was worked on, decided and sent.
 
-Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**:
+Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 
 | | Prepare | Do it |
 | --- | --- | --- |
@@ -28,11 +41,11 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
-To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks once which project a Linear team or Slack belongs to.
+To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team or Slack belongs to, and you can set it in each project's settings.
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Click a finding's place to see it in the code. Replies, comments and new issues wait as drafts you can edit before sending.
 
-**Reading a pull request:** open any pull request from Today or the Inbox to read its description and changes, without starting a task. On a review, the **Changes** tab shows each finding under the line it is about, and says so when new commits were pushed since. You can unfold the lines between changes and open the whole file. This reads from GitHub and changes nothing in your copy of the project.
+**Reading a pull request:** open any pull request from Today or a project's inbox to read its description and changes, without starting a task. On a review, the **Changes** tab shows each finding under the line it is about, and says so when new commits were pushed since. You can unfold the lines between changes and open the whole file. This reads from GitHub and changes nothing in your copy of the project.
 
 **Commenting on lines:** click a line number in a pull request to write about that line, or turn one of the review's findings into your own comment. Comments stay on this computer until you choose **Post review**. Then they go out together, from your GitHub account, as one review with the written summary. It is always a comment: approving is something you do on GitHub. If new commits arrive first, each comment follows its line, and one whose line is gone is set aside instead of posted in the wrong place. On a review task you can also send a question about a line to the agent with **Ask Tota**.
 
@@ -52,4 +65,4 @@ It stops and hands the task back when:
 
 Risky commands, such as `sudo` or sending data to another server, are refused. Changes in connected services still ask you. Tasks a routine starts from a Slack message, issue or pull request still ask before each command, because other people wrote that text.
 
-Merging is up to you, unless you turn on **Let Autopilot merge** for a project in Settings. It then merges once the checks pass and any required review is approved, and only the exact commit that was checked.
+Merging is up to you, unless you turn on **Let Autopilot merge** in a project's settings. It then merges once the checks pass and any required review is approved, and only the exact commit that was checked.

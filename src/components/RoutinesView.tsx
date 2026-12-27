@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Clock, Pause, Play, Plus, Repeat } from 'lucide-react';
+import { AlertTriangle, Clock, Folder, Pause, Play, Plus, Repeat } from 'lucide-react';
 import type { Inbox, Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, modeName, timeAgo } from '../lib/format';
 import Logo from './Logo';
+import Picker from './Picker';
 import { Empty, Menu, Toggle } from './ui';
 
 const blank = (workspace: string): Routine => ({
@@ -71,10 +72,11 @@ function describe(t: Trigger): string {
   }
 }
 
-export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShowToday: () => void }) {
+/** All routines, or with `project` only that one's. */
+export default function RoutinesView({ tota, project, onShowToday }: { tota: Tota; project?: string; onShowToday: () => void }) {
   const [editing, setEditing] = useState<Routine | null>(null);
-  const { routines } = tota;
-  const ws = tota.workspace?.path ?? '';
+  const routines = tota.routines.filter((r) => !project || r.workspace === project);
+  const ws = project ?? tota.workspace?.path ?? '';
 
   const save = async (r: Routine) => {
     if (await tota.attempt(() => api.saveRoutine(r), 'Routine saved')) setEditing(null);
@@ -82,14 +84,18 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
 
   return (
     <section>
-      <header className="page-head">
-        <div>
-          <h1>Routines</h1>
-          <p>Tasks that start on their own while Tota is open. Results wait for you in Today, and nothing is pushed unless you turn on Autopilot.</p>
-        </div>
+      <header className={project ? 'tab-head' : 'page-head'}>
+        {project ? (
+          <p>Tasks that start on their own in this project while Tota is open.</p>
+        ) : (
+          <div>
+            <h1>Routines</h1>
+            <p>Tasks that start on their own while Tota is open. Results wait for you in Today, and nothing is pushed unless you turn on Autopilot.</p>
+          </div>
+        )}
         {!editing && (
           <div className="btns">
-            {!tota.paused && routines.some((r) => r.enabled) && (
+            {!project && !tota.paused && routines.some((r) => r.enabled) && (
               <button className="btn" title="Also stops running tasks, until you resume" onClick={() => void tota.setPaused(true)}>
                 <Pause size={12} />
                 Pause all
@@ -103,7 +109,7 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
         )}
       </header>
 
-      {editing && <Form key={editing.id} initial={editing} inbox={tota.inbox} onCancel={() => setEditing(null)} onSave={save} />}
+      {editing && <Form key={editing.id} initial={editing} inbox={tota.inbox} projects={project ? [] : tota.config!.recentWorkspaces} onCancel={() => setEditing(null)} onSave={save} />}
 
       {routines.length === 0 && !editing && (
         <Empty icon={<Repeat size={20} className="nav-routines" />} title="No routines yet">
@@ -135,7 +141,7 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
             <div className="routine-main">
               <div className="routine-title">{r.title}</div>
               <div className="routine-sub">
-                {describe(r.trigger)} · {modeName[r.mode]} in {baseName(r.workspace)}
+                {describe(r.trigger)} · {modeName[r.mode]}{!project && ` in ${baseName(r.workspace)}`}
                 {r.lastFiredAt ? ` · last ran ${timeAgo(r.lastFiredAt)}` : ''}
               </div>
               {r.enabled && r.lastError && <div className="routine-sub minus">{r.lastError}</div>}
@@ -165,7 +171,7 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
   );
 }
 
-function Form({ initial, inbox, onCancel, onSave }: { initial: Routine; inbox: Inbox | null; onCancel: () => void; onSave: (r: Routine) => void }) {
+function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine; inbox: Inbox | null; /** To choose from. */ projects: string[]; onCancel: () => void; onSave: (r: Routine) => void }) {
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
@@ -183,6 +189,19 @@ function Form({ initial, inbox, onCancel, onSave }: { initial: Routine; inbox: I
         Name
         <input className="field" value={r.title} onChange={(e) => setR({ ...r, title: e.target.value })} required autoFocus />
       </label>
+      {projects.length > 1 && (
+        <div className="form-field">
+          Project
+          <Picker
+            below
+            label="Project"
+            value={r.workspace}
+            empty={{ label: r.workspace ? baseName(r.workspace) : 'Choose a project', icon: <Folder size={14} /> }}
+            options={projects.map((p) => ({ value: p, label: baseName(p), note: p, icon: <Folder size={14} /> }))}
+            onChange={(workspace) => setR({ ...r, workspace })}
+          />
+        </div>
+      )}
       <div className="form-row">
         <label>
           Starts from

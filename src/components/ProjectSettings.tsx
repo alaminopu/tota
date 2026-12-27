@@ -1,0 +1,188 @@
+import React, { useState } from 'react';
+import { Cpu } from 'lucide-react';
+import type { Access, ProjectConfig, Workspace } from '../lib/types';
+import type { Tota } from '../lib/useTota';
+import { api } from '../lib/api';
+import { LEVELS } from '../lib/desk';
+import { retie, tied, type Tie } from '../lib/projects';
+import { Levels, ROWS } from './Automation';
+import { ACCESS } from './Composer';
+import Picker from './Picker';
+import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
+
+/** What is true for this project only. Anything not chosen here follows the general settings. */
+export default function ProjectSettings({ tota, ws, onAutomation, onRemove }: { tota: Tota; ws: Workspace; onAutomation: () => void; onRemove: () => void }) {
+  const c = tota.config!;
+  const own: ProjectConfig = c.workspaces[ws.path] ?? { setupCommand: '' };
+  const set = (change: Partial<ProjectConfig>) =>
+    tota.updateConfig((now) => ({ workspaces: { ...now.workspaces, [ws.path]: { ...now.workspaces[ws.path], setupCommand: now.workspaces[ws.path]?.setupCommand ?? '', ...change } } }));
+  const recheck = (ok: boolean) => void (ok && api.refreshDesk().catch(() => {}));
+  const { reviews, mentions, ownPrs, issues } = c.desk;
+  const general = { reviews, mentions, ownPrs, issues };
+  const which = useMarker<HTMLDivElement>();
+  const models = tota.pi?.models ?? [];
+  const single = c.recentWorkspaces.length < 2;
+
+  const tie = (kind: Tie, title: string, placeholder: string, help: string) => (
+    <Setting title={title} help={help}>
+      <SavedInput
+        className="mono"
+        aria-label={title}
+        placeholder={placeholder}
+        value={tied(c.desk.projects, ws.path, kind).join(', ')}
+        onSave={async (text) => {
+          const { moved } = retie(tota.config!.desk.projects, ws.path, kind, text);
+          const ok = await tota.updateConfig((now) => ({ desk: { ...now.desk, projects: retie(now.desk.projects, ws.path, kind, text).homes } }));
+          if (ok && moved.length) tota.say(`${moved.join(', ')} moved here from another project`);
+          recheck(ok);
+          if (ok) void tota.refreshInbox().catch(() => {});
+        }}
+      />
+    </Setting>
+  );
+
+  return (
+    <div className="settings">
+      <h2>What Tota does by itself here</h2>
+      {!c.desk.on && (
+        <div className="notice">
+          <div>
+            <strong>Tota isn’t starting work by itself</strong>
+            <div>Your choices here apply once you turn that on.</div>
+          </div>
+          <button className="btn" onClick={onAutomation}>
+            Automation settings
+          </button>
+        </div>
+      )}
+      <div className="panel">
+        <Setting title="Automation" help={own.levels ? 'Chosen for this project.' : ROWS.map((r) => `${r.short}: ${LEVELS.find((l) => l.value === general[r.kind])!.label}`).join(' · ')}>
+          <div className="segmented" role="radiogroup" aria-label="Automation" ref={which} onKeyDown={radioKeys}>
+            <button {...radio(!own.levels)} onClick={() => void set({ levels: null }).then(recheck)}>
+              As everywhere
+            </button>
+            <button {...radio(!!own.levels)} onClick={() => !own.levels && void set({ levels: general })}>
+              Its own
+            </button>
+          </div>
+        </Setting>
+        {own.levels && <Levels desk={own.levels} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
+        <Setting title="Let Autopilot merge" help="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
+          <Toggle on={!!own.autoMerge} label="Let Autopilot merge" onChange={(autoMerge) => void set({ autoMerge })} />
+        </Setting>
+      </div>
+
+      {(tota.secrets.linear || tota.secrets.slack) && (
+        <>
+          <h2>Work that belongs here</h2>
+          <div className="panel">
+            {tota.secrets.linear && tie('team', 'Linear teams', 'ENG, WEB', single ? 'With one project, every team belongs here. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its team.')}
+            {tota.secrets.slack && tie('channel', 'Slack channels', '#storefront', single ? 'With one project, every channel belongs here.' : 'Messages from these channels show here. The Tota bot has to be in them.')}
+          </div>
+        </>
+      )}
+
+      <h2>New tasks</h2>
+      <div className="panel">
+        <Setting title="Code tasks start with" help="You can still change it for each task.">
+          <Picker
+            below
+            className="access"
+            label="Code tasks start with"
+            value={own.access || 'edit'}
+            options={(Object.keys(ACCESS) as Access[]).map((a) => ({ value: a, label: ACCESS[a].label, icon: ACCESS[a].icon, note: ACCESS[a].note.code }))}
+            onChange={(access) => void set({ access })}
+          />
+        </Setting>
+        <Setting title="Model" help={own.model ? 'Used for new tasks in this project.' : 'Uses the model from Settings, Agent.'}>
+          <Picker
+            below
+            label="Model"
+            value={own.model ?? ''}
+            empty={{ label: own.model ?? '', icon: <Cpu size={14} /> }}
+            options={[
+              { value: '', label: 'As everywhere', icon: <Cpu size={14} /> },
+              ...models.map((m) => ({ value: `${m.provider}/${m.model}`, label: m.model, note: m.provider, icon: <Cpu size={14} /> })),
+            ]}
+            onChange={(model) => void set({ model })}
+          />
+        </Setting>
+        <Setting title="Setup command" help="Runs once in each task’s fresh copy of the project. $TOTA_WORKSPACE is your original folder.">
+          <SavedInput className="mono" aria-label="Setup command" placeholder="bun install" value={own.setupCommand} onSave={(setupCommand) => void set({ setupCommand })} />
+        </Setting>
+      </div>
+
+      <h2>Rules for tasks here</h2>
+      <Rules tota={tota} workspace={ws.path} />
+      <AgentsMd key={ws.path} tota={tota} ws={ws} />
+
+      <h2>This project</h2>
+      <div className="panel">
+        <Setting title="Remove from Tota" help="Takes it off your list and stops automatic work here. The folder and its tasks stay.">
+          <button className="btn" disabled={tota.runs.some((r) => r.workspace === ws.path && ['queued', 'running', 'waiting'].includes(r.status))} onClick={onRemove}>
+            Remove
+          </button>
+        </Setting>
+      </div>
+    </div>
+  );
+}
+
+/** Rules for one project, or for all of them without `workspace`. */
+export function Rules({ tota, workspace = '' }: { tota: Tota; workspace?: string }) {
+  const [rule, setRule] = useState('');
+  const { memory } = tota.config!;
+  const everywhere = workspace ? memory.filter((m) => !m.workspace).length : 0;
+  return (
+    <div className="panel">
+      {memory
+        .filter((m) => (m.workspace || '') === workspace)
+        .map((m) => (
+          <Setting key={m.id} title={m.rule}>
+            <button className="btn" onClick={() => void tota.updateConfig((c) => ({ memory: c.memory.filter((x) => x.id !== m.id) }))}>
+              Remove
+            </button>
+          </Setting>
+        ))}
+      <form
+        className="panel-foot"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const next = { id: `m-${Date.now()}`, rule: rule.trim(), workspace, createdAt: Date.now() };
+          if (next.rule && (await tota.updateConfig((c) => ({ memory: [...c.memory, next] })))) setRule('');
+        }}
+      >
+        <input className="field" aria-label="New rule" placeholder="Always add a test with a bug fix" value={rule} onChange={(e) => setRule(e.target.value)} />
+        <button className="btn" disabled={!rule.trim()}>
+          Add rule
+        </button>
+      </form>
+      {everywhere > 0 && <p className="panel-note">{everywhere === 1 ? '1 more rule applies' : `${everywhere} more rules apply`} to every project. See Settings, Rules.</p>}
+    </div>
+  );
+}
+
+function AgentsMd({ tota, ws }: { tota: Tota; ws: Workspace }) {
+  const [agents, setAgents] = useState(ws.agentsMd ?? '');
+  return (
+    <>
+      <h2>AGENTS.md</h2>
+      <p className="dim">Project instructions, stored in the repository. Tasks see them once they are committed.</p>
+      <textarea className="field mono" aria-label="AGENTS.md" rows={12} value={agents} onChange={(e) => setAgents(e.target.value)} />
+      <div className="btns end">
+        <button
+          className="btn primary"
+          disabled={agents === ws.agentsMd}
+          onClick={() =>
+            void tota.attempt(async () => {
+              await api.saveAgentsMd(ws.path, agents);
+              await tota.refreshWorkspace();
+            }, 'AGENTS.md saved')
+          }
+        >
+          Save AGENTS.md
+        </button>
+      </div>
+    </>
+  );
+}

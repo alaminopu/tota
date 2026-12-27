@@ -1,4 +1,4 @@
-import type { CalEvent, DeskItem, Level, Proposal, Run } from './types';
+import type { CalEvent, Desk, DeskItem, Level, Proposal, Run } from './types';
 import { isActive, needsYou } from './format';
 
 export const dayKey = (at: number | Date) => new Date(at).toLocaleDateString('sv');
@@ -148,3 +148,6 @@ export const PROPOSALS: Record<Proposal['kind'], { name: string; send: string; s
   github_issue: { name: 'New GitHub issue in', send: 'Create issue', sent: 'Issue created' },
   pr_review: { name: 'Review of', send: 'Post review', sent: 'Review posted' },
 };
+
+/** How many things are on the desk without a task yet. */
+export const todoCount = (desk: Desk | null) => desk?.items.filter((i) => !i.dismissed && !i.runId).length ?? 0;
