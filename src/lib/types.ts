@@ -391,7 +391,7 @@ export interface Boot {
   spentToday: number;
   /** By project folder. */
   howto: Record<string, HowTo>;
-  secrets: { slack: boolean; linear: boolean; jira: boolean; gitlab: boolean; calendar: boolean };
+  secrets: { slack: boolean; /** `user` with a personal token, `bot` with a bot's. */ slackAs: string; linear: boolean; jira: boolean; gitlab: boolean; calendar: boolean };
   platform: string;
   home: string;
 }

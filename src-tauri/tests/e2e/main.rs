@@ -315,7 +315,7 @@ async fn serve(mut s: tokio::net::TcpStream) {
             if path.contains("postMessage") {
                 POSTED.lock().unwrap().push(body.to_string());
             }
-            json!({ "ok": true, "user": { "name": "maya" } })
+            json!({ "ok": true, "user": { "name": "maya" }, "user_id": "U1" })
         };
         (200, "application/json", v.to_string())
     } else if path.contains("/linear/graphql") {

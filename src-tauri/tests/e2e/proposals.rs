@@ -229,11 +229,11 @@ async fn sending_happens_once_and_failures_can_be_retried() {
     let id = t.start_with(&tools(&[slack_reply("nobody home")]), "code", from(slack("CGONE"))).await;
     let p = t.done(&id).await.proposals[0].id.clone();
     let why = send(&t.engine, &id, &p, "", "edited").await.unwrap_err();
-    assert!(why.contains("Invite the Slack bot"), "{why}");
+    assert!(why.contains("invite the bot"), "{why}");
     let kept = t.engine.get_run(&id).unwrap().proposals[0].clone();
     assert_eq!((kept.state.as_str(), kept.body.as_str(), kept.error), ("ready", "edited", Some(why)));
     // It was not left marked as on its way.
-    assert!(send(&t.engine, &id, &p, "", "edited").await.unwrap_err().contains("Invite"));
+    assert!(send(&t.engine, &id, &p, "", "edited").await.unwrap_err().contains("invite the bot"));
     dismiss(&t.engine, &id, &p).unwrap();
     assert!(send(&t.engine, &id, &p, "", "edited").await.unwrap_err().contains("dismissed"));
 }
