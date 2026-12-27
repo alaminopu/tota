@@ -13,6 +13,8 @@ Every task has an access level, next to its type: **Read only**, **Plan first** 
 
 **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
 
+A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear issue, a new Linear or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
+
 ## Autopilot
 
 On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While the app is open, Tota then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
