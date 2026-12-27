@@ -1,11 +1,10 @@
 use serde::{Deserialize, Serialize};
-use crate::util::{home_dir, run, write_atomic};
+use crate::util::{command, home_dir, run, write_atomic};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,8 +94,8 @@ pub async fn get_pi_config() -> PiConfig {
     let (binary_path, version) = resolve_pi_binary().await;
 
     let mut models = vec![];
-    if let Some(bin) = binary_path.as_deref()
-        && let Ok(out) = Command::new(bin).arg("--list-models").stdin(Stdio::null()).output().await
+    if binary_path.is_some()
+        && let Ok(out) = command("pi").arg("--list-models").stdin(Stdio::null()).output().await
             && out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines().skip(1) {
@@ -210,7 +209,7 @@ pub async fn test_pi_connection(
         };
     };
 
-    let mut cmd = Command::new(&bin);
+    let mut cmd = command("pi");
     cmd.args(["--mode", "rpc", "--no-session", "--no-tools"]);
     if let Some(p) = provider.filter(|s| !s.trim().is_empty()) {
         cmd.arg("--provider").arg(p.trim());

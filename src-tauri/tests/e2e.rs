@@ -1,7 +1,6 @@
 //! Drives the real `pi` binary against a scripted local model, so the whole
 //! path is covered: worker, guardrails, OS sandbox, worktrees, publishing.
 //! Skipped when `pi` is not installed.
-#![cfg(unix)]
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -27,14 +26,14 @@ struct Env {
 fn env() -> Option<&'static Env> {
     static E: OnceLock<Option<Env>> = OnceLock::new();
     E.get_or_init(|| {
-        if Command::new("pi").arg("--version").output().is_err() {
+        if Command::new(if cfg!(windows) { "pi.cmd" } else { "pi" }).arg("--version").output().is_err() {
             eprintln!("pi not installed; skipping");
             return None;
         }
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/e2e").join(std::process::id().to_string());
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("pi")).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = tota_lib::util::real_path(&root).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
@@ -53,18 +52,41 @@ fn env() -> Option<&'static Env> {
         }}});
         std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
         std::fs::write(root.join("pi/settings.json"), r#"{"defaultProvider":"mock","defaultModel":"m"}"#).unwrap();
-        let gh = root.join("bin/gh");
-        std::fs::write(&gh, "#!/bin/sh\ncase \"$2\" in\ncreate) echo https://github.com/acme/app/pull/7;;\nview) echo '{\"url\":\"https://github.com/acme/app/pull/7\",\"number\":7,\"state\":\"OPEN\",\"isDraft\":true,\"statusCheckRollup\":[],\"reviewDecision\":\"\"}';;\nesac\n").unwrap();
-        Command::new("chmod").arg("+x").arg(&gh).status().unwrap();
+        if live_repo().is_none() {
+            fake_gh(&root.join("bin"));
+        }
         // SAFETY: runs once, before any test starts an engine.
         unsafe {
             std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
             std::env::set_var("PI_OFFLINE", "1");
-            std::env::set_var("PATH", format!("{}:{}", root.join("bin").display(), std::env::var("PATH").unwrap()));
+            let old = std::env::var_os("PATH").unwrap();
+            let dirs = std::iter::once(root.join("bin")).chain(std::env::split_paths(&old));
+            std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
         }
         Some(Env { root, port })
     })
     .as_ref()
+}
+
+/// A `gh` that opens and reports PR 7. Windows only finds real executables.
+fn fake_gh(bin: &Path) {
+    let view = r#"{"url":"https://github.com/acme/app/pull/7","number":7,"state":"OPEN","isDraft":true,"statusCheckRollup":[],"reviewDecision":""}"#;
+    let create = "https://github.com/acme/app/pull/7";
+    if cfg!(windows) {
+        let src = bin.join("gh.rs");
+        let code = format!("fn main() {{ match std::env::args().nth(2).as_deref() {{ Some(\"create\") => println!(\"{create}\"), Some(\"view\") => println!(\"{{}}\", {view:?}), _ => {{}} }} }}");
+        std::fs::write(&src, code).unwrap();
+        assert!(Command::new("rustc").arg(&src).arg("-o").arg(bin.join("gh.exe")).status().unwrap().success());
+    } else {
+        let gh = bin.join("gh");
+        std::fs::write(&gh, format!("#!/bin/sh\ncase \"$2\" in\ncreate) echo {create};;\nview) echo '{view}';;\nesac\n")).unwrap();
+        assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
+    }
+}
+
+/// A clone to use for `live_github`, which talks to the real GitHub.
+fn live_repo() -> Option<PathBuf> {
+    std::env::var_os("TOTA_LIVE_REPO").map(PathBuf::from)
 }
 
 fn call(name: &str, args: Value) -> Value {
@@ -349,15 +371,23 @@ async fn stop_kills_children_quickly() {
     gone(&format!("sleep 8{}", std::process::id())).await;
 }
 
+fn running(pattern: &str) -> bool {
+    if cfg!(windows) {
+        let q = format!("@(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -eq 'sleep.exe' -and $_.CommandLine -like '*{}*' }}).Count", pattern.replace("sleep ", ""));
+        let o = Command::new("powershell").args(["-NoProfile", "-Command", &q]).output().unwrap();
+        return String::from_utf8_lossy(&o.stdout).trim() != "0";
+    }
+    Command::new("pgrep").args(["-f", pattern]).output().unwrap().status.success()
+}
+
 async fn gone(pattern: &str) {
     for _ in 0..40 {
-        if !Command::new("pgrep").args(["-f", pattern]).output().unwrap().status.success() {
+        if !running(pattern) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let ps = Command::new("sh").args(["-c", "ps -axo pid,ppid,pgid,stat,command | grep \"[s]leep [0-9][0-9][0-9][0-9][0-9]\""]).output().unwrap();
-    panic!("`{pattern}` left behind:\n{}", String::from_utf8_lossy(&ps.stdout));
+    panic!("`{pattern}` left behind");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -434,7 +464,7 @@ async fn uncommitted_work_and_setup_command() {
     let Some(t) = setup("dirty") else { return };
     std::fs::write(t.repo.join("base.txt"), "edited\n").unwrap();
     std::fs::write(t.repo.join("new.txt"), "new\n").unwrap();
-    let ws = t.repo.canonicalize().unwrap().display().to_string();
+    let ws = tota_lib::util::real_path(&t.repo).unwrap().display().to_string();
     let mut c = t.engine.config();
     c.workspaces.insert(ws, WorkspaceConfig { setup_command: "cat base.txt new.txt && test -d \"$TOTA_WORKSPACE\"".into() });
     t.engine.save_config(c).unwrap();
@@ -510,4 +540,71 @@ async fn migrates_old_state_and_recovers_interrupted_runs() {
     save(&e.paths.run("run-1"), &r, true).unwrap();
     let e = Engine::new(home, Arc::new(|_, _| {}));
     assert_eq!(e.get_run("run-1").unwrap().status, Status::Stopped);
+}
+
+/// Opens a real draft PR from the clone in TOTA_LIVE_REPO and reviews it.
+/// Run alone: `TOTA_LIVE_REPO=... cargo test live_github -- --ignored`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "writes to GitHub"]
+async fn live_github() {
+    let mut t = setup("live-github").unwrap();
+    t.repo = live_repo().expect("set TOTA_LIVE_REPO to a clone");
+    let ws = t.repo.display().to_string();
+    let id = t.start("COMMIT it", "code").await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    let tree = t.engine.changes(&id).await.unwrap().tree;
+    let body = "Opened by Tota's live test. It will be closed without merging.".to_string();
+    let publish = |tree: String| PublishRequest { run_id: id.clone(), tree, title: "Tota live test".into(), body: body.clone(), draft: true, report_back: false };
+    let (pr, warning) = t.engine.publish(publish(tree)).await.unwrap();
+    println!("opened {} branch {}", pr.url, r.branch.as_deref().unwrap());
+    assert_eq!((pr.state.as_str(), pr.is_draft, warning), ("OPEN", true, None));
+
+    // A follow-up updates the same PR.
+    t.engine.send(&id, "MORE please").unwrap();
+    t.done(&id).await;
+    let tree = t.engine.changes(&id).await.unwrap().tree;
+    assert_eq!(t.engine.publish(publish(tree)).await.unwrap().0.number, pr.number);
+    t.engine.refresh_prs().await;
+    assert_eq!(t.engine.get_run(&id).unwrap().pr.unwrap().state, "OPEN");
+
+    let feed = tota_lib::integrations::inbox(&t.engine, &ws).await.github;
+    assert!(feed.error.is_none() && feed.items.iter().any(|p| p.number == pr.number), "PR missing from inbox: {:?}", feed.error);
+    let src = Source { kind: "github".into(), id: pr.number.to_string(), label: format!("PR #{}", pr.number), url: pr.url, ..Default::default() };
+    let review = t.start_with("READONLY review", "review", |r| r.source = Some(src)).await;
+    t.done(&review).await;
+    t.engine.post_review(&review, "Test review posted by Tota's live test.").await.unwrap();
+}
+
+/// Reads from the real Slack and Linear with the tokens saved in the app, and
+/// checks that a bad token gives a clear error. Never posts anything.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "uses the network"]
+async fn live_slack_and_linear() {
+    let t = setup("live-services").unwrap();
+    let mut c = t.engine.config();
+    c.integration_mode = "live".into();
+    t.engine.save_config(c).unwrap();
+    let ws = t.repo.display().to_string();
+    let set = |s: Secrets| t.engine.update_secrets(|x| *x = s).unwrap();
+    set(Secrets { slack_token: "xoxb-invalid".into(), linear_api_key: "lin_api_invalid".into() });
+    let bad = tota_lib::integrations::inbox(&t.engine, &ws).await;
+    println!("bad token: slack={:?} linear={:?}", bad.slack.error, bad.linear.error);
+    assert!(bad.slack.error.is_some() && bad.linear.error.is_some());
+
+    let saved = tota_lib::util::home_dir().join(".tota/secrets.json");
+    let saved: Secrets = std::fs::read_to_string(saved).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let (slack, linear) = (!saved.slack_token.is_empty(), !saved.linear_api_key.is_empty());
+    set(saved);
+    let feed = tota_lib::integrations::inbox(&t.engine, &ws).await;
+    if slack {
+        println!("slack: {} messages, error {:?}", feed.slack.items.len(), feed.slack.error);
+        assert!(feed.slack.error.is_none());
+    }
+    if linear {
+        println!("linear: {} issues, error {:?}", feed.linear.items.len(), feed.linear.error);
+        assert!(feed.linear.error.is_none());
+    }
+    println!("tested with saved tokens: slack={slack} linear={linear}");
+    set(Secrets::default());
 }

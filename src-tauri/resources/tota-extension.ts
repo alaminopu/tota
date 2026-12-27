@@ -128,7 +128,7 @@ export default function (pi: any) {
 
 		if (toolName !== "bash" && typeof input.path === "string") {
 			const real = resolveReal(input.path);
-			const rel = path.relative(root, real);
+			const rel = path.relative(root, real).split(path.sep).join("/");
 			if (changes) {
 				if (!inside(real)) return { block: true, reason: `Only files inside ${root} can be changed.` };
 				if (policy.gateSensitive && sensitive.some((r) => r.test(rel))) {

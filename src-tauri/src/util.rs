@@ -90,6 +90,35 @@ fn login_shell_path() -> Option<String> {
     text.split("__TOTA__").nth(1).map(str::to_string)
 }
 
+/// `Command::new`, minus two Windows surprises: a console window flashing up for
+/// every child, and npm's `pi.cmd`, which can't take multi-line arguments. For
+/// `pi` we start the script behind the shim with node instead.
+pub fn command(bin: &str) -> Command {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = (bin == "pi").then(pi_script).flatten();
+        let mut cmd = Command::new(if script.is_some() { "node" } else { bin });
+        cmd.args(script).creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    Command::new(bin)
+}
+
+#[cfg(windows)]
+fn pi_script() -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|d| d.join("pi.cmd").is_file())
+        .map(|d| d.join("node_modules/@mariozechner/pi-coding-agent/dist/cli.js"))
+        .find(|p| p.is_file())
+}
+
+/// Resolve links, without the `\\?\` prefix Windows adds and git rejects.
+pub fn real_path(p: &Path) -> std::io::Result<PathBuf> {
+    dunce::canonicalize(p)
+}
+
 /// Run a command and return stdout, or a readable error.
 pub async fn run(bin: &str, args: &[&str], cwd: &Path) -> Result<String, String> {
     run_env(bin, args, cwd, &[], 120).await
@@ -102,7 +131,7 @@ pub async fn run_env(
     envs: &[(&str, &str)],
     timeout_secs: u64,
 ) -> Result<String, String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = command(bin);
     cmd.args(args)
         .current_dir(cwd)
         .envs(envs.iter().copied())

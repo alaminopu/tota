@@ -249,7 +249,9 @@ async fn open_run(e: Eng<'_>, id: String, target: String) -> Res<()> {
     }
     if target == "editor" {
         for bin in ["cursor", "code", "zed", "subl", "idea"] {
-            if util::run(bin, &[&dir], cwd).await.is_ok() {
+            // Editors install a `.cmd` launcher on Windows.
+            let bin = if cfg!(windows) { format!("{bin}.cmd") } else { bin.to_string() };
+            if util::run(&bin, &[&dir], cwd).await.is_ok() {
                 return Ok(());
             }
         }
@@ -263,7 +265,13 @@ async fn open_run(e: Eng<'_>, id: String, target: String) -> Res<()> {
         (_, "terminal") => ("x-terminal-emulator", vec![]),
         _ => ("xdg-open", vec![&dir]),
     };
-    util::run(bin, &args, cwd).await.map(|_| ())
+    if cfg!(target_os = "macos") {
+        return util::run(bin, &args, cwd).await.map(|_| ());
+    }
+    // Don't wait: a Linux terminal runs until closed, and Explorer's exit code
+    // says "failed" even when it worked.
+    let child = util::command(bin).args(&args).current_dir(cwd).spawn();
+    child.map(|_| ()).map_err(|e| format!("Could not run `{bin}`: {e}"))
 }
 
 fn deliver(app: &AppHandle, event: &str, payload: Value) {

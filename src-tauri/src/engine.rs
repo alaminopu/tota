@@ -5,7 +5,7 @@ use crate::git;
 use crate::integrations;
 use crate::store::*;
 use crate::git::base_name;
-use crate::util::{home_dir, now_ms, run, today, truncate, write_atomic};
+use crate::util::{command, real_path, home_dir, now_ms, run, today, truncate, write_atomic};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -462,7 +462,7 @@ impl Engine {
         let branch = format!("tota/{}-{}", slug(&r.title), &short[short.len().saturating_sub(6)..]);
         let wt = git::create_worktree(&repo, &dest, &branch, r.include_uncommitted).await?;
         // Resolve links (/tmp, /var) so paths match what the sandbox sees.
-        let dest = dest.canonicalize().unwrap_or(dest);
+        let dest = real_path(&dest).unwrap_or(dest);
         self.update(id, |r| {
             r.worktree = Some(dest.display().to_string());
             r.base_sha = Some(wt.base_sha);
@@ -547,7 +547,7 @@ impl Engine {
             c.arg("-f").arg(file).arg(program);
             c
         } else {
-            Command::new(program)
+            command(program)
         };
         cmd.kill_on_drop(true);
         #[cfg(unix)]
@@ -558,7 +558,7 @@ impl Engine {
     async fn spawn_pi(&self, r: &Run) -> Result<Child, String> {
         let cfg = self.config();
         let root = PathBuf::from(r.worktree.as_deref().unwrap_or(&r.workspace));
-        let root = root.canonicalize().map_err(|_| format!("Folder not found: {}", root.display()))?;
+        let root = real_path(&root).map_err(|_| format!("Folder not found: {}", root.display()))?;
         let worker = self.paths.worker();
         let ext = worker.join("tota-extension.ts");
         write_atomic(&ext, EXTENSION, true)?;
@@ -940,7 +940,7 @@ impl Engine {
     async fn remove_files(&self, r: &Run) -> Result<(), String> {
         if let Some(wt) = &r.worktree {
             let wt = Path::new(wt);
-            let ours = self.paths.worktrees().canonicalize().is_ok_and(|w| wt.starts_with(w));
+            let ours = real_path(&self.paths.worktrees()).is_ok_and(|w| wt.starts_with(w));
             let repo = Path::new(&r.workspace);
             if ours && repo.exists() {
                 git::remove_worktree(repo, wt, r.branch.as_deref()).await?;
@@ -1215,7 +1215,8 @@ fn kill_tree(pid: u32) {
     }
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", &pid.to_string()]).output();
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill").creation_flags(0x0800_0000).args(["/F", "/T", "/PID", &pid.to_string()]).output();
     }
 }
 

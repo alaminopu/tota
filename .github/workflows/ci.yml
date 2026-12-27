@@ -1,0 +1,72 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf xvfb imagemagick
+      - run: npm install -g @mariozechner/pi-coding-agent@0.73.1
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test -- --nocapture
+        env:
+          RUST_BACKTRACE: 1
+      - name: Build the app
+        run: bun run tauri build --debug --no-bundle
+      # Start the real app and keep a picture, since a blank window passes every other check.
+      - name: Launch (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          export TOTA_HOME="$RUNNER_TEMP/tota"
+          xvfb-run -a -s "-screen 0 1280x860x24" sh -c '
+            src-tauri/target/debug/tota & app=$!
+            sleep 15; import -window root launch.png
+            kill -0 $app && kill $app'
+      - name: Launch (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:TOTA_HOME = "$env:RUNNER_TEMP\tota"
+          $app = Start-Process src-tauri\target\debug\tota.exe -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\launch.png")
+          if ($app.HasExited) { throw "Tota exited early: $($app.ExitCode)" }
+          Stop-Process $app
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os != 'macOS'
+        with:
+          name: launch-${{ runner.os }}
+          path: launch.png
+          if-no-files-found: ignore
