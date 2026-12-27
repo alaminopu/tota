@@ -632,7 +632,8 @@ impl Engine {
     async fn prepare(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<Option<End>, String> {
         let r = self.get_run(id)?;
         let repo = PathBuf::from(&r.workspace);
-        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review" && r.reviewed_sha.is_none())
+        // Asked again even if known: a commit may have landed since the desk last looked.
+        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review" && (r.reviewed_sha.is_none() || r.report.is_none()))
             && let Some(sha) = crate::integrations::pr_head(&s.url, &repo).await
         {
             self.update(id, |r| r.reviewed_sha = Some(sha));

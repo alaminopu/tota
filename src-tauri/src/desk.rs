@@ -236,7 +236,9 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     if run.is_some_and(Run::active) {
         return false;
     }
-    let new_commit = before.is_some_and(|b| b.head != f.head);
+    // It may have read a newer commit than the one it was started for.
+    let read = run.and_then(|r| r.reviewed_sha.as_ref()) == Some(&f.head);
+    let new_commit = !read && before.is_some_and(|b| b.head != f.head);
     match f.item.kind.as_str() {
         "review" => new_commit || (before.is_none() && run.is_none()),
         "pr" => f.item.checks == "fail" && (new_commit || before.is_none()) && !runs.iter().any(|r| opened(r, f)),
@@ -776,6 +778,18 @@ mod tests {
         assert!(is_due(&failing, &[], None) && !is_due(&failing, &[], before("b").as_ref()));
         let pr = PullRequest { url: failing.item.url.clone(), ..Default::default() };
         assert!(!is_due(&failing, &[task("done", json!({ "pr": pr }))], None));
+    }
+
+    #[test]
+    fn a_review_counts_for_the_commit_it_read() {
+        // It started for "a", and "b" landed before it read the changes.
+        let f = found("review", "pass", "b");
+        let started = |head: &str| Some(Started { at: 1, head: head.into() });
+        let run = |read: &str| [task("done", json!({ "deskKey": f.item.key, "reviewedSha": read }))];
+        assert!(!is_due(&f, &run("b"), started("a").as_ref()));
+        assert!(is_due(&f, &run("a"), started("a").as_ref()));
+        // GitHub's answers can lag behind each other, which must not start it over and over.
+        assert!(!is_due(&f, &run("a"), started("b").as_ref()));
     }
 
     #[test]

@@ -257,7 +257,7 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus, onComment }: {
   // One stop for Tab in each file. The arrow keys go from line to line.
   const first = onComment ? visible.findIndex(canComment) : -1;
   const slash = file.path.lastIndexOf('/') + 1;
-  const last = visible.length === full.length && rows.some((r) => r.from) && file.status !== 'A';
+  const last = visible.length === full.length && rows.some((r) => r.from && r.from[1] > 0) && file.status !== 'A';
   const end = lines && Math.max(0, ...full.map((r) => r.newNo ?? 0)) >= lines.length;
   const unfoldAt = (hunk: number, hidden: number) => void reveal({ [hunk]: (more[hunk] ?? 0) + (hidden <= STEP * 1.5 ? hidden : STEP) });
 
