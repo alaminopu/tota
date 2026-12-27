@@ -43,6 +43,7 @@ export default function RunView({
   const active = isActive(run.status);
   // A follow-up replaces the review, so the old one steps aside while it works.
   const report = active ? null : run.report;
+  const pictures = report ? (messages ?? []).filter(isPicture).slice(-6) : [];
   const hasTree = canEdit(run) && !!run.worktree;
   // A task that only reads a pull request shows that one's changes.
   const prUrl = !canEdit(run) && isPr(run.source?.url) ? run.source!.url : null;
@@ -169,7 +170,7 @@ export default function RunView({
       <div key={tab} className="tab-body">
       {tab === 'report' && report ? (
         <>
-          <ReportView report={report} onGo={prUrl ? goTo : undefined} />
+          <ReportView report={report} onGo={prUrl ? goTo : undefined} pictures={pictures.length > 0 && pictures.map((m) => <Shot key={m.id} run={run.id} m={m} />)} />
           {proposals}
         </>
       ) : tab === 'changes' && prUrl ? (

@@ -59,7 +59,7 @@ export function ReportSummary({ report }: { report: Report }) {
 /** Opens a file of the change, at a line if there is one. */
 export type GoTo = (path: string, line?: number | null) => void;
 
-export default function ReportView({ report, onGo }: { report: Report; onGo?: GoTo }) {
+export default function ReportView({ report, onGo, pictures }: { report: Report; onGo?: GoTo; pictures?: React.ReactNode }) {
   const findings = sorted(report.findings);
   return (
     <div className="report">
@@ -75,6 +75,13 @@ export default function ReportView({ report, onGo }: { report: Report; onGo?: Go
               <FindingRow key={i} f={f} open={f.severity === 'critical' || i === 0} onGo={onGo} />
             ))}
           </div>
+        </section>
+      )}
+      {(report.tried || pictures) && (
+        <section>
+          <h2>Trying it out</h2>
+          <Md text={report.tried ?? ''} />
+          {pictures && <div className="shots">{pictures}</div>}
         </section>
       )}
       {report.walkthrough.length > 0 && (

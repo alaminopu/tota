@@ -12,6 +12,7 @@ pub mod pr;
 pub mod proposals;
 pub mod routines;
 pub mod store;
+pub mod tryout;
 pub mod util;
 
 use engine::{Engine, PublishRequest, StartRequest};

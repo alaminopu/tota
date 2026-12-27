@@ -156,6 +156,9 @@ pub fn guidance(r: &Run, h: &HowTo) -> String {
 When it shows on a page, use look to see it and to give the user a picture of the result, and fix what looks wrong. \
 It is stopped when you finish. Never start something that keeps running with bash.\n";
     }
+    if r.tries.is_some() {
+        p += "Everything you start with serve is stopped when you finish. Never start something that keeps running with bash.\n";
+    }
     if may_write(r) {
         p += if known.is_empty() {
             "Nobody has written down how this project runs. Once you have installed, checked or started it yourself, call save_project_notes with the commands that really worked, so later tasks don't have to search.\n"

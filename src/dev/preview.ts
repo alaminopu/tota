@@ -70,6 +70,7 @@ const report: Report = {
     { title: 'Saving and loading', text: '`saveCart()` copies the open cart and `loadCart()` puts it back. **Prices are looked up again** when a cart is loaded, so an old cart never sells at an old price.', files: ['src/cart/save.ts', 'src/cart/price.ts'] },
     { title: 'The page', text: 'A list with rename and delete. Deleting asks first.', files: ['src/pages/saved-carts.tsx'] },
   ],
+  tried: 'Installed it, ran the cart tests (**31 passed**) and saved a cart in the running app.\n\n- Signed in as a second shopper and opened `/saved-carts/1`: it showed the first shopper’s cart.\n- Removed a product that was in a saved cart: the page showed an error.',
   findings: [
     { severity: 'critical', title: 'Anyone signed in can open any saved cart', file: 'src/cart/save.ts', line: 42, detail: '`loadCart(id)` looks the cart up by id alone. Ids count up from 1, so trying the next number shows another shopper’s cart.', fix: 'Look it up by owner too:\n\n```ts\ndb.carts.find({ id, ownerId: user.id })\n```' },
     { severity: 'warning', title: 'A deleted product breaks the whole cart', file: 'src/cart/price.ts', line: 18, detail: '`priceOf()` throws when the product is gone, so the page shows an error instead of the other items.', fix: 'Skip the missing item and tell the shopper it is no longer sold.' },
@@ -122,12 +123,12 @@ const transcript: Record<string, Message[]> = {
     msg('3', 'assistant', 'The total now applies each line’s discount.\n\n- `total()` rounds **once per line**\n- Added a test that failed before the change\n\n```ts\nconst line = Math.round(item.price * item.qty * (1 - item.discount));\n```'),
   ],
   err: [msg('1', 'user', 'Summarize this repository'), msg('2', 'error', 'google/gemini-3.1-pro-preview: API key not valid. Please pass a valid API key.')],
-  rv: [msg('1', 'user', 'Review pull request #209.'), msg('2', 'assistant', '**Critical** `src/cart/save.ts:42` Saved carts are looked up by id alone, so any signed-in user can open another user’s cart. Check the owner too.\n\nTo try it:\n\n```bash\n# start with a clean copy\ncd ~/projects/storefront\nfor w in cart api; do cmp .env "../$w/.env"; done\ngit branch -d feat/saved-carts \\\n  perf/faster-carts\n```\n\n```\ngit worktree list --porcelain\n```\n\n**Nit** `src/cart/save.ts:60` Unused import.')],
+  rv: [msg('1', 'user', 'Review pull request #209.'), msg('b5', 'tool', 'A saved cart, reopened', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('b4', 'tool', 'The same page on a phone', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('2', 'assistant', '**Critical** `src/cart/save.ts:42` Saved carts are looked up by id alone, so any signed-in user can open another user’s cart. Check the owner too.\n\nTo try it:\n\n```bash\n# start with a clean copy\ncd ~/projects/storefront\nfor w in cart api; do cmp .env "../$w/.env"; done\ngit branch -d feat/saved-carts \\\n  perf/faster-carts\n```\n\n```\ngit worktree list --porcelain\n```\n\n**Nit** `src/cart/save.ts:60` Unused import.')],
 };
 
 const boot: Boot = {
   config: {
-    version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: {},
+    version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: { [ws]: { setupCommand: '', runReviews: true } },
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
     maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },

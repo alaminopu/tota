@@ -158,6 +158,8 @@ pub struct Report {
     /// The change explained in reading order.
     pub walkthrough: Vec<WalkStep>,
     pub findings: Vec<Finding>,
+    /// What was run to try the change, and what came of it. Empty: nothing.
+    pub tried: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -173,6 +175,8 @@ pub struct WorkspaceConfig {
     pub model: String,
     /// What a new Code task may do, as the task box calls it. Empty: edit.
     pub access: String,
+    /// Reviews of pull requests from this repository run their code. See `tryout`.
+    pub run_reviews: bool,
 }
 
 /// The branch of someone's pull request, and the commit to start from.
@@ -419,6 +423,9 @@ pub struct Run {
     /// It works on a pull request the user opened, and pushes there.
     #[serde(default)]
     pub onto: Option<Onto>,
+    /// This review runs the pull request's code, at this commit. See `tryout`.
+    #[serde(default)]
+    pub tries: Option<String>,
     /// The desk item this task was started for by itself.
     #[serde(default)]
     pub desk_key: Option<String>,
