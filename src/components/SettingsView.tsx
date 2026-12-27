@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { money } from '../lib/format';
+import { setTheme, theme, type Theme } from '../lib/theme';
 import AgentTab from './AgentTab';
 import AutomationTab from './Automation';
 import { Rules } from './ProjectSettings';
-import { SavedInput, Setting, Toggle, useMarker } from './ui';
+import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
 
-export type SettingsTab = 'agent' | 'automation' | 'rules' | 'limits';
+export type SettingsTab = 'agent' | 'automation' | 'rules' | 'limits' | 'appearance';
 const TABS: [SettingsTab, string][] = [
   ['agent', 'Agent'],
   ['automation', 'Automation'],
   ['rules', 'Rules'],
   ['limits', 'Limits'],
+  ['appearance', 'Appearance'],
 ];
 
 export default function SettingsView({ tota, tab, onTab, onProject }: { tota: Tota; tab: SettingsTab; onTab: (t: SettingsTab) => void; onProject: (path: string) => void }) {
@@ -32,7 +35,40 @@ export default function SettingsView({ tota, tab, onTab, onProject }: { tota: To
       {tab === 'automation' && <AutomationTab tota={tota} onProject={onProject} />}
       {tab === 'rules' && <RulesTab tota={tota} />}
       {tab === 'limits' && <LimitsTab tota={tota} />}
+      {tab === 'appearance' && <AppearanceTab />}
     </section>
+  );
+}
+
+const THEMES: { id: Theme; name: string; icon: React.ReactNode }[] = [
+  { id: 'system', name: 'System', icon: <Monitor size={14} /> },
+  { id: 'light', name: 'Light', icon: <Sun size={14} /> },
+  { id: 'dark', name: 'Dark', icon: <Moon size={14} /> },
+];
+
+function AppearanceTab() {
+  const [picked, setPicked] = useState(theme);
+  const marker = useMarker<HTMLDivElement>();
+  return (
+    <div className="panel">
+      <Setting title="Theme" help="System follows your computer, also when it changes during the day.">
+        <div className="segmented themes" role="radiogroup" aria-label="Theme" ref={marker} onKeyDown={radioKeys}>
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              {...radio(picked === t.id)}
+              onClick={() => {
+                setTheme(t.id);
+                setPicked(t.id);
+              }}
+            >
+              {t.icon}
+              {t.name}
+            </button>
+          ))}
+        </div>
+      </Setting>
+    </div>
   );
 }
 

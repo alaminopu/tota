@@ -7,7 +7,9 @@ export const api = {
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
   saveHowto: (workspace: string, change: Partial<T.HowTo>) => invoke<void>('save_howto', { workspace, change }),
   saveSecret: (name: 'slack' | 'linear' | 'jira' | 'calendar', value: string) =>
-    invoke<T.Boot['secrets']>('save_secret', { name, value }),
+    invoke<T.Boot['secrets'] & { slackMe?: string }>('save_secret', { name, value }),
+  /** Gives tasks Slack's tools, with the token that is already saved. */
+  addSlackTools: () => invoke<void>('add_slack_tools'),
   inspectWorkspace: (path: string) => invoke<T.Workspace>('inspect_workspace', { path }),
   pickFolder: () => invoke<string | null>('pick_folder'),
   saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),

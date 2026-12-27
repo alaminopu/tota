@@ -22,7 +22,7 @@ export function useTota() {
   const [paused, setPausedState] = useState(false);
   const [spentToday, setSpentToday] = useState(0);
   const [howto, setHowto] = useState<Record<string, HowTo>>({});
-  const [secrets, setSecrets] = useState({ slack: false, linear: false, jira: false, calendar: false });
+  const [secrets, setSecrets] = useState({ slack: false, slackAs: '', linear: false, jira: false, calendar: false });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [pi, setPi] = useState<PiConfig | null>(null);
   const [inbox, setInbox] = useState<Inbox | null>(null);
@@ -72,7 +72,13 @@ export function useTota() {
     }
   }, []);
 
-  const refreshPi = useCallback(async () => setPi(await api.piConfig()), []);
+  const piReady = useRef<boolean | null>(null);
+  const refreshPi = useCallback(async () => {
+    const now = await api.piConfig();
+    piReady.current = !!now.binaryPath && !now.outdated && now.configuredProviders.length > 0;
+    // The same answer is no reason to reset what someone is choosing in Settings.
+    setPi((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -119,7 +125,11 @@ export function useTota() {
         void refreshInbox();
       })
       .catch((e) => alive && setFatal(errorText(e)));
-    const onFocus = () => void refreshWorkspace();
+    // Someone who left to sign in or install in a terminal finds it done when they come back.
+    const onFocus = () => {
+      void refreshWorkspace();
+      if (piReady.current === false) void refreshPi();
+    };
     window.addEventListener('focus', onFocus);
     return () => {
       alive = false;
