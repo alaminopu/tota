@@ -562,7 +562,9 @@ pub async fn github_team(cache: &TeamCache, cwd: &Path) -> Team {
         Err(why) => Team {
             members: cache.as_ref().map(|(_, t)| t.members.clone()).unwrap_or_default(),
             failed: true,
-            note: if ["scope", "403", "404", "401", "gh auth login"].iter().any(|w| why.contains(w)) {
+            note: if !github_connected(&why) {
+                "You are not signed in to GitHub. Run `gh auth login` in a terminal.".into()
+            } else if ["scope", "403", "404"].iter().any(|w| why.contains(w)) {
                 "GitHub did not let Tota read your teams. Run `gh auth refresh -s read:org` in a terminal.".into()
             } else {
                 "Your GitHub teams could not be read just now.".into()
