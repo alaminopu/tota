@@ -48,8 +48,12 @@ jobs:
           export TOTA_HOME="$RUNNER_TEMP/tota"
           xvfb-run -a -s "-screen 0 1280x860x24" sh -c '
             src-tauri/target/debug/tota & app=$!
-            sleep 15; import -window root launch.png
-            kill -0 $app && kill $app'
+            for i in $(seq 1 12); do
+              sleep 5; import -window root launch.png
+              [ "$(identify -format %k launch.png)" -gt 100 ] && break
+            done
+            echo "colors: $(identify -format %k launch.png) after $((i * 5))s"
+            kill -0 $app && kill $app && [ "$(identify -format %k launch.png)" -gt 100 ]'
       - name: Launch (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

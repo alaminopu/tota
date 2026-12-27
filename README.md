@@ -1,6 +1,6 @@
 # Tota
 
-> **Status: beta.** The core workflow is covered by tests on macOS. Linux and Windows are untested and have no sandbox.
+> **Status: beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox.
 
 Tota is a desktop app for handing coding tasks to an agent and reviewing the result. It runs [`pi`](https://github.com/badlogic/pi-mono) for you (Tauri v2, Rust, React).
 
@@ -40,6 +40,15 @@ bun run dev           # only the UI, in a browser, with sample data (?fresh for 
 bun run test          # unit and end-to-end tests; needs pi, uses a scripted local model
 bun run tauri:build   # installable bundle
 ```
+
+Two tests use real services and only run when asked, from `src-tauri`:
+
+```bash
+TOTA_LIVE_REPO=/path/to/clone cargo test --test e2e live_github -- --ignored   # opens a draft PR there; close it yourself
+cargo test --test e2e live_slack -- --ignored --nocapture                      # reads with the tokens saved in Tota; never posts
+```
+
+The macOS build is signed ad hoc, not notarized. On another Mac, allow it once under System Settings, Privacy & Security. To distribute it, set `APPLE_SIGNING_IDENTITY` and notarization credentials for a Developer ID ([guide](https://v2.tauri.app/distribute/sign/macos/)).
 
 Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
