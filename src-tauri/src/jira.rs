@@ -243,7 +243,7 @@ fn blocks(n: &Value, indent: &str, out: &mut String) {
         kind @ ("bulletList" | "orderedList" | "taskList" | "decisionList") => {
             for (i, item) in children(n).enumerate() {
                 let mark = match kind {
-                    "orderedList" => format!("{}. ", i + 1),
+                    "orderedList" => format!("{}. ", i + n["attrs"]["order"].as_u64().unwrap_or(1) as usize),
                     "taskList" => format!("- [{}] ", if item["attrs"]["state"] == "DONE" { "x" } else { " " }),
                     _ => "- ".into(),
                 };
@@ -375,7 +375,15 @@ fn lists(lines: &[&str]) -> Vec<Value> {
         let entry = json!({ "type": "listItem", "content": content });
         match out.last_mut().filter(|l| l["type"] == kind) {
             Some(list) => list["content"].as_array_mut().expect("made here").push(entry),
-            None => out.push(json!({ "type": kind, "content": [entry] })),
+            None => {
+                let mut list = json!({ "type": kind, "content": [entry] });
+                // Steps go on counting after something that came between them, such as code.
+                let from = lines[i].trim().split_once('.').and_then(|(n, _)| n.parse::<u32>().ok()).filter(|n| kind == "orderedList" && *n > 1);
+                if let Some(n) = from {
+                    list["attrs"] = json!({ "order": n });
+                }
+                out.push(list);
+            }
         }
         i += 1 + inside.len();
     }
@@ -472,6 +480,9 @@ mod tests {
         let nested = "- a\n  - b\n    - c\n  - d\n- e";
         assert_eq!(to_markdown(&from_markdown(nested)), nested);
         assert_eq!(to_markdown(&from_markdown("1. a\n   - b\n\n2. c\n   goes on\n\ntext")), "1. a\n   - b\n2. c goes on\n\ntext");
+        let steps = "1. a\n\n```\n  run\n```\n\n2. b\n3. c";
+        assert_eq!(to_markdown(&from_markdown(steps)), steps);
+        assert_eq!(from_markdown(steps)["content"][2]["attrs"]["order"], 2);
         assert_eq!(to_markdown(&from_markdown("**run `bun test` now** and **`x`**")), "**run **`bun test`** now** and `x`");
         let bold = from_markdown("**run `bun test`**")["content"][0]["content"].clone();
         assert_eq!(bold, json!([{ "type": "text", "text": "run ", "marks": [{ "type": "strong" }] }, { "type": "text", "text": "bun test", "marks": [{ "type": "code" }] }]));

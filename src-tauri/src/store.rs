@@ -278,7 +278,13 @@ fn only_one(mut all: Vec<String>) -> Option<String> {
 
 /// `eng, shop` as `ENG` and `SHOP`.
 fn keys(list: &str) -> Vec<String> {
-    list.split([',', ' ']).filter(|k| !k.is_empty()).map(str::to_uppercase).collect()
+    let mut all: Vec<String> = vec![];
+    for k in list.split([',', ' ']).filter(|k| !k.is_empty()).map(str::to_uppercase) {
+        if !all.contains(&k) {
+            all.push(k);
+        }
+    }
+    all
 }
 
 fn chosen(general: Vec<String>, own: Vec<String>) -> Vec<String> {
@@ -860,6 +866,12 @@ pub fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jira_project_typed_twice_is_one() {
+        let c = Config { jira_project: "ENG, eng".into(), ..Default::default() };
+        assert_eq!((c.jira_project_for("/a"), c.jira_projects()), ("ENG".into(), vec!["ENG".to_string()]));
+    }
 
     #[test]
     fn projects_have_their_own_work() {
