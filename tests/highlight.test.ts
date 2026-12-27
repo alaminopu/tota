@@ -58,5 +58,7 @@ test('recognizes commands without a language', () => {
   expect(looksLikeShell('make sure the tests pass')).toBe(false);
   expect(looksLikeShell('go to the settings page')).toBe(false);
   expect(looksLikeShell('make test')).toBe(true);
+  expect(looksLikeShell('make -j4 test')).toBe(true);
+  expect(looksLikeShell('go env')).toBe(true);
   expect(looksLikeShell('go test ./...')).toBe(true);
 });
