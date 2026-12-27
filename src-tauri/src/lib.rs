@@ -6,6 +6,7 @@ pub mod howto;
 pub mod integrations;
 #[cfg(windows)]
 mod job;
+pub mod jira;
 pub mod mcp;
 pub mod pi_config;
 pub mod pr;
@@ -46,7 +47,7 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
 /// Tokens never go to the UI, only whether they are set.
 fn secret_state(e: &Engine) -> Value {
     let s = e.secrets();
-    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty(), "calendar": !s.calendar_url.is_empty() })
+    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty(), "jira": !s.jira.token.is_empty(), "calendar": !s.calendar_url.is_empty() })
 }
 
 #[tauri::command]
@@ -71,6 +72,15 @@ async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
             e.update_secrets(|s| s.slack_token = value)?;
         }
         "linear" => e.update_secrets(|s| s.linear_api_key = value)?,
+        "jira" => {
+            let login = if value.is_empty() {
+                store::JiraLogin::default()
+            } else {
+                let v: store::JiraLogin = serde_json::from_str(&value).map_err(|e| e.to_string())?;
+                jira::check(&v.site, &v.email, &v.token).await?
+            };
+            e.update_secrets(|s| s.jira = login)?;
+        }
         "calendar" => {
             day::check_link(&value).await?;
             e.update_secrets(|s| s.calendar_url = value)?;

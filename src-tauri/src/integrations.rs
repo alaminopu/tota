@@ -1,4 +1,4 @@
-//! Slack, Linear and GitHub, for the inbox and routines.
+//! Slack, Linear and GitHub, for the inbox and routines. Jira has its own file.
 
 use crate::engine::Engine;
 use crate::store::{Channels, PullRequest, Source};
@@ -119,10 +119,11 @@ impl<T> Feed<T> {
 pub struct Inbox {
     pub slack: Feed<SlackMessage>,
     pub linear: Feed<Issue>,
+    pub jira: Feed<Issue>,
     pub github: Feed<Pr>,
 }
 
-fn client() -> &'static reqwest::Client {
+pub(crate) fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
@@ -138,9 +139,9 @@ struct Endpoint {
     token: String,
 }
 
-/// Development builds only: `TOTA_EMULATOR=http://127.0.0.1:8000` sends Slack
-/// and Linear calls to a local Backlot container.
-fn emulated() -> Option<String> {
+/// Development builds only: `TOTA_EMULATOR=http://127.0.0.1:8000` sends Slack,
+/// Linear and Jira calls to a local Backlot container.
+pub(crate) fn emulated() -> Option<String> {
     let url = std::env::var("TOTA_EMULATOR").ok().filter(|u| cfg!(debug_assertions) && !u.is_empty())?;
     Some(url.trim_end_matches('/').to_string())
 }
@@ -161,7 +162,7 @@ fn linear(e: &Engine) -> Option<Endpoint> {
     (!token.is_empty()).then(|| Endpoint { url: "https://api.linear.app/graphql".into(), token })
 }
 
-fn net_error(service: &str, e: reqwest::Error) -> String {
+pub(crate) fn net_error(service: &str, e: reqwest::Error) -> String {
     if e.is_timeout() {
         format!("{service} did not respond in time.")
     } else if e.is_connect() {
@@ -217,7 +218,7 @@ impl Endpoint {
     }
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
@@ -670,6 +671,12 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
         }
         Feed::from(linear_issues(e).await)
     };
+    let jira_feed = async {
+        if !crate::jira::connected(e) {
+            return Feed::off();
+        }
+        Feed::from(crate::jira::issues(e).await)
+    };
     let github_feed = async {
         let cwd = Path::new(workspace);
         if !cwd.is_dir() {
@@ -684,8 +691,8 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
             }
         }
     };
-    let (slack, linear, github) = tokio::join!(slack_feed, linear_feed, github_feed);
-    Inbox { slack, linear, github }
+    let (slack, linear, jira, github) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed);
+    Inbox { slack, linear, jira, github }
 }
 
 pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) -> Result<(), String> {
@@ -773,6 +780,7 @@ pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), 
     match src.kind.as_str() {
         "slack" => slack_post(e, &src.channel, &src.ts, message).await,
         "linear" => linear_comment(e, &src.id, message).await.map(|_| ()),
+        "jira" => crate::jira::comment(e, &src.id, &src.label, message).await.map(|_| ()),
         _ => Ok(()),
     }
 }

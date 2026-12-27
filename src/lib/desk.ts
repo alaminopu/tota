@@ -1,5 +1,5 @@
 import type { CalEvent, Desk, DeskItem, Level, Proposal, Run } from './types';
-import { isActive, needsYou, plural } from './format';
+import { isActive, listed as list, needsYou, plural } from './format';
 
 export const dayKey = (at: number | Date) => new Date(at).toLocaleDateString('sv');
 /** Noon, so moving by whole days never trips over a clock change. */
@@ -89,7 +89,6 @@ export function aroundNow(events: CalEvent[], now: number) {
   return { current: timed.find((e) => e.start <= now && e.end > now), next: timed.find((e) => e.start > now) };
 }
 
-const list = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 const count = (n: number, one: string, many = `${one}s`) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
 /** The morning in one sentence. */
@@ -145,6 +144,8 @@ export const LEVEL_NOTES: Record<'reviews' | 'mentions' | 'ownPrs' | 'issues', R
 export const PROPOSALS: Record<Proposal['kind'], { name: string; send: string; sent: string }> = {
   slack_reply: { name: 'Reply in', send: 'Send reply', sent: 'Reply sent' },
   linear_issue: { name: 'New Linear issue in', send: 'Create issue', sent: 'Issue created' },
+  jira_issue: { name: 'New Jira issue in', send: 'Create issue', sent: 'Issue created' },
+  jira_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
   linear_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
   github_issue: { name: 'New GitHub issue in', send: 'Create issue', sent: 'Issue created' },
   pr_review: { name: 'Review of', send: 'Post review', sent: 'Review posted' },

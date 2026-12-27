@@ -29,9 +29,9 @@ export const reviewRequest = (number: string, title: string, url: string): Omit<
 
 /** Everything waiting in the connected services, newest first. */
 export function collect(inbox: Inbox): Item[] {
-  const linear = inbox.linear.items.map((i): Item => ({
-    key: `linear:${i.id}`,
-    source: 'linear',
+  const issues = (['linear', 'jira'] as const).flatMap((kind) => inbox[kind].items.map((i) => ({ i, kind, name: { linear: 'Linear', jira: 'Jira' }[kind] }))).map(({ i, kind, name }): Item => ({
+    key: `${kind}:${i.id}`,
+    source: kind,
     at: Date.parse(i.updatedAt) || 0,
     title: i.title,
     details: [i.identifier, i.state, i.assignee, ...i.labels],
@@ -41,8 +41,8 @@ export function collect(inbox: Inbox): Item[] {
       mode: 'code',
       planFirst: true,
       title: `${i.identifier} ${i.title}`,
-      source: { kind: 'linear', id: i.id, label: i.identifier, url: i.url },
-      prompt: `Resolve Linear issue ${i.identifier}.\n\n${quote(`Linear issue ${i.identifier}`, `${i.title}\n\n${i.description}`)}`,
+      source: { kind, id: i.id, label: i.identifier, url: i.url },
+      prompt: `Resolve ${name} issue ${i.identifier}.\n\n${quote(`${name} issue ${i.identifier}`, `${i.title}\n\n${i.description}`)}`,
     },
   }));
   const github = inbox.github.items.map((p): Item => ({
@@ -74,7 +74,7 @@ export function collect(inbox: Inbox): Item[] {
         prompt: `Look into this Slack message against the code. Explain what is going on and suggest next steps.\n\n${quote(`${m.user} in #${m.channel}`, m.text)}`,
       },
     }));
-  return [...linear, ...github, ...slack].sort((a, b) => b.at - a.at);
+  return [...issues, ...github, ...slack].sort((a, b) => b.at - a.at);
 }
 
 /** The newest task that was started from this item. */

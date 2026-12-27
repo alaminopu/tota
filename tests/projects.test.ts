@@ -32,3 +32,10 @@ test('a project gets exactly the teams and channels written down', () => {
   const { homes: next, moved } = retie(homes, '/a', 'channel', '#Shop web,,#');
   expect([tied(next, '/a', 'channel'), tied(next, '/a', 'team'), moved]).toEqual([['#shop', '#web'], ['ENG'], []]);
 });
+
+test('a Jira project is not the Linear team of the same name', () => {
+  const homes = { ENG: '/a', 'jira:ENG': '/b' };
+  expect([projectFor(homes, 'linear', 'ENG-1'), projectFor(homes, 'jira', 'ENG-1')]).toEqual(['/a', '/b']);
+  expect(retie(homes, '/a', 'jira', 'eng, shop')).toEqual({ homes: { ENG: '/a', 'jira:ENG': '/a', 'jira:SHOP': '/a' }, moved: ['jira:ENG'] });
+  expect([tied(homes, '/a', 'team'), tied(homes, '/b', 'jira'), tied(homes, '/b', 'team')]).toEqual([['ENG'], ['jira:ENG'], []]);
+});

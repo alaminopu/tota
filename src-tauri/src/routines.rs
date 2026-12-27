@@ -164,20 +164,20 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                 })
                 .collect())
         }
-        "linear" => {
+        kind @ ("linear" | "jira") => {
             let label = t.label.trim().to_lowercase();
-            let (_, issues) = api::linear_issues(engine).await?;
+            let (name, (_, issues)) = if kind == "jira" { ("Jira", crate::jira::issues(engine).await?) } else { ("Linear", api::linear_issues(engine).await?) };
             let cfg = engine.config();
             Ok(issues
                 .into_iter()
                 // Another project's issues are not this routine's.
-                .filter(|i| cfg.project_for("linear", &i.identifier).is_none_or(|p| *p == r.workspace))
+                .filter(|i| cfg.project_for(kind, &i.identifier).is_none_or(|p| *p == r.workspace))
                 .filter(|i| label.is_empty() || i.labels.iter().any(|l| l.to_lowercase() == label))
                 .map(|i| Event {
                     key: i.id.clone(),
                     title: format!("{} {}", i.identifier, i.title),
-                    context: untrusted_block(&format!("Linear issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
-                    source: Some(Source { kind: "linear".into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
+                    context: untrusted_block(&format!("{name} issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
+                    source: Some(Source { kind: kind.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
                 })
                 .collect())
         }
@@ -239,7 +239,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     match t.kind.as_str() {
         "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
-        "slack" | "linear" | "github" | "schedule" => Ok(()),
+        "slack" | "linear" | "jira" | "github" | "schedule" => Ok(()),
         _ => Err("Choose a trigger.".into()),
     }
 }

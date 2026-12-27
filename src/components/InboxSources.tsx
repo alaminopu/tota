@@ -86,6 +86,88 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
   );
 }
 
+export function JiraSource({ tota }: { tota: Tota }) {
+  const c = tota.config!;
+  const [form, setForm] = useState({ site: '', email: '', token: '' });
+  const [busy, setBusy] = useState(false);
+  const saved = tota.secrets.jira;
+  const feed = tota.inbox?.jira;
+  const [changing, setChanging] = useState(false);
+  const save = async (value: string) => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => tota.setSecrets(await api.saveSecret('jira', value)), value ? 'Jira is connected' : 'Jira is disconnected');
+    if (ok) {
+      setForm({ site: '', email: '', token: '' });
+      setChanging(false);
+      void tota.refreshInbox().catch(() => {});
+      void api.refreshDesk().catch(() => {});
+    }
+    setBusy(false);
+  };
+  const field = (key: keyof typeof form, label: string, placeholder: string, type = 'text') => (
+    <label>
+      {label}
+      <input className="field" type={type} autoComplete="off" spellCheck={false} placeholder={placeholder} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+    </label>
+  );
+  if (saved && !changing) {
+    return (
+      <div className="panel">
+        <Setting title="Status">
+          <span className={feed?.error ? 'minus' : 'plus'}>{tota.inboxLoading ? 'Checking…' : feed?.error ?? `Connected${feed?.account ? ` to ${feed.account}` : ''}`}</span>
+          <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
+            Change token
+          </button>
+          <button className="btn" disabled={busy} onClick={() => void save('')}>
+            Disconnect
+          </button>
+        </Setting>
+        <Setting title="Project" help="Its key, such as ENG, for project inboxes, routines and new issues. Leave empty for all projects.">
+          <SavedInput aria-label="Jira project key" placeholder="ENG" value={c.jiraProject ?? ''} onSave={async (jiraProject) => void ((await tota.updateConfig({ jiraProject })) && (await tota.refreshInbox()))} />
+        </Setting>
+      </div>
+    );
+  }
+  return (
+    <div className="connect">
+      <div className="connect-steps">
+        <ol>
+          <li><span>Open your Atlassian account’s API tokens and click <b>Create API token</b>.</span></li>
+          <li><span>Choose how long it lasts, up to a year, and copy it.</span></li>
+          <li><span>Paste it here, with your Jira address and the email address of that account.</span></li>
+        </ol>
+        <button className="btn" onClick={() => openLink('https://id.atlassian.com/manage-profile/security/api-tokens')}>
+          Open API tokens
+          <ExternalLink size={13} />
+        </button>
+        <p>For a token with scopes, choose <b>read:jira-work</b> and <b>write:jira-work</b>. Jira Cloud only.</p>
+      </div>
+      <form
+        className="connect-form jira-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(JSON.stringify(form));
+        }}
+      >
+        {field('site', 'Jira address', 'acme.atlassian.net')}
+        {field('email', 'Email', 'you@acme.com', 'email')}
+        {field('token', 'API token', 'ATATT…', 'password')}
+        <div>
+          {changing && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setChanging(false)}>
+              Cancel
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || !form.site.trim() || !form.email.trim() || !form.token.trim()}>
+            {busy ? 'Checking…' : 'Connect'}
+          </button>
+        </div>
+        <p>Tota reads issues, and writes only what you send or let it send. The token stays on this computer, and the agent never sees it.</p>
+      </form>
+    </div>
+  );
+}
+
 const CALENDARS: { id: string; name: string; open?: string; steps: React.ReactNode[]; note?: string }[] = [
   {
     id: 'googlecalendar',

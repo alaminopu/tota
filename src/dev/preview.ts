@@ -129,12 +129,12 @@ const transcript: Record<string, Message[]> = {
 const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: { [ws]: { setupCommand: '', runReviews: true } },
-    memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
+    memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', jiraProject: '', githubDraftDefault: true, dailyCapUsd: 25,
     maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
-  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, jira: new URLSearchParams(location.search).get('inbox') === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
@@ -171,7 +171,7 @@ const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday
     task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'CHANGES_REQUESTED', comments: 2, additions: 88, deletions: 12, at: now - 8e6 }),
     task({ kind: 'pr', title: 'Cache product pages at the edge', source: gh(205), checks: 'fail', review: '', additions: 140, deletions: 31, at: now - 9e6 }),
     task({ kind: 'issue', title: 'Search ignores accents in product names', state: 'Todo', priority: 2, source: { kind: 'linear', id: 'i3', label: 'ENG-112' }, at: now - 36e5 }),
-    task({ kind: 'issue', title: 'Refunds over €500 need a second approval', state: 'Todo', priority: 1, source: { kind: 'linear', id: 'i4', label: 'PAY-31' }, workspace: '', held: 'Choose a project for PAY', at: now - 72e5 }),
+    task({ kind: 'issue', title: 'Refunds over €500 need a second approval', state: 'Todo', priority: 1, source: { kind: 'jira', id: 'i4', label: 'PAY-31' }, workspace: '', held: 'Choose a project for PAY', at: now - 72e5 }),
     task({ kind: 'issue', title: 'Capacity model refresh for Q2', state: 'Backlog', priority: 0, source: { kind: 'linear', id: 'i2', label: 'ENG-107' }, at: now - 9e7 }),
   ],
 };
@@ -241,10 +241,13 @@ mockIPC(
         const kind = site ? 'all' : new URLSearchParams(location.search).get('inbox');
         const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
         const off = { configured: false, account: '', items: [] };
-        if (kind === 'none') return { slack: off, linear: off, github: off };
+        if (kind === 'none') return { slack: off, linear: off, jira: off, github: off };
         return {
           slack: kind !== 'all' ? off : { configured: true, account: 'Acme', items: [
             { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: 'A customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false },
+          ] },
+          jira: kind !== 'all' ? off : { configured: true, account: 'acme.atlassian.net', items: [
+            { id: '10031', identifier: 'PAY-31', title: 'Refunds over €500 need a second approval', description: '', url: 'https://acme.atlassian.net/browse/PAY-31', priority: 1, state: 'Todo', labels: ['refunds'], assignee: 'You', updatedAt: ago(2) },
           ] },
           linear: { configured: true, account: 'You', items: [
             { id: 'i2', identifier: 'ENG-107', title: 'Capacity model refresh for Q2', description: '', url: 'https://linear.app', priority: 2, state: 'Backlog', labels: ['infra'], assignee: 'Raj', updatedAt: ago(5) },

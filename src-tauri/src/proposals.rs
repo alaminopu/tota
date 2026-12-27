@@ -39,6 +39,12 @@ pub async fn offers(e: &Engine, r: &Run) -> Vec<Offer> {
         // Without a chosen team the only one is looked up when sending.
         add("linear_issue", or(&e.config().team_for(&r.workspace), "Linear"));
     }
+    if crate::jira::connected(e) {
+        if let Some(s) = source(r, "jira").filter(|s| !s.id.is_empty()) {
+            add("jira_comment", or(&s.label, "Jira"));
+        }
+        add("jira_issue", or(&e.config().jira_project_for(&r.workspace), "Jira"));
+    }
     let remote = exec("git", &["remote", "get-url", "origin"], Path::new(&r.workspace)).await.unwrap_or_default();
     if let Some(repo) = github_repo(&remote) {
         add("github_issue", repo);
@@ -55,7 +61,7 @@ fn or(s: &str, other: &str) -> String {
 }
 
 fn is_issue(kind: &str) -> bool {
-    matches!(kind, "linear_issue" | "github_issue")
+    matches!(kind, "linear_issue" | "jira_issue" | "github_issue")
 }
 
 /// `owner/name` from a remote's address, with the host in front when it is not github.com.
@@ -122,6 +128,8 @@ fn prepare(offers: &[Offer], args: &Value) -> Result<Proposal, String> {
             "slack_reply" => "This task did not come from a Slack thread, so there is nothing to reply to.",
             "linear_comment" => "This task did not come from a Linear issue, so there is nothing to comment on.",
             "linear_issue" => "Linear is not connected.",
+            "jira_comment" => "This task did not come from a Jira issue, so there is nothing to comment on.",
+            "jira_issue" => "Jira is not connected.",
             "github_issue" => "This project is not on GitHub.",
             _ => "There is no such kind.",
         };
@@ -416,6 +424,15 @@ async fn deliver(e: &Engine, r: &Run, p: &Proposal, review: Option<&ReviewPost>)
             let issue = api::linear_create(e, &e.config().team_for(&r.workspace), &p.title, &p.body).await?;
             Sent { note: format!("Created {} {}", issue.identifier, issue.url), url: issue.url, target: issue.team }
         }
+        "jira_comment" => {
+            let s = from("jira")?;
+            let url = crate::jira::comment(e, &s.id, &s.label, &p.body).await?;
+            Sent { url, note: format!("Commented on {target}."), target }
+        }
+        "jira_issue" => {
+            let issue = crate::jira::create(e, &e.config().jira_project_for(&r.workspace), &p.title, &p.body).await?;
+            Sent { note: format!("Created {} {}", issue.identifier, issue.url), url: issue.url, target: issue.team }
+        }
         "github_issue" => {
             let url = api::github_issue(&target, &p.title, &p.body, repo).await?;
             Sent { note: format!("Opened {url}"), url, target }
@@ -441,7 +458,7 @@ fn exposes_credential(e: &Engine, p: &Proposal) -> bool {
 
 pub(crate) fn secret(e: &Engine, text: &str) -> bool {
     let s = e.secrets();
-    has_credential(text) || [s.slack_token, s.linear_api_key, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
+    has_credential(text) || [s.slack_token, s.linear_api_key, s.jira.token, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
 }
 
 pub fn dismiss(e: &Engine, run: &str, id: &str) -> Result<(), String> {
@@ -518,7 +535,7 @@ pub async fn auto_send(e: &Arc<Engine>, id: &str, published: bool) {
         _ if left => attention(&r).unwrap_or("Ready to send"),
         "slack_reply" => "Reply sent",
         "pr_review" => "Review posted",
-        "linear_comment" => "Comment posted",
+        "linear_comment" | "jira_comment" => "Comment posted",
         _ => "Issue created",
     });
 }
@@ -530,7 +547,7 @@ pub fn attention(r: &Run) -> Option<&'static str> {
     match kinds[..] {
         [] => (r.mode == "review" && r.report.is_some()).then_some("Review ready"),
         ["slack_reply"] => Some("Reply ready"),
-        ["linear_comment"] => Some("Comment ready"),
+        ["linear_comment" | "jira_comment"] => Some("Comment ready"),
         ["issue"] => Some("Issue ready"),
         ["pr_review"] => Some("Review ready"),
         _ => Some("Ready to send"),
@@ -550,8 +567,8 @@ pub fn guidance(r: &Run, offers: &[Offer]) -> String {
     if offers.iter().any(|o| o.kind == "slack_reply") {
         p += "This task came from a Slack message. When you know the answer, prepare one slack_reply: short, direct, ready to send unchanged, with only what you verified.\n";
     }
-    if offers.iter().any(|o| o.kind == "linear_comment") {
-        p += "This task came from a Linear issue. Prepare a linear_comment only if the people following the issue need to know something, such as the cause you found or a question.\n";
+    if let Some(o) = offers.iter().find(|o| matches!(o.kind, "linear_comment" | "jira_comment")) {
+        p += &format!("This task came from the issue {}. Prepare a {} only if the people following the issue need to know something, such as the cause you found or a question.\n", o.target, o.kind);
     }
     p
 }
