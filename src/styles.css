@@ -720,6 +720,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .desk-review { color: var(--sage); }
 .desk-mention { color: var(--violet); }
 .desk-pr { color: var(--accent-ink); }
+.desk-error { color: var(--coral); }
 .desk-issue { color: var(--amber); }
 .desk-row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 52px; margin: 0 -10px; padding: 7px 10px; border-radius: 8px; }
 .desk-row:hover { background: var(--subtle); }
@@ -734,7 +735,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .desk-away { display: grid; place-items: center; position: absolute; left: -14px; width: 20px; height: 20px; border-radius: 50%; background: var(--sheet); box-shadow: var(--lift); color: var(--ink-3); opacity: 0; transition: opacity 0.15s; }
 .desk-row:hover .desk-away, .desk-away:focus-visible { opacity: 1; }
 .desk-away:hover { background: var(--hover); color: var(--ink); }
-.desk-error { margin: -14px 0 24px; font-size: 12.5px; color: var(--ink-3); }
+.desk-failed { margin: -14px 0 24px; font-size: 12.5px; color: var(--ink-3); }
 
 .moments { margin: 0; padding: 6px 0 0; list-style: none; }
 .moments li { position: relative; display: grid; grid-template-columns: 74px minmax(0, 1fr); padding: 6px 0; }
@@ -791,6 +792,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .level-reviews { background: var(--sage-bg); color: var(--sage); }
 .level-mentions { background: var(--violet-bg); color: var(--violet); }
 .level-ownPrs { background: var(--accent-bg); color: var(--accent-ink); }
+.level-errors { background: var(--coral-bg); color: var(--coral); }
 .level-issues { background: var(--amber-bg); color: var(--amber); }
 .level-note { display: inline-block; animation: fade 0.25s; }
 .setting .segmented button { white-space: nowrap; }
@@ -820,6 +822,13 @@ button.feed-title:hover { color: var(--accent-ink); }
 .connect-form { display: grid; gap: 7px; }
 .connect-form label { font-weight: 550; }
 .connect-form > div { display: flex; gap: 8px; }
+.jira-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.jira-form label { display: grid; gap: 6px; }
+.jira-form > :is(label:nth-of-type(3), div, p) { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .jira-form, .connect-steps { grid-template-columns: minmax(0, 1fr); }
+  .connect-steps .btn { justify-self: start; }
+}
 
 @media (max-width: 1080px) {
   .day-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }

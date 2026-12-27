@@ -164,32 +164,39 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                 })
                 .collect())
         }
-        "linear" => {
+        kind @ ("linear" | "jira" | "sentry") => {
             let label = t.label.trim().to_lowercase();
-            let (_, issues) = api::linear_issues(engine).await?;
+            let (name, (_, issues)) = match kind {
+                "jira" => ("Jira", crate::jira::issues(engine).await?),
+                "sentry" => ("Sentry", crate::sentry::issues(engine, true).await?),
+                _ => ("Linear", api::linear_issues(engine).await?),
+            };
             let cfg = engine.config();
             Ok(issues
                 .into_iter()
                 // Another project's issues are not this routine's.
-                .filter(|i| cfg.project_for("linear", &i.identifier).is_none_or(|p| *p == r.workspace))
+                .filter(|i| cfg.project_for(kind, &i.identifier).is_none_or(|p| *p == r.workspace))
                 .filter(|i| label.is_empty() || i.labels.iter().any(|l| l.to_lowercase() == label))
                 .map(|i| Event {
                     key: i.id.clone(),
                     title: format!("{} {}", i.identifier, i.title),
-                    context: untrusted_block(&format!("Linear issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
-                    source: Some(Source { kind: "linear".into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
+                    context: untrusted_block(&format!("{name} issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
+                    source: Some(Source { kind: kind.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
                 })
                 .collect())
         }
-        "github" => Ok(api::pull_requests(&r.workspace)
+        "github" => Ok(api::pull_requests(engine, &r.workspace)
             .await?
             .into_iter()
             .filter(|p| !p.is_draft && !p.branch.starts_with("tota/"))
-            .map(|p| Event {
-                key: p.url.clone(),
-                title: format!("PR #{} {}", p.number, p.title),
-                context: untrusted_block(&format!("GitHub pull request #{} by {}", p.number, p.author), &p.title),
-                source: Some(Source { kind: "github".into(), id: p.number.to_string(), label: format!("PR #{}", p.number), url: p.url, ..Default::default() }),
+            .map(|p| {
+                let source = Source::pull(p.url.clone(), p.number);
+                Event {
+                    key: p.url,
+                    title: format!("{} {}", source.label, p.title),
+                    context: untrusted_block(&format!("{} by {}", source.pull_name(), p.author), &p.title),
+                    source: Some(source),
+                }
             })
             .collect()),
         other => Err(format!("Unknown trigger: {other}")),
@@ -199,7 +206,16 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
 async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<(), String> {
     let untrusted = ev.is_some();
     let (title, prompt, source) = match ev {
-        Some(ev) => (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source),
+        Some(mut ev) => {
+            if let Some(s) = ev.source.as_ref().filter(|s| s.kind == "sentry") {
+                ev.context += &match crate::sentry::latest(engine, &s.id).await {
+                    Ok(seen) => format!("\n\n{}", untrusted_block("the newest event", &crate::util::truncate(&seen, 30_000))),
+                    // The routine won't see this error again, so it goes on with what there is.
+                    Err(why) => format!("\n\nThe stack trace could not be read: {}", crate::util::truncate(&why, 300)),
+                };
+            }
+            (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source)
+        }
         None => (r.title.clone(), r.instruction.clone(), None),
     };
     engine
@@ -239,7 +255,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     match t.kind.as_str() {
         "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
-        "slack" | "linear" | "github" | "schedule" => Ok(()),
+        "slack" | "linear" | "jira" | "sentry" | "github" | "schedule" => Ok(()),
         _ => Err("Choose a trigger.".into()),
     }
 }

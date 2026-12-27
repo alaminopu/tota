@@ -3,6 +3,7 @@
 
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
+use crate::gitlab;
 use crate::integrations as api;
 use crate::store::{Channels, Config, Level, Onto, Paths, Run, Source, Status, load, save};
 use crate::util::{is_today, now_ms, truncate};
@@ -62,7 +63,7 @@ pub struct DeskItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeskError {
-    /// github | linear | slack
+    /// github | gitlab | linear | jira | sentry | slack
     pub source: String,
     pub message: String,
 }
@@ -83,7 +84,7 @@ pub struct Desk {
 #[serde(rename_all = "camelCase", default)]
 struct Found {
     item: DeskItem,
-    /// What was asked: `linear`, `slack`, or a project's folder for GitHub.
+    /// What was asked: `linear`, `jira`, `sentry`, `slack`, or a project's folder for GitHub and GitLab.
     place: String,
     /// The whole description or message.
     text: String,
@@ -249,13 +250,14 @@ fn level(cfg: &Config, f: &Found) -> Level {
         "mention" => levels.mentions,
         "pr" => levels.own_prs,
         "issue" => levels.issues,
+        "error" => levels.errors.unwrap_or_default(),
         _ => Level::Off,
     }
 }
 
 /// Work with someone waiting comes first.
 fn rank(f: &Found) -> usize {
-    ["review", "mention", "pr", "issue"].iter().position(|k| *k == f.item.kind).unwrap_or(4)
+    ["review", "mention", "error", "pr", "issue"].iter().position(|k| *k == f.item.kind).unwrap_or(5)
 }
 
 /// Whether an item still needs a task, going by what was started before.
@@ -317,8 +319,8 @@ fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
     }
     match s.kind.as_str() {
         // PR numbers repeat across repositories.
-        "github" if s.url.is_empty() => workspace == item.workspace,
-        "github" => s.url == i.url,
+        "github" | "gitlab" if s.url.is_empty() => workspace == item.workspace,
+        "github" | "gitlab" => s.url == i.url,
         "slack" => s.channel == i.channel,
         _ => true,
     }
@@ -327,14 +329,15 @@ fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
 /// `ENG` for ENG-103, or `Slack`.
 fn team(f: &Found) -> &str {
     match f.item.source.kind.as_str() {
-        "linear" => f.item.source.label.split('-').next().unwrap_or_default(),
+        "sentry" => f.item.source.label.rsplit_once('-').map_or("Sentry", |(p, _)| p),
+        "linear" | "jira" => f.item.source.label.split('-').next().unwrap_or_default(),
         _ => "Slack",
     }
 }
 
 fn workspace(cfg: &Config, f: &Found) -> String {
     let s = &f.item.source;
-    if s.kind == "github" {
+    if s.is_pull() {
         return f.item.workspace.clone();
     }
     if let Some(p) = cfg.project_for(&s.kind, &s.label) {
@@ -356,8 +359,8 @@ fn projects(cfg: &Config) -> Vec<String> {
 /// Look at every service again, then start what the settings allow.
 pub async fn refresh(e: &Arc<Engine>) {
     let _one = e.desk.collecting.lock().await;
-    let (mut batches, linear, slack) = tokio::join!(github(e), linear(e), slack(e));
-    batches.extend([linear, slack]);
+    let (mut batches, linear, jira, [taken, free], slack) = tokio::join!(pulls(e), linear(e), jira(e), sentry(e), slack(e));
+    batches.extend([linear, jira, taken, free, slack]);
     let runs = e.list_runs();
     if let Err(why) = change(e, |s| s.take(batches, &runs)) {
         eprintln!("tota: {why}");
@@ -421,12 +424,26 @@ fn forget_oldest<T>(map: &mut BTreeMap<String, T>, at: impl Fn(&T) -> u64) {
     }
 }
 
-async fn github(e: &Engine) -> Vec<Batch> {
-    let asked: Vec<_> = projects(&e.config()).into_iter().map(|w| (w.clone(), tokio::spawn(github_project(w)))).collect();
+/// The pull requests of every project, from GitHub or GitLab.
+async fn pulls(e: &Engine) -> Vec<Batch> {
+    let mut asked = vec![];
+    for w in projects(&e.config()) {
+        let gitlab = gitlab::here(e, Path::new(&w)).await;
+        let source = if gitlab.is_some() { "gitlab" } else { "github" };
+        asked.push((w.clone(), source, tokio::spawn(async move {
+            match gitlab {
+                Some(repo) => {
+                    let name = base_name(Path::new(&w));
+                    repo.mine().await.map(|all| all.into_iter().map(|p| from_pr(p, &w)).collect()).map_err(|why| if why.starts_with("GitLab") { format!("{name}: {why}") } else { why })
+                }
+                None => github_project(w).await,
+            }
+        })));
+    }
     let mut out = vec![];
-    for (place, task) in asked {
-        let result = task.await.unwrap_or_else(|_| Err("GitHub could not be checked.".into()));
-        out.push(Batch { source: "github", place, result });
+    for (place, source, task) in asked {
+        let result = task.await.unwrap_or_else(|_| Err("Pull requests could not be checked.".into()));
+        out.push(Batch { source, place, result });
     }
     out
 }
@@ -452,10 +469,31 @@ fn github_error(project: &str, raw: &str) -> String {
 
 async fn linear(e: &Engine) -> Batch {
     let result = match api::linear_connected(e) {
-        true => api::my_issues(e).await.map(|all| all.into_iter().map(from_issue).collect()),
+        true => api::my_issues(e).await.map(|all| all.into_iter().map(|i| from_issue(i, "linear")).collect()),
         false => Ok(vec![]),
     };
     Batch { source: "linear", place: "linear".into(), result }
+}
+
+async fn jira(e: &Engine) -> Batch {
+    let result = match crate::jira::connected(e) {
+        true => crate::jira::my_issues(e).await.map(|all| all.into_iter().map(|i| from_issue(i, "jira")).collect()),
+        false => Ok(vec![]),
+    };
+    Batch { source: "jira", place: "jira".into(), result }
+}
+
+/// The errors that are someone's, and the urgent ones that are nobody's. When one of
+/// the two can't be read, the other still counts.
+async fn sentry(e: &Engine) -> [Batch; 2] {
+    let (taken, free) = match crate::sentry::connected(e) {
+        true => tokio::join!(crate::sentry::mine(e), crate::sentry::urgent(e)),
+        false => (Ok(vec![]), Ok(vec![])),
+    };
+    [("sentry", taken), ("sentry-free", free)].map(|(place, all)| {
+        let result = all.map(|all| all.into_iter().map(|i| Found { place: place.into(), ..from_issue(i, "sentry") }).collect());
+        Batch { source: "sentry", place: place.into(), result }
+    })
 }
 
 async fn slack(e: &Engine) -> Batch {
@@ -493,7 +531,7 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
             detail: excerpt(&body),
             who: pr.author,
             url: pr.url.clone(),
-            source: Source { kind: "github".into(), id: pr.number.to_string(), label: format!("PR #{}", pr.number), url: pr.url, ..Default::default() },
+            source: Source::pull(pr.url, pr.number),
             workspace: workspace.into(),
             at: iso_time(&pr.updated_at),
             checks: pr.checks,
@@ -509,17 +547,17 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
     }
 }
 
-fn from_issue(i: api::Issue) -> Found {
+fn from_issue(i: api::Issue, service: &str) -> Found {
     Found {
-        place: "linear".into(),
+        place: service.into(),
         item: DeskItem {
-            key: format!("issue:{}", i.id),
-            kind: "issue".into(),
+            key: if service == "linear" { format!("issue:{}", i.id) } else { format!("issue:{service}:{}", i.id) },
+            kind: if service == "sentry" { "error" } else { "issue" }.into(),
             title: i.title,
             detail: excerpt(&i.description),
             who: i.creator,
             url: i.url.clone(),
-            source: Source { kind: "linear".into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() },
+            source: Source { kind: service.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() },
             at: iso_time(&i.updated_at),
             priority: i.priority,
             state: i.state,
@@ -607,7 +645,7 @@ async fn start_due(e: &Arc<Engine>) {
             let rounds = before.map_or(0, |b| b.rounds) + 1;
             answer(e, &now.runs, &f, level, place, rounds, true).await.map(|_| ())
         } else {
-            match request(&f, level, place, &now.cfg).await {
+            match request(e, &f, level, place, &now.cfg).await {
                 Ok(Some(mut req)) => {
                     req.desk_key = Some(f.item.key.clone());
                     launch(e, &f, req).await.map(|_| ())
@@ -702,7 +740,7 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
         announce(e);
         return Ok(run);
     }
-    let req = match request(&f, level, place.clone(), &now.cfg).await? {
+    let req = match request(e, &f, level, place.clone(), &now.cfg).await? {
         Some(req) => req,
         None => own_pr_request(&f, place, None),
     };
@@ -727,7 +765,7 @@ pub fn dismiss(e: &Engine, key: &str, away: bool) -> Result<(), String> {
 // ---- what the agent is asked ------------------------------------------------
 
 /// The work for one item, or nothing while its failing checks can't be told yet.
-async fn request(f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
+async fn request(e: &Engine, f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
     // Anyone can open a pull request from a fork, but not from a branch of this repository.
     let runs = cfg.workspaces.get(&workspace).is_some_and(|w| w.run_reviews) && crate::tryout::possible(cfg) && !f.fork && !f.head.is_empty();
     let act = level == Level::Do;
@@ -735,9 +773,13 @@ async fn request(f: &Found, level: Level, workspace: String, cfg: &Config) -> Re
         "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
         "mention" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
         "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
+        "error" => {
+            let seen = crate::sentry::latest(e, &f.item.source.id).await.map_err(|why| format!("The error's details could not be read. {why}"))?;
+            StartRequest { mode: "code".into(), prompt: error_prompt(f, &seen, act), plan_first: !act, autopilot: act, ..base(f, workspace) }
+        }
         _ if f.item.checks != "fail" => return Ok(None),
         _ => {
-            let log = api::failed_checks(&f.item.url, &f.head, Path::new(&workspace)).await;
+            let log = api::failed_checks(e, &f.item.url, &f.head, Path::new(&workspace)).await;
             let log = log.map_err(|why| format!("The failing checks could not be read: {}", why.lines().next().unwrap_or_default()))?;
             return Ok(match log {
                 // A branch in someone's fork can't be pushed to from here.
@@ -765,7 +807,7 @@ fn base(f: &Found, workspace: String) -> StartRequest {
         "review" => format!("Review PR #{}: {}", i.source.id, i.title),
         "pr" if i.checks == "fail" => format!("Failing checks on PR #{}: {}", i.source.id, i.title),
         "pr" => format!("Where PR #{} stands: {}", i.source.id, i.title),
-        "issue" => format!("{} {}", i.source.label, i.title),
+        "issue" | "error" => format!("{} {}", i.source.label, i.title),
         _ => format!("{}: {}", i.source.label, i.title),
     };
     StartRequest { title, workspace, source: Some(i.source.clone()), reviewed_sha: Some(f.head.clone()).filter(|h| i.kind == "review" && !h.is_empty()), ..Default::default() }
@@ -796,7 +838,7 @@ A great review lets the user decide in two minutes: a clear verdict, what the ch
 {ALONE}
 
 {}",
-        quoted(&format!("GitHub pull request #{n} by {}", f.item.who), &[&f.item.title, &f.text])
+        quoted(&format!("{} by {}", f.item.source.pull_name(), f.item.who), &[&f.item.title, &f.text])
     )
 }
 
@@ -807,7 +849,7 @@ fn mention_prompt(f: &Found) -> String {
 
 A great reply answers the actual question in the first sentence, backs it with what you found, and is honest about what you could not confirm. Write it as the user would to a colleague: friendly, plain, under 120 words, no headings. Name files only where that helps the reader. Promise no work and no dates for the user.
 
-Hand the reply in with propose, kind slack_reply, if available. If the message shows a real bug or a task worth tracking, also propose a linear_issue or github_issue with the cause and how to reproduce it. If no reply is needed, propose nothing and say why. Then tell the user in a few lines what you found, with file paths.
+Hand the reply in with propose, kind slack_reply, if available. If the message shows a real bug or a task worth tracking, also propose a linear_issue, jira_issue or github_issue with the cause and how to reproduce it. If no reply is needed, propose nothing and say why. Then tell the user in a few lines what you found, with file paths.
 
 {ALONE}
 
@@ -818,23 +860,52 @@ Hand the reply in with propose, kind slack_reply, if available. If the message s
 
 fn issue_prompt(f: &Found, act: bool) -> String {
     let id = one_line(&f.item.source.label);
+    let (service, comment) = if f.item.source.kind == "jira" { ("Jira", "jira_comment") } else { ("Linear", "linear_comment") };
     let how = if act {
         "Find the cause or the right place in the code first. Then make the smallest change that fully resolves the issue, in the style of the code around it, with a test that fails without it where the project has tests. Run the checks that matter.
 
-A great result is one a reviewer can merge without questions: it does what the issue asks and nothing else, is proven to work, and says what you assumed. If the issue is too unclear to resolve, or belongs in another repository, change nothing, say what is missing, and use propose with kind linear_comment, if available, to ask for it."
+A great result is one a reviewer can merge without questions: it does what the issue asks and nothing else, is proven to work, and says what you assumed. If the issue is too unclear to resolve, or belongs in another repository, change nothing, say what is missing, and use propose with kind COMMENT, if available, to ask for it."
     } else {
         "Find the cause or the right place in the code first, then hand in a plan with submit_plan before you change anything.
 
-A great plan can be approved in a minute: what is wrong or missing and why, the files you will change and how, how you will prove it works, and any choice the user should make. Be specific to this code and keep it under 25 lines. If the issue is too unclear, or belongs in another repository, let the plan say what is missing and use propose with kind linear_comment, if available, to ask for it.
+A great plan can be approved in a minute: what is wrong or missing and why, the files you will change and how, how you will prove it works, and any choice the user should make. Be specific to this code and keep it under 25 lines. If the issue is too unclear, or belongs in another repository, let the plan say what is missing and use propose with kind COMMENT, if available, to ask for it.
 
 Once approved, make the smallest change that fully resolves the issue, with a test where the project has tests."
     };
-    format!("Resolve Linear issue {id}, which is assigned to the user.\n\n{how}\n\n{}", quoted(&format!("Linear issue {id}"), &[&f.item.title, &f.text]))
+    let how = how.replace("COMMENT", comment);
+    format!("Resolve {service} issue {id}, which is assigned to the user.\n\n{how}\n\n{}", quoted(&format!("{service} issue {id}"), &[&f.item.title, &f.text]))
+}
+
+fn error_prompt(f: &Found, seen: &str, act: bool) -> String {
+    let id = one_line(&f.item.source.label);
+    let last = if act {
+        "Then make the smallest change that fixes the cause, with a test that fails without it where the project has tests, and run the checks that matter. If the cause is not in this repository, or can't be proven, change nothing and say what you found and what is missing."
+    } else {
+        "Then hand in a plan with submit_plan before you change anything: the cause and how you know, the files you will change and how, and how you will prove the fix. Keep it under 25 lines. If the cause is not in this repository, or can't be proven, let the plan say so.
+
+Once approved, make the smallest change that fixes the cause, with a test that fails without it where the project has tests."
+    };
+    format!(
+        "Fix the error {id}, which happens in production ({}).
+
+1. Follow the newest event below to the line in the code that threw it. The code here may be newer than the release it happened in: git_read shows what changed since.
+2. Find out why it got there. The cause is often further up than the line that threw, such as a value that is missing in a case nobody thought of.
+3. Fix that. Don't just catch the error, or check for the bad value where it hurts, unless that really is the right behavior.
+
+{last}
+
+{}
+
+{}",
+        one_line(&f.item.state),
+        quoted(&format!("Sentry issue {id}"), &[&f.item.title, &f.text]),
+        untrusted_block("the newest event", &truncate(seen, 30_000))
+    )
 }
 
 fn own_pr_prompt(f: &Found, log: Option<&str>) -> String {
     let n = &f.item.source.id;
-    let about = quoted(&format!("GitHub pull request #{n}"), &[&f.item.title, &f.text]);
+    let about = quoted(&f.item.source.pull_name(), &[&f.item.title, &f.text]);
     let Some(log) = log else {
         return format!(
             "Tell the user where their own pull request #{n} stands and what it still needs before it can be merged.
@@ -877,7 +948,7 @@ What you change is pushed to the pull request as one commit, so the title in sub
 {}
 
 {}",
-        quoted(&format!("the user's GitHub pull request #{n}"), &[&f.item.title, &f.text]),
+        quoted(&format!("the user's {}", f.item.source.pull_name()), &[&f.item.title, &f.text]),
         untrusted_block("the review comments", &truncate(&f.asked, 40_000))
     )
 }
@@ -896,7 +967,7 @@ If the failure comes from outside this change, such as a check that fails at ran
 {}
 
 {}",
-        quoted(&format!("the user's GitHub pull request #{n}"), &[&f.item.title, &f.text]),
+        quoted(&format!("the user's {}", f.item.source.pull_name()), &[&f.item.title, &f.text]),
         untrusted_block("the failed checks", log)
     )
 }

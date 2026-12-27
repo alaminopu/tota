@@ -394,7 +394,8 @@ impl Engine {
             proposals: vec![],
             report: None,
             include_uncommitted: req.include_uncommitted,
-            untrusted: req.untrusted,
+            // Anyone who uses the product can cause an error with words of their choosing.
+            untrusted: req.untrusted || req.source.as_ref().is_some_and(|s| s.kind == "sentry"),
             routine_id: req.routine_id,
             pr: req.onto.as_ref().and(req.source.as_ref()).map(|s| PullRequest {
                 url: s.url.clone(),
@@ -674,8 +675,8 @@ impl Engine {
             self.update(&r.id, |r| r.reviewed_sha = Some(sha.clone()));
             return;
         }
-        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review")
-            && let Some(sha) = crate::integrations::pr_head(&s.url, Path::new(&r.workspace)).await
+        if let Some(s) = r.source.as_ref().filter(|s| s.is_pull() && r.mode == "review")
+            && let Some(sha) = crate::integrations::pr_head(self, &s.url, Path::new(&r.workspace)).await
         {
             self.update(&r.id, |r| r.reviewed_sha = Some(sha));
         }
@@ -899,6 +900,7 @@ impl Engine {
         write_atomic(&ext, EXTENSION, true)?;
         let services = self.mcp.names();
         let policy = worker.join(format!("{}.policy.json", r.id));
+        let gitlab = crate::gitlab::here(self, Path::new(&r.workspace)).await;
         save(
             &policy,
             &json!({
@@ -915,6 +917,7 @@ impl Engine {
                 "workspace": r.workspace,
                 "tryout": place.as_ref().map(|p| p.env().into_iter().collect::<HashMap<_, _>>()),
                 "integrations": services,
+                "gitlab": gitlab.is_some(),
                 "review": r.mode == "review",
                 "shots": self.paths.shots(&r.id),
                 "notes": crate::howto::may_write(r),
@@ -1013,7 +1016,7 @@ impl Engine {
             engine: self,
             id,
             offers,
-            source_pr: r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review").map(|s| s.id.clone()),
+            source_pr: r.source.as_ref().filter(|s| s.is_pull() && r.mode == "review").map(|s| s.id.clone()),
             streaming: None,
             last_emit: Instant::now(),
             running: false,
@@ -1076,6 +1079,20 @@ impl Engine {
                                 let task = tokio::spawn(async move {
                                     let answer = mcp.request(&request, writes).await;
                                     let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer.to_string() }));
+                                });
+                                calls.insert(key, task.abort_handle());
+                            }
+                            Flow::ReadMr(call, args) => {
+                                let repo = crate::gitlab::here(self, Path::new(&r.workspace)).await;
+                                let mr = repo.map(|g| g.request(args["number"].as_u64().unwrap_or(0)));
+                                let (bridge, key) = (bridge.clone(), call.clone());
+                                let task = tokio::spawn(async move {
+                                    let answer = match mr {
+                                        Some(mr) => mr.read(args["part"].as_str().unwrap_or("")).await,
+                                        None => Err("GitLab is not connected.".into()),
+                                    };
+                                    let answer = proposals::reply(answer).to_string();
+                                    let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer }));
                                 });
                                 calls.insert(key, task.abort_handle());
                             }
@@ -1361,7 +1378,7 @@ impl Engine {
         }
         // The user's own pull request may have been merged or closed since.
         if let (Some(_), Some(pr)) = (&r.onto, &r.pr) {
-            let now = integrations::pr_status(&pr.url, &repo).await?;
+            let now = integrations::pr_status(self, &pr.url, &repo).await?;
             if now.state != "OPEN" {
                 return Err("The pull request is no longer open, so there is nothing to update.".into());
             }
@@ -1384,16 +1401,9 @@ impl Engine {
 
         let url = match &r.pr {
             Some(pr) if pr.state == "OPEN" => pr.url.clone(),
-            _ => {
-                let mut args = vec!["pr", "create", "--title", title, "--body", req.body.trim(), "--base", &base, "--head", &branch];
-                if req.draft {
-                    args.push("--draft");
-                }
-                let out = run("gh", &args, &repo).await.map_err(|e| format!("The branch was pushed, but GitHub refused the pull request: {e}"))?;
-                out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or(out.trim()).trim().to_string()
-            }
+            _ => integrations::open_pr(self, title, req.body.trim(), &base, &branch, req.draft, &repo).await?,
         };
-        let pr = integrations::pr_status(&url, &repo).await.unwrap_or(PullRequest {
+        let pr = integrations::pr_status(self, &url, &repo).await.unwrap_or(PullRequest {
             url: url.clone(),
             state: "OPEN".into(),
             is_draft: req.draft,
@@ -1421,13 +1431,13 @@ impl Engine {
 
     pub async fn post_review(&self, id: &str, body: &str) -> Result<(), String> {
         let r = self.get_run(id)?;
-        let number = r.source.as_ref().filter(|s| s.kind == "github").map(|s| s.id.clone()).ok_or("This task did not review a pull request.")?;
+        let src = r.source.as_ref().filter(|s| s.is_pull()).ok_or("This task did not review a pull request.")?;
         if body.trim().is_empty() {
             return Err("The review is empty.".into());
         }
-        integrations::review_pr(&number, body.trim(), Path::new(&r.workspace)).await?;
-        self.audit("post_review", &format!("PR #{number}"), Some(id));
-        self.say(id, "info", format!("Posted this review to PR #{number}."));
+        integrations::review_pr(self, src, body.trim(), Path::new(&r.workspace)).await?;
+        self.audit("post_review", &src.label, Some(id));
+        self.say(id, "info", format!("Posted this review to {}.", src.label));
         Ok(())
     }
 
@@ -1529,8 +1539,12 @@ impl Engine {
         if !untested.is_empty() {
             body.push(format!("**Not tested**\n{}", untested.join("\n")));
         }
-        if let Some(src) = r.source.as_ref().filter(|s| s.kind == "linear") {
-            body.push(format!("Linear: {}", if src.url.is_empty() { &src.label } else { &src.url }));
+        if let Some((src, name)) = r.source.as_ref().and_then(|s| Some((s, match s.kind.as_str() { "linear" => "Linear", "jira" => "Jira", "sentry" => "Sentry", _ => return None }))) {
+            body.push(format!("{name}: {}", if src.url.is_empty() { &src.label } else { &src.url }));
+            if name == "Sentry" {
+                // Sentry looks for this, and marks the error resolved once it is merged.
+                body.push(format!("Fixes {}", src.label));
+            }
         }
         let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or_else(|| r.title.clone());
         let req = PublishRequest {
@@ -1560,7 +1574,7 @@ impl Engine {
         }
         let repo = Path::new(&r.workspace);
         if pr.checks == "fail" && r.auto_sha.as_ref() != Some(sha) {
-            let Ok(checks) = integrations::failed_checks(&pr.url, sha, repo).await else { return };
+            let Ok(checks) = integrations::failed_checks(self, &pr.url, sha, repo).await else { return };
             {
                 // Held throughout, so a message from the user can't slip in between.
                 let mut live = self.live.lock().unwrap();
@@ -1603,7 +1617,7 @@ impl Engine {
         // The user opened that one, so the user merges it.
         if allowed && approved && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
             let Ok(_held) = self.reserve(id) else { return };
-            match integrations::merge(pr, sha, repo).await {
+            match integrations::merge(self, pr, sha, repo).await {
                 Ok(()) => {
                     self.audit("merge", &pr.url, Some(id));
                     self.update(id, |r| {
@@ -1645,7 +1659,7 @@ impl Engine {
         let open: Vec<Run> = self.list_runs().into_iter().filter(|r| r.pr.as_ref().is_some_and(|p| p.state == "OPEN")).collect();
         for r in open {
             let old = r.pr.unwrap_or_default();
-            if let Ok(pr) = integrations::pr_status(&old.url, Path::new(&r.workspace)).await {
+            if let Ok(pr) = integrations::pr_status(self, &old.url, Path::new(&r.workspace)).await {
                 let merged = pr.state == "MERGED";
                 let failed = pr.checks == "fail" && old.checks != "fail";
                 let passed = pr.checks == "pass" && old.checks != "pass";
@@ -1670,6 +1684,8 @@ enum Flow {
     /// It is about to read the changes of a pull request.
     ReadsPr,
     Reply(Value),
+    /// A merge request the agent wants to read. Only the app has the token.
+    ReadMr(String, Value),
     Integration(String, Value),
     End(End),
 }
@@ -1833,6 +1849,7 @@ impl Worker<'_> {
         let title = v["title"].as_str().unwrap_or("");
         let gate = match title.strip_prefix("tota:").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
             Some(p) if p["kind"] == "mcp" => return Flow::Integration(id, p),
+            Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
             Some(p) if ["propose", "review", "howto"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
@@ -1996,6 +2013,10 @@ fn describe_args(tool: &str, args: &Value) -> String {
                 "slack_reply" => "Slack reply",
                 "linear_comment" => "Linear comment",
                 "linear_issue" => "Linear issue",
+                "jira_comment" => "Jira comment",
+                "jira_issue" => "Jira issue",
+                "gitlab_issue" => "GitLab issue",
+                "sentry_comment" => "Sentry comment",
                 "github_issue" => "GitHub issue",
                 _ => "Draft",
             };
@@ -2076,7 +2097,7 @@ Report only real problems.\n";
             } else {
                 "It is read-only.\n"
             };
-            if r.source.as_ref().is_some_and(|s| s.kind == "github") {
+            if r.source.as_ref().is_some_and(|s| s.is_pull()) {
                 p += "The branch that is checked out here may differ from the pull request's, so trust the diff.\n";
             }
         }

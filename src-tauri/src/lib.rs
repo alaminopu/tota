@@ -2,15 +2,18 @@ pub mod day;
 pub mod desk;
 pub mod engine;
 pub mod git;
+pub mod gitlab;
 pub mod howto;
 pub mod integrations;
 #[cfg(windows)]
 mod job;
+pub mod jira;
 pub mod mcp;
 pub mod pi_config;
 pub mod pr;
 pub mod proposals;
 pub mod routines;
+pub mod sentry;
 pub mod store;
 pub mod tryout;
 pub mod util;
@@ -43,10 +46,10 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
     }))
 }
 
-/// Tokens never go to the UI, only whether they are set.
+/// Tokens never go to the UI, only whether they are set and for which server.
 fn secret_state(e: &Engine) -> Value {
     let s = e.secrets();
-    json!({ "slack": !s.slack_token.is_empty(), "slackAs": integrations::slack_as(&s.slack_token), "linear": !s.linear_api_key.is_empty(), "calendar": !s.calendar_url.is_empty() })
+    json!({ "slack": !s.slack_token.is_empty(), "slackAs": integrations::slack_as(&s.slack_token), "linear": !s.linear_api_key.is_empty(), "jira": !s.jira.token.is_empty(), "gitlab": !s.gitlab.token.is_empty(), "gitlabHost": s.gitlab.host, "sentry": !s.sentry.token.is_empty(), "calendar": !s.calendar_url.is_empty() })
 }
 
 #[tauri::command]
@@ -77,6 +80,33 @@ async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
             return Ok(v);
         }
         "linear" => e.update_secrets(|s| s.linear_api_key = value)?,
+        "gitlab" => {
+            let login = if value.is_empty() {
+                store::GitlabLogin::default()
+            } else {
+                let v: store::GitlabLogin = serde_json::from_str(&value).map_err(|e| e.to_string())?;
+                gitlab::check(&v.host, &v.token).await?
+            };
+            e.update_secrets(|s| s.gitlab = login)?;
+        }
+        "sentry" => {
+            let login = if value.is_empty() {
+                store::SentryLogin::default()
+            } else {
+                let v: store::SentryLogin = serde_json::from_str(&value).map_err(|e| e.to_string())?;
+                sentry::check(&v.host, &v.org, &v.token).await?
+            };
+            e.update_secrets(|s| s.sentry = login)?;
+        }
+        "jira" => {
+            let login = if value.is_empty() {
+                store::JiraLogin::default()
+            } else {
+                let v: store::JiraLogin = serde_json::from_str(&value).map_err(|e| e.to_string())?;
+                jira::check(&v.site, &v.email, &v.token).await?
+            };
+            e.update_secrets(|s| s.jira = login)?;
+        }
         "calendar" => {
             day::check_link(&value).await?;
             e.update_secrets(|s| s.calendar_url = value)?;
@@ -180,8 +210,8 @@ async fn get_shot(e: Eng<'_>, id: String, message: String) -> Res<String> {
 }
 
 #[tauri::command]
-async fn get_pr(workspace: String, url: String) -> Res<pr::PrView> {
-    pr::view(&url, Path::new(&workspace)).await
+async fn get_pr(e: Eng<'_>, workspace: String, url: String) -> Res<pr::PrView> {
+    pr::view(&e, &url, Path::new(&workspace)).await
 }
 
 #[tauri::command]
@@ -190,8 +220,8 @@ async fn post_pr_review(e: Eng<'_>, req: pr::ReviewPost) -> Res<String> {
 }
 
 #[tauri::command]
-async fn get_pr_file(workspace: String, url: String, sha: String, path: String) -> Res<String> {
-    pr::file(&url, &sha, &path, Path::new(&workspace)).await
+async fn get_pr_file(e: Eng<'_>, workspace: String, url: String, sha: String, path: String) -> Res<String> {
+    pr::file(&e, &url, &sha, &path, Path::new(&workspace)).await
 }
 
 #[tauri::command]

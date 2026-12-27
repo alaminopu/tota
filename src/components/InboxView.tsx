@@ -3,8 +3,8 @@ import { Check, ExternalLink, Inbox, RefreshCw, Undo2 } from 'lucide-react';
 import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { plural, timeAgo } from '../lib/format';
-import { dismissItems, findTask, inboxOf, restoreItem, type Item } from '../lib/inbox';
+import { listed, plural, timeAgo } from '../lib/format';
+import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Item, otherHost } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import { useWhose, WhosePicker } from './Whose';
@@ -12,8 +12,8 @@ import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
-const NAMES: Record<InboxSource, string> = { linear: 'Linear', github: 'GitHub', slack: 'Slack' };
-const GIVES: Record<InboxSource, string> = { linear: 'open issues', github: 'pull requests', slack: 'channel messages' };
+const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', sentry: 'Sentry', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
+const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'channel messages' };
 const SOURCES = Object.keys(NAMES) as InboxSource[];
 const PAGE = 20;
 
@@ -25,13 +25,15 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const [showDismissed, setShowDismissed] = useState(false);
 
   const connected = SOURCES.filter((s) => inbox?.[s].configured);
-  const missing = SOURCES.filter((s) => inbox && !inbox[s].configured);
+  const other = otherHost(ws?.remoteUrl);
+  const missing = SOURCES.filter((s) => inbox && !inbox[s].configured && s !== other);
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
   const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });
   // Only pull requests say whose they are, so this comes with GitHub's own list.
   const [whose, setWhose] = useWhose('inbox');
-  const prs = (filter ?? (connected.length === 1 ? connected[0] : null)) === 'github' && !!inbox?.github.account;
+  const from = filter ?? (connected.length === 1 ? connected[0] : null);
+  const prs = (from === 'github' || from === 'gitlab') && !!inbox?.[from].account;
   const fits = (i: Item) => !prs || whose === 'all' || !!i.mine === (whose === 'mine');
   const shown = sorted(filter);
   const [todo, handed, put] = [shown.todo.filter(fits), shown.handed.filter(fits), shown.dismissed.filter(fits)];
@@ -64,7 +66,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
         <Empty icon={<Inbox size={20} className="nav-inbox" />} title="Bring your work here">
           <p>Connect a tool, and its issues, pull requests and messages show up here, ready to hand to an agent.</p>
           <div className="btns center">
-            {SOURCES.map((s) => (
+            {missing.map((s) => (
               <ConnectButton key={s} source={s} onClick={() => onSettings(s)} />
             ))}
           </div>
@@ -144,7 +146,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
 
           {missing.length > 0 && (
             <div className="connect-more">
-              <span>Also bring in {missing.map((s) => GIVES[s]).join(' and ')}</span>
+              <span>Also bring in {listed(missing.map((s) => GIVES[s]))}</span>
               {missing.map((s) => (
                 <ConnectButton key={s} source={s} onClick={() => onSettings(s)} />
               ))}
@@ -238,7 +240,7 @@ function Row({
               </button>
             </>
           )}
-          {task && i.source === 'github' && (
+          {task && isPull(i.source) && (
             <button className="btn" onClick={onStart}>
               Review again
             </button>

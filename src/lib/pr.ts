@@ -1,7 +1,14 @@
 import type { FileChange, Run } from './types';
 
+/** GitLab's kind of pull request. */
+export const isMr = (url?: string | null) => /^https:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/.test(url ?? '');
+/** The service an address is on. */
+export const hostOf = (url?: string | null) => (url?.includes('/-/') ? 'GitLab' : 'GitHub');
+/** How a pull request is written there: `PR #4` or `MR !4`. */
+export const prLabel = (url: string, number: number | string) => (isMr(url) ? `MR !${number}` : `PR #${number}`);
+
 /** Whether an address is a pull request Tota can show. */
-export const isPr = (url?: string | null): url is string => !!url && /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
+export const isPr = (url?: string | null): url is string => !!url && (isMr(url) || /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+/.test(url));
 
 /** The changed file an agent meant. It may leave out leading folders, or write them its own way. */
 export function findFile(files: FileChange[], path: string): FileChange | undefined {
@@ -13,6 +20,6 @@ export function findFile(files: FileChange[], path: string): FileChange | undefi
 /** The newest review of a pull request. Tasks are listed newest first. */
 export const reviewOf = (runs: Run[], url: string) => runs.find((r) => r.mode === 'review' && r.source?.url === url);
 
-/** A file on GitHub at the commit being read. */
+/** A file on GitHub or GitLab at the commit being read. */
 export const fileLink = (pr: string, sha: string) => (path: string, line?: number | null) =>
-  `${pr.replace(/\/pull\/\d+.*$/, '')}/blob/${sha}/${path.split('/').map(encodeURIComponent).join('/')}${line ? `#L${line}` : ''}`;
+  `${pr.replace(/\/(pull|merge_requests)\/\d+.*$/, '')}/blob/${sha}/${path.split('/').map(encodeURIComponent).join('/')}${line ? `#L${line}` : ''}`;

@@ -4,8 +4,11 @@
 
 mod day;
 mod desk;
+mod gitlab;
 mod howto;
+mod jira;
 mod proposals;
+mod sentry;
 #[cfg(target_os = "macos")]
 mod tryout;
 
@@ -24,6 +27,7 @@ static SLACK: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
 static POSTED: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// What Linear answers when asked for issues.
 static LINEAR: Mutex<Vec<Value>> = Mutex::new(vec![]);
+
 
 struct Env {
     root: PathBuf,
@@ -286,6 +290,12 @@ async fn serve(mut s: tokio::net::TcpStream) {
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let (code, kind, out) = if let Some(r) = service(&path, &head, &body) {
+        r
+    } else if let Some(r) = jira::service(&path, &head, &body) {
+        r
+    } else if let Some(r) = gitlab::service(&path, &head, &body) {
+        r
+    } else if let Some(r) = sentry::service(&path, &head, &body) {
         r
     } else if let Some(v) = proposals::service(&path, &body) {
         (200, "application/json", v.to_string())

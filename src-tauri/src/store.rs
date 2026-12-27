@@ -17,6 +17,8 @@ pub struct Config {
     pub memory: Vec<MemoryRule>,
     pub slack_channels: String,
     pub linear_team: String,
+    /// The Jira projects to read and, if it is one, to create issues in. Empty: all of them.
+    pub jira_project: String,
     pub github_draft_default: bool,
     pub daily_cap_usd: f64,
     pub max_steps_per_run: u32,
@@ -44,6 +46,7 @@ impl Default for Config {
             memory: vec![],
             slack_channels: String::new(),
             linear_team: String::new(),
+            jira_project: String::new(),
             github_draft_default: true,
             daily_cap_usd: 25.0,
             max_steps_per_run: 80,
@@ -83,13 +86,15 @@ pub struct DeskConfig {
     pub reviews: Level,
     /// Issues assigned to the user.
     pub issues: Level,
+    /// Errors in Sentry.
+    pub errors: Level,
     /// Slack messages that mention the user.
     pub mentions: Level,
     /// The user's own pull requests with failing checks.
     pub own_prs: Level,
     /// Tasks started by itself per day.
     pub per_day: u32,
-    /// Which project a Linear team (such as `ENG`), a Slack channel (`#eng`) or
+    /// Which project a Linear team (such as `ENG`), a Jira project (`jira:ENG`), a Sentry project (`sentry:shop`), a Slack channel (`#eng`) or
     /// every other Slack message (`slack`) belongs to.
     pub projects: BTreeMap<String, String>,
     /// The user's own Slack member id.
@@ -102,6 +107,7 @@ impl Default for DeskConfig {
             on: false,
             reviews: Level::Prepare,
             issues: Level::Prepare,
+            errors: Level::Prepare,
             mentions: Level::Prepare,
             own_prs: Level::Prepare,
             per_day: 12,
@@ -117,7 +123,7 @@ impl Default for DeskConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct Proposal {
     pub id: String,
-    /// slack_reply | linear_issue | linear_comment | github_issue | pr_review
+    /// slack_reply | linear_issue | linear_comment | jira_issue | jira_comment | gitlab_issue | sentry_comment | github_issue | pr_review
     pub kind: String,
     /// Where it goes, in words: `#eng`, `ENG-103`, `PR #12`.
     pub target: String,
@@ -200,6 +206,9 @@ pub struct Onto {
 pub struct Levels {
     pub reviews: Level,
     pub issues: Level,
+    /// None in settings from before there were errors: as everywhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<Level>,
     pub mentions: Level,
     pub own_prs: Level,
 }
@@ -221,35 +230,58 @@ impl Config {
         match kind {
             "slack" => at(&label.to_lowercase()).or_else(|| at("slack")),
             "linear" => at(label.split('-').next().unwrap_or_default()),
+            "sentry" => at(&format!("sentry:{}", label.rsplit_once('-').map_or(label, |(p, _)| p).to_lowercase())),
+            "jira" => at(&format!("jira:{}", label.split('-').next().unwrap_or_default())),
             _ => None,
         }
     }
 
     pub fn levels_for(&self, workspace: &str) -> Levels {
         let d = &self.desk;
-        let general = Levels { reviews: d.reviews, issues: d.issues, mentions: d.mentions, own_prs: d.own_prs };
-        self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general)
+        let general = Levels { reviews: d.reviews, issues: d.issues, errors: Some(d.errors), mentions: d.mentions, own_prs: d.own_prs };
+        let own = self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general);
+        Levels { errors: own.errors.or(general.errors), ..own }
     }
 
     /// The Linear team new issues go to: the project's own if it has just one.
     pub fn team_for(&self, workspace: &str) -> String {
-        let mut own = self.desk.projects.iter().filter(|(k, p)| *p == workspace && *k != "slack" && !k.starts_with('#')).map(|(k, _)| k);
-        match (own.next(), own.next()) {
-            (Some(one), None) => one.clone(),
-            _ => self.linear_team.trim().to_uppercase(),
-        }
+        only_one(self.teams_of(|p| p == workspace)).unwrap_or_else(|| self.linear_team.trim().to_uppercase())
+    }
+
+    /// The same for Jira projects.
+    pub fn jira_project_for(&self, workspace: &str) -> String {
+        only_one(self.jira_of(|p| p == workspace)).or_else(|| only_one(keys(&self.jira_project))).unwrap_or_default()
+    }
+
+    fn teams_of(&self, whose: impl Fn(&str) -> bool) -> Vec<String> {
+        self.desk.projects.iter().filter(|(k, p)| *k != "slack" && !k.starts_with(['#']) && !k.contains(':') && whose(p)).map(|(k, _)| k.clone()).collect()
+    }
+
+    fn jira_of(&self, whose: impl Fn(&str) -> bool) -> Vec<String> {
+        self.desk.projects.iter().filter(|(_, p)| whose(p)).filter_map(|(k, _)| k.strip_prefix("jira:")).map(String::from).collect()
     }
 
     /// The Linear teams to read. None means all of them, and a project's own
     /// are added to a choice.
     pub fn teams(&self) -> Vec<String> {
-        let mut all: Vec<String> = Some(self.linear_team.trim().to_uppercase()).filter(|t| !t.is_empty()).into_iter().collect();
-        if !all.is_empty() {
-            all.extend(self.desk.projects.iter().filter(|(k, p)| *k != "slack" && !k.starts_with('#') && !p.is_empty()).map(|(k, _)| k.clone()));
-            all.sort();
-            all.dedup();
-        }
-        all
+        let general = Some(self.linear_team.trim().to_uppercase()).filter(|t| !t.is_empty());
+        chosen(general.into_iter().collect(), self.teams_of(|p| !p.is_empty()))
+    }
+
+    /// The same for Jira projects.
+    pub fn jira_projects(&self) -> Vec<String> {
+        chosen(keys(&self.jira_project), self.jira_tied())
+    }
+
+    /// The Sentry projects to look at, or nothing if the user has not said which are theirs. Empty: all of them.
+    pub fn sentry_projects(&self) -> Option<Vec<String>> {
+        let own: Vec<String> = self.desk.projects.iter().filter(|(_, p)| !p.is_empty()).filter_map(|(k, _)| k.strip_prefix("sentry:")).map(String::from).collect();
+        (!own.is_empty() || self.recent_workspaces.len() == 1).then_some(own)
+    }
+
+    /// Jira projects that belong to one of the user's projects.
+    pub fn jira_tied(&self) -> Vec<String> {
+        self.jira_of(|p| !p.is_empty())
     }
 
     /// The Slack channels to read.
@@ -257,6 +289,31 @@ impl Config {
         let own = self.desk.projects.iter().filter(|(_, p)| !p.is_empty()).filter_map(|(k, _)| k.strip_prefix('#'));
         Channels { only: crate::integrations::parse_channels(&self.slack_channels), also: own.map(String::from).collect() }
     }
+}
+
+fn only_one(mut all: Vec<String>) -> Option<String> {
+    all.pop().filter(|_| all.is_empty())
+}
+
+/// `eng, shop` as `ENG` and `SHOP`.
+fn keys(list: &str) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for k in list.split([',', ' ']).filter(|k| !k.is_empty()).map(str::to_uppercase) {
+        if !all.contains(&k) {
+            all.push(k);
+        }
+    }
+    all
+}
+
+fn chosen(general: Vec<String>, own: Vec<String>) -> Vec<String> {
+    if general.is_empty() {
+        return vec![];
+    }
+    let mut all = [general, own].concat();
+    all.sort();
+    all.dedup();
+    all
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,7 +331,7 @@ pub struct MemoryRule {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Trigger {
-    /// slack | linear | github | schedule
+    /// slack | linear | jira | sentry | github (pull requests, GitLab's too) | schedule
     pub kind: String,
     pub channel: String,
     pub keyword: String,
@@ -309,8 +366,40 @@ pub struct Routine {
 pub struct Secrets {
     pub slack_token: String,
     pub linear_api_key: String,
+    pub jira: JiraLogin,
+    pub gitlab: GitlabLogin,
+    pub sentry: SentryLogin,
     /// A private calendar link (ICS), which works like a password.
     pub calendar_url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JiraLogin {
+    /// acme.atlassian.net
+    pub site: String,
+    pub email: String,
+    pub token: String,
+    /// Set when the token only works through Atlassian's shared address.
+    pub cloud_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GitlabLogin {
+    /// gitlab.com, or a server of one's own, with its port if it has one.
+    pub host: String,
+    pub token: String,
+    pub user: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SentryLogin {
+    /// Where the organization's data lives, such as us.sentry.io.
+    pub host: String,
+    pub org: String,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,13 +437,30 @@ pub struct Message {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Source {
-    /// linear | slack | github
+    /// linear | jira | sentry | slack | github | gitlab
     pub kind: String,
     pub id: String,
     pub label: String,
     pub url: String,
     pub channel: String,
     pub ts: String,
+}
+
+impl Source {
+    /// A pull request, wherever it lives.
+    pub fn pull(url: String, number: u64) -> Self {
+        let (kind, label) = if crate::gitlab::is_mr(&url) { ("gitlab", format!("MR !{number}")) } else { ("github", format!("PR #{number}")) };
+        Source { kind: kind.into(), id: number.to_string(), label, url, ..Default::default() }
+    }
+
+    pub fn is_pull(&self) -> bool {
+        matches!(self.kind.as_str(), "github" | "gitlab")
+    }
+
+    /// For the agent: `GitHub pull request #4`.
+    pub fn pull_name(&self) -> String {
+        if self.kind == "gitlab" { format!("GitLab merge request !{}", self.id) } else { format!("GitHub pull request #{}", self.id) }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -824,6 +930,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_jira_project_typed_twice_is_one() {
+        let c = Config { jira_project: "ENG, eng".into(), ..Default::default() };
+        assert_eq!((c.jira_project_for("/a"), c.jira_projects()), ("ENG".into(), vec!["ENG".to_string()]));
+    }
+
+    #[test]
     fn projects_have_their_own_work() {
         let mut c = Config { slack_channels: "#general".into(), linear_team: "ops".into(), ..Default::default() };
         for (k, p) in [("ENG", "/a"), ("#web", "/a"), ("slack", "/b"), ("OLD", "")] {
@@ -841,6 +953,10 @@ mod tests {
         c.workspaces.insert("/a".into(), WorkspaceConfig { levels: Some(Levels { issues: Level::Do, ..Default::default() }), ..Default::default() });
         assert_eq!((c.levels_for("/a").issues, c.levels_for("/a").reviews), (Level::Do, Level::Off));
         assert_eq!((c.levels_for("/b").issues, c.levels_for("").reviews), (Level::Prepare, Level::Prepare));
+        c.desk.errors = Level::Do;
+        assert_eq!(c.levels_for("/a").errors, Some(Level::Do), "a choice from before there were errors says nothing about them");
+        c.workspaces.get_mut("/a").unwrap().levels.as_mut().unwrap().errors = Some(Level::Off);
+        assert_eq!(c.levels_for("/a").errors, Some(Level::Off));
         // Settings saved before projects had their own.
         let old: WorkspaceConfig = serde_json::from_str(r#"{"setupCommand":"x","autoMerge":true}"#).unwrap();
         assert!(old.levels.is_none() && old.auto_merge && old.model.is_empty());

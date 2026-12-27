@@ -8,7 +8,7 @@ export const api = {
   /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */
   setUpProject: (workspace: string, auto = false) => invoke<T.Run | null>('set_up_project', { workspace, auto }),
   saveHowto: (workspace: string, change: Partial<T.HowTo>) => invoke<void>('save_howto', { workspace, change }),
-  saveSecret: (name: 'slack' | 'linear' | 'calendar', value: string) =>
+  saveSecret: (name: 'slack' | 'linear' | 'jira' | 'gitlab' | 'sentry' | 'calendar', value: string) =>
     invoke<T.Boot['secrets'] & { slackMe?: string }>('save_secret', { name, value }),
   /** Gives tasks Slack's tools, with the token that is already saved. */
   addSlackTools: () => invoke<void>('add_slack_tools'),

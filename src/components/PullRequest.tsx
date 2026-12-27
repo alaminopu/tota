@@ -5,14 +5,14 @@ import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { canComment, useComments, type Draft } from '../lib/comments';
 import { baseName, isActive, plural } from '../lib/format';
-import { fileLink, findFile, isPr, reviewOf } from '../lib/pr';
+import { fileLink, findFile, hostOf, isPr, reviewOf } from '../lib/pr';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { parseDiff, type Focus, type Note, type Row } from './Diff';
 import LineComment, { ReviewBar } from './LineComment';
 import { asComment, FindingNote } from './Report';
 import { Empty, Md, openLink, Reveal } from './ui';
 
-/** A pull request from GitHub, read when it is first needed and again on request. */
+/** A pull request from GitHub or GitLab, read when it is first needed and again on request. */
 export function usePr(url: string | null | undefined, workspace: string) {
   const [pr, setPr] = useState<PrView | null>(null);
   const [error, setError] = useState('');
@@ -262,7 +262,7 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
           </span>
         )}
         <button className="btn" onClick={() => openLink(of.url)}>
-          GitHub
+          {hostOf(of.url)}
           <ExternalLink size={13} />
         </button>
         {run ? (

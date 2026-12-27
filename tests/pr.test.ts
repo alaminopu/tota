@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { parseDiff, reach, TAIL, unfold } from '../src/components/Diff';
 import { prFile, prView } from '../src/dev/pr';
-import { fileLink, findFile, isPr } from '../src/lib/pr';
+import { fileLink, findFile, hostOf, isPr, prLabel } from '../src/lib/pr';
 
 const file = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
 // Line 10 changed, a line was added after 20, and 31 to 32 were removed (they followed line 30 of the new file).
@@ -66,4 +66,11 @@ test('the sample review points at the code it talks about', () => {
     for (const r of all[i]) if (r.newNo) expect(line(f.path, r.newNo)).toBe(r.text);
     expect(all[i].filter((r) => r.kind === 'add').length).toBe(f.additions);
   });
+});
+
+test('merge requests on GitLab are pull requests too', () => {
+  const mr = 'https://git.acme.com/acme/web/shop/-/merge_requests/12';
+  expect([isPr(mr), isPr(`${mr}/diffs`), isPr('https://gitlab.com/acme/shop/-/issues/12'), isPr('http://gitlab.com/a/b/-/merge_requests/1')]).toEqual([true, true, false, false]);
+  expect([prLabel(mr, 12), prLabel('https://github.com/a/b/pull/12', 12), hostOf(mr), hostOf('https://github.com/a/b/pull/12')]).toEqual(['MR !12', 'PR #12', 'GitLab', 'GitHub']);
+  expect(fileLink(mr, 'abc')('src/a b.ts', 4)).toBe('https://git.acme.com/acme/web/shop/-/blob/abc/src/a%20b.ts#L4');
 });

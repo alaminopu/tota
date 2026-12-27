@@ -8,9 +8,11 @@ import { plural } from '../lib/format';
 import Logo from './Logo';
 import { openLink } from './ui';
 
-const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', github_issue: 'github', pr_review: 'github' };
+const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', jira_issue: 'jira', jira_comment: 'jira', github_issue: 'github', gitlab_issue: 'gitlab', sentry_comment: 'sentry', pr_review: 'github' };
 
 /** Something the task wrote for you to send. You can change every word first. */
+const serviceOf = (p: Proposal, run: Run) => (p.kind === 'pr_review' && run.source?.kind === 'gitlab' ? 'gitlab' : SERVICE[p.kind]);
+
 export default function ProposalCard({ run, proposal: p, tota, children, comments = 0, onPost }: { run: Run; proposal: Proposal; tota: Tota; children?: React.ReactNode; /** Comments on the code that go along. */ comments?: number; onPost?: (body: string) => Promise<boolean> }) {
   const [title, setTitle] = useState(p.title);
   const [body, setBody] = useState(p.body);
@@ -32,7 +34,7 @@ export default function ProposalCard({ run, proposal: p, tota, children, comment
     return (
       <div className="line boxed">
         <span className="line-left">
-          <Logo id={SERVICE[p.kind]} name={SERVICE[p.kind]} size={20} />
+          <Logo id={serviceOf(p, run)} name={serviceOf(p, run)} size={20} />
           <strong>{names.sent}</strong>
           <span className="dim">{p.target}</span>
         </span>
@@ -54,7 +56,7 @@ export default function ProposalCard({ run, proposal: p, tota, children, comment
   return (
     <div className="gate proposal">
       <div className="gate-head">
-        <Logo id={SERVICE[p.kind]} name={SERVICE[p.kind]} size={22} />
+        <Logo id={serviceOf(p, run)} name={serviceOf(p, run)} size={22} />
         <div className="gate-title">
           {names.name} {p.target}
         </div>

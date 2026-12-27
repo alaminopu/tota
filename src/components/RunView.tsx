@@ -8,8 +8,8 @@ import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, canEdit, isActive, modeName, money, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
-import { quote } from '../lib/inbox';
-import { isPr } from '../lib/pr';
+import { isPull, quote } from '../lib/inbox';
+import { hostOf, isMr, isPr } from '../lib/pr';
 import type { Draft } from '../lib/comments';
 import { Code } from './Code';
 import Shot from './Shot';
@@ -176,7 +176,7 @@ export default function RunView({
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
           {proposals}
-          {run.mode === 'review' && !run.report && !active && !run.outcome && lastReply && (canEdit(run) ? run.source?.kind === 'github' : run.status === 'done') && (
+          {run.mode === 'review' && !run.report && !active && !run.outcome && lastReply && (canEdit(run) ? isPull(run.source?.kind) : run.status === 'done') && (
             <ReviewActions run={run} review={lastReply} tota={tota} onStarted={onStarted} />
           )}
           {run.status === 'review' && (
@@ -206,7 +206,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
     <div className="line boxed">
       <span className="line-left">
         <GitPullRequest size={15} />
-        <strong>Pull request {pr.number ? `#${pr.number}` : ''}</strong>
+        <strong>{isMr(pr.url) ? 'Merge request' : 'Pull request'} {pr.number ? `${isMr(pr.url) ? '!' : '#'}${pr.number}` : ''}</strong>
         <span className="dim">{[state, pr.state === 'OPEN' && checks, review, watching].filter(Boolean).join(' · ')}</span>
       </span>
       <span className="btns">
@@ -214,7 +214,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
           Refresh
         </button>
         <button className="btn" onClick={() => openLink(pr.url)}>
-          Open on GitHub
+          Open on {hostOf(pr.url)}
           <ExternalLink size={13} />
         </button>
       </span>
@@ -592,14 +592,16 @@ function PrForm({
   onSubmit: (f: { title: string; body: string; draft: boolean; reportBack: boolean }) => void;
 }) {
   const ev = run.evidence;
-  const src = run.source && run.source.kind !== 'github' ? run.source : null;
+  const src = run.source && !isPull(run.source.kind) ? run.source : null;
   const [title, setTitle] = useState(ev?.prTitle || run.title);
   const [body, setBody] = useState(() =>
     [
       ev?.summary,
       ev?.verification && `**Verification**\n${ev.verification}`,
       ev?.untested?.length && `**Not tested**\n${ev.untested.map((u) => `- ${u}`).join('\n')}`,
-      src?.kind === 'linear' && `Linear: ${src.url || src.label}`,
+      (src?.kind === 'linear' || src?.kind === 'jira' || src?.kind === 'sentry') && `${{ linear: 'Linear', jira: 'Jira', sentry: 'Sentry' }[src.kind]}: ${src.url || src.label}`,
+      // Sentry looks for this, and marks the error resolved once it is merged.
+      src?.kind === 'sentry' && `Fixes ${src.label}`,
     ]
       .filter(Boolean)
       .join('\n\n'),
@@ -667,7 +669,7 @@ function ReviewActions({
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pr = run.source?.kind === 'github' ? run.source : null;
+  const pr = isPull(run.source?.kind) ? run.source! : null;
   if (editing !== null) {
     return (
       <div className="gate">

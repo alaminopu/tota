@@ -143,7 +143,7 @@ function sensitiveTarget(command: string): string | undefined {
 }
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-const SECRET_ENV = /(API_KEY|AUTH_TOKEN|OAUTH_TOKEN|ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN|SECRET_ACCESS_KEY)$/;
+const SECRET_ENV = /(API_KEY|AUTH_TOKEN|OAUTH_TOKEN|ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN|GITLAB_TOKEN|SECRET_ACCESS_KEY)$/;
 
 export default function (pi: any) {
 	let steps = 0;
@@ -345,12 +345,13 @@ export default function (pi: any) {
 	pi.registerTool({
 		name: "pr_read",
 		label: "Read pull request",
-		description: "Read a GitHub pull request of this repository: its description and comments, its diff, or its checks.",
+		description: "Read a pull request (on GitLab: merge request) of this repository: its description and comments, its diff, or its checks.",
 		parameters: Type.Object({
 			number: Type.Integer({ minimum: 1 }),
 			part: Type.Union(["description", "diff", "checks"].map((v) => Type.Literal(v))),
 		}),
-		async execute(_id: string, p: any) {
+		async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+			if (policy.gitlab) return text(short((await handIn(ctx, "read_mr", p)).content[0].text));
 			const n = String(p.number);
 			const args = p.part === "diff" ? ["pr", "diff", n] : p.part === "checks" ? ["pr", "checks", n] : ["pr", "view", n, "--comments"];
 			// gh needs its login, so it can't be sandboxed. It runs in the user's checkout instead.
@@ -403,6 +404,10 @@ export default function (pi: any) {
 			slack_reply: "a reply in the Slack thread this task came from, in",
 			linear_comment: "a comment on the Linear issue this task came from,",
 			linear_issue: "a new Linear issue, team",
+			jira_comment: "a comment on the Jira issue this task came from,",
+			jira_issue: "a new Jira issue, project",
+			gitlab_issue: "a new GitLab issue in",
+			sentry_comment: "a comment on the Sentry error this task came from,",
 			github_issue: "a new GitHub issue in",
 		};
 		const kinds = policy.proposals.map((o) => `- ${o.kind}: ${about[o.kind]} ${o.target}`).join("\n");
@@ -895,5 +900,7 @@ function run(bin: string, args: string[], o: RunOptions = {}): Promise<{ code: n
 async function show(bin: string, args: string[], o?: RunOptions): Promise<string> {
 	const r = await run(bin, args, o);
 	const out = r.code !== 0 && !r.out.length ? `Error: ${r.err || `${bin} failed`}` : r.out.toString() || "(no output)";
-	return out.length > 80_000 ? out.slice(0, 80_000) + "\n… (truncated; narrow it with path)" : out;
+	return short(out);
 }
+
+const short = (out: string) => (out.length > 80_000 ? out.slice(0, 80_000) + "\n… (truncated; narrow it with path)" : out);

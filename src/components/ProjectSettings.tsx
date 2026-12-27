@@ -5,7 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVELS } from '../lib/desk';
 import { isActive, timeAgo } from '../lib/format';
-import { retie, tied, type Tie } from '../lib/projects';
+import { retie, shortKey, tied, type Tie } from '../lib/projects';
 import { Levels, ROWS } from './Automation';
 import { ACCESS } from './Composer';
 import Picker from './Picker';
@@ -18,8 +18,8 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
   const set = (change: Partial<ProjectConfig>) =>
     tota.updateConfig((now) => ({ workspaces: { ...now.workspaces, [ws.path]: { ...now.workspaces[ws.path], setupCommand: now.workspaces[ws.path]?.setupCommand ?? '', ...change } } }));
   const recheck = (ok: boolean) => void (ok && api.refreshDesk().catch(() => {}));
-  const { reviews, mentions, ownPrs, issues } = c.desk;
-  const general = { reviews, mentions, ownPrs, issues };
+  const { reviews, mentions, ownPrs, issues, errors } = c.desk;
+  const general = { reviews, mentions, ownPrs, issues, errors };
   const which = useMarker<HTMLDivElement>();
   const models = tota.pi?.models ?? [];
   const single = c.recentWorkspaces.length < 2;
@@ -30,11 +30,11 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
         className="mono"
         aria-label={title}
         placeholder={placeholder}
-        value={tied(c.desk.projects, ws.path, kind).join(', ')}
+        value={tied(c.desk.projects, ws.path, kind).map(shortKey).join(', ')}
         onSave={async (text) => {
           const { moved } = retie(tota.config!.desk.projects, ws.path, kind, text);
           const ok = await tota.updateConfig((now) => ({ desk: { ...now.desk, projects: retie(now.desk.projects, ws.path, kind, text).homes } }));
-          if (ok && moved.length) tota.say(`${moved.join(', ')} moved here from another project`);
+          if (ok && moved.length) tota.say(`${moved.map(shortKey).join(', ')} moved here from another project`);
           recheck(ok);
           if (ok && kind === 'channel' && text.trim()) {
             const all = await api.slackChannels().catch(() => null);
@@ -72,7 +72,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             </button>
           </div>
         </Setting>
-        {own.levels && <Levels desk={own.levels} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
+        {own.levels && <Levels desk={{ ...general, ...own.levels }} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
         {tota.boot?.platform === 'macos' && (
           <Setting
             title="Run the code when reviewing"
@@ -90,11 +90,13 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
         </Setting>
       </div>
 
-      {(tota.secrets.linear || tota.secrets.slack) && (
+      {(tota.secrets.linear || tota.secrets.jira || tota.secrets.sentry || tota.secrets.slack) && (
         <>
           <h2>Work that belongs here</h2>
           <div className="panel">
             {tota.secrets.linear && tie('team', 'Linear teams', 'ENG, WEB', single ? 'With one project, every team belongs here. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its team.')}
+            {tota.secrets.jira && tie('jira', 'Jira projects', 'SHOP, WEB', single ? 'With one project here, every Jira project belongs to it. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its Jira project.')}
+            {tota.secrets.sentry && tie('sentry', 'Sentry projects', 'storefront', single ? 'With one project here, every Sentry project belongs to it. Fill this in before you add another.' : 'Their errors show here. Today also shows urgent ones that nobody has taken.')}
             {tota.secrets.slack && tie('channel', 'Slack channels', '#storefront', single ? 'With one project, every channel belongs here.' : 'Messages from these channels show here. The Tota bot has to be in them.')}
           </div>
         </>
