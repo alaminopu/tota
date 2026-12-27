@@ -1019,6 +1019,9 @@ impl Engine {
         let parent = r.published_sha.as_ref().or(r.head_sha.as_ref()).or(r.base_sha.as_ref()).ok_or("This task has no base commit.")?;
         let commit = git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?;
         git::push(&repo, &commit, &branch).await?;
+        if let Some(wt) = &r.worktree {
+            git::follow(&repo, Path::new(wt), &commit, &branch).await;
+        }
         self.update(id, |r| r.published_sha = Some(commit));
         self.audit("push", &format!("{branch} to origin"), Some(id));
 

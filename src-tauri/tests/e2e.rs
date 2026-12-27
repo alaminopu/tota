@@ -136,6 +136,11 @@ fn script(messages: &[Value]) -> Value {
             call("bash", json!({ "command": "sudo true" })),
             call("bash", json!({ "command": "ls; printf KEY=x > .env" })),
             call("bash", json!({ "command": "cd .github/workflows && sed -i.bak s/a/b/ ci.yml" })),
+            call("bash", json!({ "command": "sed -n 'w .env' base.txt" })),
+            call("bash", json!({ "command": "sort -o .env base.txt" })),
+            call("bash", json!({ "command": "git diff --output=.env" })),
+            call("bash", json!({ "command": "echo $(rm -f .env)" })),
+            call("bash", json!({ "command": "sed -n '1,5p' .env || cat .env" })),
             call("write", json!({ "path": "../outside.txt", "content": "x" })),
             say("Tried."),
         ],
@@ -364,8 +369,10 @@ async fn risky_actions_need_approval_and_publishing_is_blocked() {
     let id = t.start("RISK it", "code").await;
     t.gate(&id, "path", json!({ "approved": false, "feedback": "Leave auth alone" })).await;
     t.gate(&id, "command", json!({ "approved": false })).await;
-    for file in [".env", ".github/workflows"] {
-        let r = t.until(&id, file, |r| r.gates.iter().any(|g| g.payload["reason"] == format!("May change a sensitive file: {file}"))).await;
+    let mut last = String::new();
+    for file in [".env", ".github/workflows", ".env", ".env", ".env", ".env"] {
+        let r = t.until(&id, file, |r| r.gates.iter().any(|g| g.id != last && g.payload["reason"] == format!("May change a sensitive file: {file}"))).await;
+        last = r.gates[0].id.clone();
         t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
     }
     let r = t.done(&id).await;
@@ -505,6 +512,7 @@ async fn publish_pushes_exactly_what_was_reviewed_and_reports_back() {
     assert!(POSTED.lock().unwrap().iter().any(|p| p.contains("pull/7") && p.contains("77.7")));
     let r = t.engine.get_run(&id).unwrap();
     assert_eq!((r.status, r.outcome.as_deref()), (Status::Done, Some("pr")));
+    assert_eq!(sh(&wt, "git status --short && git branch --show-current"), branch, "the task's git should follow what was published");
     // Only the reviewed result is pushed, not the agent's own commits.
     assert_eq!(sh(&t.repo, &format!("git --git-dir ../remote.git log --format=%s main..{branch}")), "Add c");
 

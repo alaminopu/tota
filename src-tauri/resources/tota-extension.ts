@@ -98,12 +98,12 @@ function exposesCredentials(p: string, search: boolean): boolean {
 
 /** Commands that only read, so naming a sensitive file in them is fine. */
 const READS =
-	/^(cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|sort|uniq|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
+	/^(cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n\s+['"]?[\d,$]+p['"]?(?=(\s+[^\s'"\\$-]\S*)*$)|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
 
 /** The sensitive file a shell command may change, judging by the paths it names. */
 function sensitiveTarget(command: string): string | undefined {
-	const writesFile = />(?!\s*(\/dev\/null|&))/.test(command);
-	const steps = command.split(/[;|&\n]+/).map((s) => s.trim()).filter(Boolean);
+	const writesFile = />(?!\s*(\/dev\/null|&))|\s--output\b/.test(command);
+	const steps = command.split(/[;|&\n(`]+/).map((s) => s.trim()).filter(Boolean);
 	if (!writesFile && steps.every((s) => READS.test(s))) return undefined;
 	for (const word of command.split(/[\s"'`;|&<>()=,{}]+/)) {
 		if (!word || word.startsWith("-")) continue;

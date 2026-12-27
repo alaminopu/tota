@@ -365,12 +365,22 @@ pub async fn commit(repo: &Path, tree: &str, parent: &str, title: &str, body: &s
     git(repo, &args).await
 }
 
-/// Push that commit, by id, then move the task's local branch to it.
+/// Push exactly that commit.
 pub async fn push(repo: &Path, commit: &str, branch: &str) -> Result<(), String> {
     let spec = format!("{commit}:refs/heads/{branch}");
     run_env("git", &["push", "origin", &spec], repo, &[], 180).await?;
-    let _ = git(repo, &["update-ref", &format!("refs/heads/{branch}"), commit]).await;
     Ok(())
+}
+
+/// Bring the task's branch and index to the pushed commit, so git in its
+/// worktree shows only what changed since. Files are left as they are.
+pub async fn follow(repo: &Path, worktree: &Path, commit: &str, branch: &str) {
+    let name = format!("refs/heads/{branch}");
+    let _ = git(repo, &["update-ref", &name, commit]).await;
+    if verify_worktree(repo, worktree).await.is_ok() {
+        let _ = git(worktree, &["symbolic-ref", "HEAD", &name]).await;
+        let _ = git(worktree, &["read-tree", commit]).await;
+    }
 }
 
 /// `git push` reports its destination; a PR needs that base to exist remotely.

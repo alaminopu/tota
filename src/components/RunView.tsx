@@ -409,6 +409,8 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
                   tota.say(warning ?? (run.pr ? 'Pull request updated' : 'Pull request opened'), !!warning);
                 });
                 if (ok) setForm(false);
+                // Keep what was typed, but show what would be sent now.
+                else if (mixed) await openForm();
               }}
             />
           ) : (
