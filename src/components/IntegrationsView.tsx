@@ -147,6 +147,7 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
           : s.status === 'signin'
             ? s.hasToken ? 'The token was not accepted' : 'Needs you to sign in'
             : s.error ?? 'Not connected';
+  const counts = [plural(s.tools.length, 'tool'), reads > 0 && `${reads} read-only`, s.tools.length > reads && `${s.tools.length - reads} ask first`].filter(Boolean).join(', ');
   const bad = !signing && s.enabled && (s.status === 'error' || s.status === 'signin');
 
   return (
@@ -156,7 +157,7 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
         <div className="setting-text">
           <div className="setting-title">{name}</div>
           {s.enabled && s.status === 'connected' && !signing ? (
-            <button className="setting-help link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button className="setting-help link-btn" aria-expanded={open} aria-label={counts} onClick={() => setOpen(!open)}>
               <Bits>
                 <Bit icon={Wrench} name={status}>{plural(s.tools.length, 'tool')}</Bit>
                 {reads > 0 && <Bit icon={Eye} tone="sage" name={`${reads} read-only`}>{reads}</Bit>}

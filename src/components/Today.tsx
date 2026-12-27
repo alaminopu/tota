@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Compass, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Coins, Compass, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { agoShort, fullTime, isActive, plural } from '../lib/format';
+import { agoShort, fullTime, isActive, money, plural } from '../lib/format';
 import { brief, dayKey, glance, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
 import { settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
@@ -23,7 +23,7 @@ import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from '.
 
 const LATER = 'tota-automation-later';
 
-export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; showRepo?: boolean; open?: boolean }) {
+export function RunRow({ run, tota, onOpen, showRepo, showCost, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; showRepo?: boolean; showCost?: boolean; open?: boolean }) {
   return (
     <div className="run-line">
       <button className="run-row" aria-expanded={open} onClick={() => onOpen(run.id)}>
@@ -40,6 +40,7 @@ export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; tota: 
             )}
             {run.filesChanged > 0 && <Bit icon={FileDiff} name={plural(run.filesChanged, 'changed file')}>{run.filesChanged}</Bit>}
             <Lines add={run.additions} del={run.deletions} />
+            {showCost && run.costUsd > 0 && <Bit icon={Coins} name="Cost">{money(run.costUsd)}</Bit>}
           </Bits>
         </span>
         <StatusTag run={run} />

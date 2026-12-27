@@ -11,8 +11,14 @@ export function timeAgo(ts: number): string {
 }
 
 /** Next to other small facts, where every word counts. The exact time is in the tooltip. */
-export const agoShort = (ts: number) => timeAgo(ts).replace(' ago', '').replace('just now', 'now');
-export const fullTime = (ts: number) => new Date(ts).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+export function agoShort(ts: number) {
+  const days = Math.floor((Date.now() - ts) / 86_400_000);
+  if (days >= 365) return `${Math.floor(days / 365)}y`;
+  if (days >= 30) return `${Math.floor(days / 30)}mo`;
+  return timeAgo(ts).replace(' ago', '').replace('just now', 'now');
+}
+export const fullTime = (ts: number) =>
+  new Date(ts).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(new Date(ts).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
 
 export const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 /** One, two and three. */

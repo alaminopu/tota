@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck, type LucideIcon } from 'lucide-react';
 import type { Mode } from '../lib/types';
+import { modeName } from '../lib/format';
 import { looksLikeShell } from '../lib/highlight';
 import { Code } from './Code';
 import { Hint, type Tone } from './marks';
@@ -55,8 +56,8 @@ const MODE_ICONS = { code: Code2, review: SearchCheck, ask: MessageCircleQuestio
 export function ModeIcon({ mode, bare }: { mode: Mode; bare?: boolean }) {
   const Icon = MODE_ICONS[mode];
   return bare ? <Icon size={13} aria-hidden /> : (
-    <span className={`tile ${mode}`} aria-hidden>
-      <Icon size={15} />
+    <span className={`tile ${mode}`} role="img" aria-label={modeName[mode]} title={modeName[mode]}>
+      <Icon size={15} aria-hidden />
     </span>
   );
 }

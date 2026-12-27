@@ -36,7 +36,7 @@ export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: 
         <div className="group">
           <Head icon={ListChecks} tone="blue" count={runs.length}>Tasks</Head>
           {runs.map((r) => (
-            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo />
+            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo showCost />
           ))}
         </div>
       )}

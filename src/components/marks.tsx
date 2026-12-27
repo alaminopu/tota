@@ -157,7 +157,7 @@ const BRIEF: Record<BriefKind, { icon: LucideIcon; tone: Tone }> = {
   todo: { icon: CircleDot, tone: 'amber' },
   meeting: { icon: Users, tone: 'coral' },
 };
-/** What waits, as numbers. The same sentence is there for a screen reader. */
+/** What waits, as numbers. A screen reader hears each of them with its name. `text` is for a day with nothing. */
 export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
   if (parts.length === 0)
     return (
@@ -166,7 +166,7 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
       </span>
     );
   return (
-    <span className="glance" role="img" aria-label={text}>
+    <span className="glance" role="img" aria-label={parts.map((p) => p.name).join(', ')}>
       {parts.map((p) => {
         const { icon: Icon, tone } = BRIEF[p.kind];
         return (

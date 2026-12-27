@@ -57,7 +57,7 @@ export default function TaskList({ tota, runs, query, onOpen, showRepo }: { tota
       </div>
       {found.length === 0 && <Empty title={runs.length === 0 ? 'No tasks yet' : q ? 'No tasks match' : 'Every task is archived'} />}
       {found.slice(0, limit).map((r) => (
-        <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={showRepo} />
+        <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={showRepo} showCost />
       ))}
       {found.length > limit && (
         <button className="show-more" onClick={() => setLimit(limit + PAGE)}>
