@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -176,4 +176,37 @@ export function Empty({ title, children }: { title: string; children?: React.Rea
       {children}
     </div>
   );
+}
+
+/** Moves one marker between the selected items of a tab bar or segmented control. */
+export function useMarker<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const place = () => {
+    const box = ref.current;
+    const on = box?.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"]');
+    if (!box || !on) return;
+    box.style.setProperty('--x', `${on.offsetLeft}px`);
+    box.style.setProperty('--w', `${on.offsetWidth}px`);
+  };
+  useLayoutEffect(place);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const watch = new ResizeObserver(place);
+    [box, ...box.children].forEach((el) => watch.observe(el));
+    return () => watch.disconnect();
+  }, []);
+  return ref;
+}
+
+/** Time since `from`, ticking while shown. */
+export function Elapsed({ from }: { from: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((now - from) / 1000));
+  const m = Math.floor(s / 60);
+  return <>{m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : m > 0 ? `${m}m ${s % 60}s` : `${s}s`}</>;
 }

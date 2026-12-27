@@ -58,6 +58,14 @@ const runs: Run[] = [
   run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com' } }),
 ];
 const transcript: Record<string, Message[]> = {
+  go: [
+    { ...msg('1', 'user', 'Move the image pipeline to sharp.'), at: now - 14e4 },
+    { ...msg('d1', 'info', 'You approved the plan.\nKeep the old output sizes.'), at: now - 9e4 },
+    { ...msg('d2', 'info', 'Declined: rm -rf public/cache'), at: now - 34e3 },
+    msg('t1', 'tool', 'src/images/resize.ts', { tool: 'read', ok: true, output: '…' }),
+    msg('t2', 'tool', 'src/images/resize.ts', { tool: 'edit', ok: true }),
+    msg('t3', 'tool', 'bun test images', { tool: 'bash' }),
+  ],
   rev: [
     msg('1', 'user', 'The cart total ignores line discounts. Fix it.'),
     msg('2', 'assistant', 'I’ll look at how the total is calculated first.'),
@@ -98,7 +106,9 @@ mockIPC(
         return args.outgoing
           ? { ...changes, diff: `${diff}diff --git a/notes.md b/notes.md\nnew file mode 100644\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+Draft notes\n`, files: [...changes.files, { path: 'notes.md', status: 'A', additions: 1, deletions: 0 }], warnings: ['May contain credentials: notes.md'] }
           : changes;
-      case 'activity': return { spend: { [new Date().toLocaleDateString('sv')]: 1.84 }, spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
+      case 'activity': return { spend: Object.fromEntries(
+          [1.84, 3.1, 0.6, 0, 0, 4.42, 2.2, 7.9, 1.1, 0.4, 0, 0, 2.7, 3.3, 5.2, 0.9, 1.6, 0, 0, 2.1].map((usd, i) => [new Date(Date.now() - i * 864e5).toLocaleDateString('sv'), usd]),
+        ), spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
       case 'get_pi_config':
         return { binaryPath: '/usr/local/bin/pi', version: '0.73.1', defaultProvider: 'anthropic', defaultModel: 'claude-sonnet', defaultThinkingLevel: 'medium', configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
       case 'fetch_inbox':

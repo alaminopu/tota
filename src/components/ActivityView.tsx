@@ -3,6 +3,7 @@ import type { Activity } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { money, plural } from '../lib/format';
+import SpendChart from './SpendChart';
 import { RunRow } from './Today';
 import { Empty } from './ui';
 
@@ -20,7 +21,11 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
     void api.activity().then(setData);
   }, [runs]);
 
-  const since = Date.now() - 30 * 86_400_000;
+  // Today and the 29 days before it, the same days the chart shows.
+  const first = new Date();
+  first.setHours(0, 0, 0, 0);
+  first.setDate(first.getDate() - 29);
+  const since = first.getTime();
   const cutoff = new Date(since).toLocaleDateString('sv');
   const spent = Object.entries(data?.spend ?? {}).reduce((n, [day, usd]) => (day >= cutoff ? n + usd : n), 0);
   const recent = runs.filter((r) => r.createdAt >= since);
@@ -41,6 +46,7 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
         </div>
         <input className="field search" type="search" placeholder="Search tasks" aria-label="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} />
       </header>
+      {data && !q && <SpendChart spend={data.spend} />}
       <div className="group">
         <h2>All tasks</h2>
         {found.length === 0 && <Empty title={runs.length ? 'No tasks match' : 'No tasks yet'} />}
