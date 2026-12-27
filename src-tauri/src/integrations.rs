@@ -165,38 +165,42 @@ pub fn slack_as(token: &str) -> &'static str {
 /// Connect Slack, or disconnect it with an empty token. A personal token also gives
 /// tasks Slack's own tools, and says who the user is: their Slack id, or nothing for a bot.
 pub async fn slack_save(e: &Engine, token: &str) -> Result<String, String> {
-    let old = e.secrets().slack_token;
-    if token.is_empty() {
-        e.mcp.forget_token(&old).await?;
-        e.update_secrets(|s| s.slack_token = String::new())?;
-        return Ok(String::new());
-    }
-    if !["xoxp-", "xoxb-", "xoxe.xoxp-", "xoxe.xoxb-"].iter().any(|p| token.starts_with(p)) {
+    let kind = slack_as(token);
+    if !token.is_empty() && !["xoxp-", "xoxb-", "xoxe.xoxp-", "xoxe.xoxb-"].iter().any(|p| token.starts_with(p)) {
         return Err("That does not look like a Slack token. A personal one starts with `xoxp-`.".into());
     }
-    let mut at = Endpoint { url: "https://slack.com/api".into(), token: token.into() };
-    if let Some(base) = emulated() {
-        at.url = format!("{base}/slack/api");
+    let mut me = String::new();
+    if !token.is_empty() {
+        let url = emulated().map_or("https://slack.com/api".into(), |b| format!("{b}/slack/api"));
+        let who = Endpoint { url, token: token.into() }.slack_get("auth.test", &[]).await?;
+        if kind == "user" {
+            me = text(&who["user_id"]);
+        }
     }
-    let who = at.slack_get("auth.test", &[]).await?;
+    // The tools come and go with a personal token. First, so a problem leaves the connection as it was.
+    if kind == "user" {
+        use_slack_tools(e, token).await?;
+    } else if slack_as(&e.secrets().slack_token) == "user"
+        && let Some(tools) = e.mcp.preset("slack")
+    {
+        e.mcp.remove(&tools.id).await?;
+    }
     e.update_secrets(|s| s.slack_token = token.into())?;
-    if slack_as(token) == "bot" {
-        // The tools of the personal token this replaces.
-        e.mcp.forget_token(&old).await?;
-        return Ok(String::new());
-    }
-    slack_tools(e).await?;
-    Ok(text(&who["user_id"]))
+    Ok(me)
 }
 
-/// Slack's MCP server, with the user's token.
+/// Slack's MCP server, with the token that is already saved.
 pub async fn slack_tools(e: &Engine) -> Result<(), String> {
     let token = e.secrets().slack_token;
     if slack_as(&token) != "user" {
         return Err("Slack's tools need your personal token. Connect Slack again.".into());
     }
+    use_slack_tools(e, &token).await
+}
+
+async fn use_slack_tools(e: &Engine, token: &str) -> Result<(), String> {
     let url = emulated().map_or("https://mcp.slack.com/mcp".into(), |b| format!("{b}/slack/mcp"));
-    e.mcp.use_token("slack", "Slack", &url, &token).await
+    e.mcp.use_token("slack", "Slack", &url, token).await
 }
 
 fn linear(e: &Engine) -> Option<Endpoint> {

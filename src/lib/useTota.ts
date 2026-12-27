@@ -76,7 +76,8 @@ export function useTota() {
   const refreshPi = useCallback(async () => {
     const now = await api.piConfig();
     piReady.current = !!now.binaryPath && !now.outdated && now.configuredProviders.length > 0;
-    setPi(now);
+    // The same answer is no reason to reset what someone is choosing in Settings.
+    setPi((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
   }, []);
 
   useEffect(() => {

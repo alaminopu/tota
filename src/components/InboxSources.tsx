@@ -77,7 +77,8 @@ export function SlackSource({ tota }: { tota: Tota }) {
     const ok = await tota.attempt(async () => {
       const { slackMe, ...secrets } = await api.saveSecret('slack', value);
       tota.setSecrets(secrets);
-      if (slackMe) await tota.updateConfig((c) => ({ desk: { ...c.desk, slackUser: slackMe } }));
+      // Who you are goes with a personal token, and with the workspace.
+      if (slackMe || personal || !value) await tota.updateConfig((c) => ({ desk: { ...c.desk, slackUser: slackMe ?? '' } }));
     }, value ? 'Slack is connected' : 'Slack is disconnected');
     if (ok) {
       setToken('');

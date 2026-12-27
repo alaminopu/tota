@@ -29,7 +29,8 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   const [page, setPage] = useState<{ url: string; instructions: string } | null>(null);
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
   useEffect(() => {
-    if (!pi) return;
+    // A key being typed belongs to the provider chosen next to it.
+    if (!pi || key) return;
     setProvider(pi.defaultProvider || Object.keys(pi.recommended)[0] || pi.configuredProviders[0] || 'anthropic');
     setModel(pi.defaultModel);
     setThinking(pi.defaultThinkingLevel);
@@ -77,6 +78,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   const claudeKey = pi.kinds.anthropic === 'api_key' || (!!pi.recommended.anthropic && !signedIn('anthropic'));
 
   const addClaudeKey = () => {
+    if (provider !== 'anthropic') setKey('');
     setProvider('anthropic');
     setModel('');
     setTest(null);

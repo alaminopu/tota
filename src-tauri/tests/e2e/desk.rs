@@ -116,16 +116,22 @@ async fn a_personal_slack_token_also_gives_tasks_its_tools() {
     assert!(saved() == "xoxb-1" && e.mcp.preset("slack").is_none());
     assert!(slack_tools(e).await.unwrap_err().contains("personal token"));
 
+    // Names the user already gave to servers of their own are no problem.
+    for name in ["slack", "Slack tools"] {
+        e.mcp.save(tota_lib::mcp::Server { name: name.into(), url: "https://example.com/mcp".into(), enabled: true, ..Default::default() }, None).await.unwrap();
+    }
     assert_eq!(slack_save(e, "xoxp-1").await.unwrap(), "U1");
     let tools = e.mcp.preset("slack").unwrap();
     assert!(tools.enabled && tools.url.ends_with("/slack/mcp"), "{tools:?}");
-    assert!(e.mcp.list()[0]["hasToken"] == true && !e.mcp.list().to_string().contains("xoxp"));
+    assert!(e.mcp.list()[2]["hasToken"] == true && !e.mcp.list().to_string().contains("xoxp"));
 
     // A new token goes to the same service, and disconnecting takes the tools along.
     slack_save(e, "xoxp-2").await.unwrap();
-    assert_eq!((e.mcp.preset("slack").unwrap().id, e.mcp.names().len()), (tools.id, 1));
+    assert_eq!((e.mcp.preset("slack").unwrap().id, e.mcp.names().len()), (tools.id.clone(), 3));
+    // Also when they were given another token in between.
+    e.mcp.save(tools, Some(serde_json::from_value(json!({ "token": "xoxp-3" })).unwrap())).await.unwrap();
     slack_save(e, "").await.unwrap();
-    assert!(saved().is_empty() && e.mcp.preset("slack").is_none());
+    assert!(saved().is_empty() && e.mcp.preset("slack").is_none() && e.mcp.names().len() == 2);
 }
 
 #[cfg(unix)]
