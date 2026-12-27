@@ -72,6 +72,8 @@ export interface Report {
   summary: string;
   walkthrough: { title: string; text: string; files: string[] }[];
   findings: Finding[];
+  /** What was run to try the change, and what came of it. */
+  tried?: string;
 }
 
 /** How far Tota goes by itself: not at all, get it ready for you, or finish it. */
@@ -254,6 +256,8 @@ export interface ProjectConfig {
   model?: string;
   /** What a new Code task may do. Empty: edit. */
   access?: Access | '';
+  /** Reviews of pull requests from this repository run their code. */
+  runReviews?: boolean;
 }
 
 export interface Config {

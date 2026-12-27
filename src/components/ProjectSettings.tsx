@@ -73,6 +73,18 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
           </div>
         </Setting>
         {own.levels && <Levels desk={own.levels} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
+        {tota.boot?.platform === 'macos' && (
+          <Setting
+            title="Run the code when reviewing"
+            help={
+              c.sandbox
+                ? 'Reviews install and start the pull request’s code, try the change and add pictures. It runs in a strict sandbox without your files, keys or settings, but it can use the internet. Only for pull requests from this repository, not from forks.'
+                : 'Needs the sandbox. Turn it on in Settings, Safety.'
+            }
+          >
+            <Toggle on={!!own.runReviews && c.sandbox} disabled={!c.sandbox} label="Run the code when reviewing" onChange={(runReviews) => void set({ runReviews })} />
+          </Setting>
+        )}
         <Setting title="Let Autopilot merge" help="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
           <Toggle on={!!own.autoMerge} label="Let Autopilot merge" onChange={(autoMerge) => void set({ autoMerge })} />
         </Setting>

@@ -200,6 +200,7 @@ fn parse_report(v: &Value) -> Result<Report, String> {
         text: clip(&s(w, "text"), 3000),
         files: w["files"].as_array().into_iter().flatten().filter_map(Value::as_str).map(file).filter(|f| !f.is_empty()).take(20).collect(),
     });
+    let tried = clip(&s(v, "tried"), 3000);
     let mut findings: Vec<Finding> = v["findings"]
         .as_array()
         .into_iter()
@@ -225,6 +226,7 @@ fn parse_report(v: &Value) -> Result<Report, String> {
         summary,
         walkthrough: walkthrough.filter(|w| !w.title.is_empty() || !w.text.is_empty()).take(MAX_STEPS).collect(),
         findings,
+        tried,
     })
 }
 
@@ -602,7 +604,7 @@ mod tests {
     #[test]
     fn reviews_read_well() {
         let f = |severity: &str, title: &str, file: &str, line, detail: &str, fix: &str| Finding { severity: severity.into(), title: title.into(), file: file.into(), line, detail: detail.into(), fix: fix.into() };
-        let mut r = Report { verdict: "changes".into(), summary: "Adds a cache.".into(), walkthrough: vec![WalkStep { title: "Hidden".into(), ..Default::default() }], findings: vec![] };
+        let mut r = Report { verdict: "changes".into(), summary: "Adds a cache.".into(), walkthrough: vec![WalkStep { title: "Hidden".into(), ..Default::default() }], ..Default::default() };
         assert_eq!(render(&r), "Adds a cache.");
         r.findings = vec![
             f("critical", "Race", "src/a.rs", Some(4), "Two writers.\n\n```\nx\n```", "Lock it."),

@@ -38,6 +38,8 @@ interface Policy {
 	notes: boolean;
 	/** Where pictures of the running app are kept for the user. */
 	shots: string;
+	/** Set when a review runs a pull request's code: all that the code gets to see of the environment. */
+	tryout: Record<string, string> | null;
 	/** What this task may prepare for the user to send, and where each goes. */
 	proposals: { kind: string; target: string }[];
 	/** macOS sandbox profile for shell commands, if any. */
@@ -55,9 +57,10 @@ const PUBLISHING: [RegExp, string][] = [
 ];
 
 const SENDS = "Sends data to another server";
+const DELETES = "Deletes files recursively";
 const RISKY: [RegExp, string][] = [
 	[/\bsudo\b/, "Runs with administrator rights"],
-	[/\brm\s+(-\w*[rR]\w*|--recursive)/, "Deletes files recursively"],
+	[/\brm\s+(-\w*[rR]\w*|--recursive)/, DELETES],
 	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|branch\s+-D|config|remote)\b/, "Rewrites git state"],
 	[/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry)\s+(publish|push)\b/, "Publishes a package"],
 	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, "Runs a script from the internet"],
@@ -189,6 +192,12 @@ export default function (pi: any) {
 		if (toolName === "serve" && input.op !== "start") return undefined;
 		if (toolName === "look") {
 			if (!planApproved) return { block: true, reason: "The user wants to approve a plan first. Call submit_plan." };
+			if (policy.tryout) {
+				// The user's own apps are not part of the review.
+				const port = input.url && Number(/^https?:\/\/[^/?#]*?:(\d+)(?=[/?#]|$)/i.exec(input.url)?.[1]);
+				if (input.url && ![...servers.values()].some((s) => !s.ended && s.port === port)) return { block: true, reason: "Only an app you started with serve can be opened." };
+				return undefined;
+			}
 			// A page can be any app on this computer, and a script in it can send what the agent has read to anyone.
 			if (!policy.approveCommands || (!input.url && !input.script)) return undefined;
 			const what = [input.url && `Open ${input.url}`, input.script].filter(Boolean).join("\n");
@@ -196,7 +205,7 @@ export default function (pi: any) {
 		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";
-		if (changes && policy.mode !== "code") return { block: true, reason: "This is a read-only task." };
+		if (changes && policy.mode !== "code" && !(policy.tryout && shell)) return { block: true, reason: "This is a read-only task." };
 		// Paths are checked against `root`, so tools working anywhere else must not run.
 		if (ctx.cwd && resolveReal(ctx.cwd) !== root) return { block: true, reason: "This task is not running in its own folder. Start a new task." };
 		if (changes && !planApproved) {
@@ -227,11 +236,15 @@ export default function (pi: any) {
 		}
 
 		if (shell) {
+			if (policy.tryout && !policy.sandbox) return { block: true, reason: "There is no sandbox to run this in." };
 			shellUsed = true;
 			const command = String(input.command ?? "");
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
-			const risk = RISKY.find(([re, why]) => re.test(command) && !(why === SENDS && staysHere(command)));
-			if (risk && policy.autopilot) return { block: true, reason: `Not allowed while nobody is watching: ${risk[1].toLowerCase()}. Find another way, or leave it out and say so.` };
+			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
+			const risk = RISKY.find(([re, why]) => re.test(command) && !harmless(why));
+			if (risk && (policy.autopilot || policy.tryout)) return { block: true, reason: `Not allowed while nobody is watching: ${risk[1].toLowerCase()}. Find another way, or leave it out and say so.` };
+			// The user agreed to this for the whole project. The sandbox holds what it does.
+			if (policy.tryout) return undefined;
 			const file = policy.gateSensitive && !policy.autopilot ? sensitiveTarget(command) : undefined;
 			if (risk || file || policy.approveCommands) {
 				return approve(ctx, `cmd:${command}`, {
@@ -252,7 +265,7 @@ export default function (pi: any) {
 			spawnHook: ({ command, cwd, env }: any) => ({
 				command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
 				cwd,
-				env: withoutSecrets(env),
+				env: childEnv(env),
 			}),
 		}),
 	);
@@ -379,6 +392,7 @@ export default function (pi: any) {
 					}),
 					{ description: "Real problems only. Empty is fine" },
 				),
+				...(policy.tryout ? { tried: Type.String({ description: "Markdown, short: what you ran to try the change and what came of it, and what could not be run" }) } : {}),
 			}),
 			execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "review", p),
 		});
@@ -481,7 +495,7 @@ export default function (pi: any) {
 		});
 	}
 
-	if (policy.mode === "code") {
+	if (policy.mode === "code" || policy.tryout) {
 		pi.registerTool({
 			name: "serve",
 			label: "Run the app",
@@ -611,7 +625,9 @@ export default function (pi: any) {
 	}
 }
 
-function withoutSecrets(env: any) {
+/** What the programs an agent starts get to see. */
+function childEnv(env: any) {
+	if (policy.tryout) return { ...policy.tryout };
 	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
 }
 
@@ -633,7 +649,7 @@ const SERVE_WAIT = 90_000;
 
 /** Start something that keeps running, inside the sandbox when there is one. */
 function serve(command: string, port: number): Server {
-	const env = { ...withoutSecrets(process.env), PORT: String(port) } as NodeJS.ProcessEnv;
+	const env = { ...childEnv(process.env), PORT: String(port) } as NodeJS.ProcessEnv;
 	const stdio: ["ignore", "pipe", "pipe"] = ["ignore", "pipe", "pipe"];
 	// Not detached, so that it also ends with the task when pi is killed.
 	const child = policy.sandbox
@@ -676,7 +692,7 @@ interface Browser {
 async function openBrowser(started: (b: Browser) => void): Promise<void> {
 	const bin = findBrowser();
 	if (!bin) throw new Error("No Chrome, Chromium or Edge was found on this computer, so pictures can't be taken. Check the app with curl instead, and say that nobody looked at it.");
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tota-browser-"));
+	const dir = fs.mkdtempSync(path.join(policy.tryout?.TMPDIR ?? os.tmpdir(), "tota-browser-"));
 	const args = [
 		"--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions",
 		"--disable-background-networking", "--disable-sync", "--disable-breakpad", "--use-mock-keychain", "--password-store=basic", "--hide-scrollbars", "--mute-audio",
@@ -685,8 +701,8 @@ async function openBrowser(started: (b: Browser) => void): Promise<void> {
 		"about:blank",
 	];
 	const child = policy.sandbox
-		? spawn("/usr/bin/sandbox-exec", ["-f", policy.sandbox, bin, ...args], { cwd: root, env: withoutSecrets(process.env) as NodeJS.ProcessEnv, stdio: "ignore" })
-		: spawn(bin, args, { cwd: root, env: withoutSecrets(process.env) as NodeJS.ProcessEnv, stdio: "ignore", windowsHide: true });
+		? spawn("/usr/bin/sandbox-exec", ["-f", policy.sandbox, bin, ...args], { cwd: root, env: childEnv(process.env) as NodeJS.ProcessEnv, stdio: "ignore" })
+		: spawn(bin, args, { cwd: root, env: childEnv(process.env) as NodeJS.ProcessEnv, stdio: "ignore", windowsHide: true });
 	const b = { child, dir } as Browser;
 	started(b);
 	child.on("error", (e) => (b.ended = e.message));
@@ -857,7 +873,7 @@ interface RunOptions {
 /** Run a program for the agent, inside the sandbox when there is one. */
 function run(bin: string, args: string[], o: RunOptions = {}): Promise<{ code: number | null; out: Buffer; err: string }> {
 	const boxed = policy.sandbox && !o.trusted;
-	const env = { ...(o.trusted ? process.env : withoutSecrets(process.env)), ...o.env } as NodeJS.ProcessEnv;
+	const env = { ...(o.trusted ? process.env : childEnv(process.env)), ...o.env } as NodeJS.ProcessEnv;
 	return new Promise((resolve) => {
 		const child = spawn(boxed ? "/usr/bin/sandbox-exec" : bin, boxed ? ["-f", policy.sandbox!, bin, ...args] : args, { cwd: o.cwd ?? root, env, timeout: 60_000 });
 		const out: Buffer[] = [];

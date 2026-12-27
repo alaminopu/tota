@@ -6,6 +6,7 @@ use crate::integrations;
 use crate::mcp::Mcp;
 use crate::proposals::{self, Offer};
 use crate::store::*;
+use crate::tryout::{self, Place};
 use crate::git::base_name;
 use crate::pi_config::pi_agent_dir;
 use crate::util::{command, real_path, home_dir, now_ms, run, today, truncate, write_atomic};
@@ -69,6 +70,8 @@ pub struct StartRequest {
     pub auto_send: bool,
     #[serde(skip)]
     pub onto: Option<Onto>,
+    #[serde(skip)]
+    pub tries: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -131,6 +134,7 @@ impl Engine {
             let _ = std::fs::set_permissions(&paths.home, std::fs::Permissions::from_mode(0o700));
         }
         migrate_v1(&paths);
+        tryout::clear_old(&paths);
         let mut runs = HashMap::new();
         for mut r in load_runs(&paths) {
             if r.active() {
@@ -371,6 +375,7 @@ impl Engine {
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
             onto: req.onto.clone(),
+            tries: req.tries.filter(|_| !edits),
             heard_others: false,
             desk_key: req.desk_key,
             auto_send: req.auto_send,
@@ -439,6 +444,8 @@ impl Engine {
         can_branch(&git::inspect(&r.workspace).await)?;
         self.update(id, |r| {
             r.allow_edits = Some(true);
+            // From here on it works in a copy of the user's project instead.
+            r.tries = None;
             r.plan_first = plan_first && !autopilot;
             r.autopilot = autopilot;
             r.include_uncommitted = include_uncommitted;
@@ -570,6 +577,9 @@ impl Engine {
                     Err(e) => End::Failed(e),
                 },
             };
+            if self.get_run(&id).is_ok_and(|r| r.tries.is_some()) {
+                Place::of(&self.paths, &id).clear().await;
+            }
             let mut finished = matches!(end, End::Finished);
             self.finish(&id, end).await;
 
@@ -658,6 +668,9 @@ impl Engine {
         if r.session_file.is_none() {
             self.note_commit(&r).await;
         }
+        if let Some(sha) = &r.tries {
+            return self.prepare_tryout(&r, sha, rx).await;
+        }
         if !r.edits() {
             return Ok(None);
         }
@@ -688,10 +701,42 @@ impl Engine {
             move_session(Path::new(f), &dest)?;
         }
 
+        let (ok, end) = self.set_up(&r, &dest, rx).await?;
+        if !ok && end.is_none() {
+            return Err("The setup command for this workspace failed. Fix it in Settings → Workspace, then retry.".into());
+        }
+        Ok(end)
+    }
+
+    /// Get the pull request's code for a review that runs it.
+    async fn prepare_tryout(&self, r: &Run, sha: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<Option<End>, String> {
+        let place = Place::of(&self.paths, &r.id);
+        let got = if tryout::possible(&self.config()) { place.fill(Path::new(&r.workspace), sha).await } else { Err("The sandbox is off".into()) };
+        match got {
+            Ok(false) => return Ok(None),
+            Ok(true) => {}
+            // The conversation belongs to that folder, so it can't go on in another.
+            Err(why) if r.session_file.is_some() => return Err(format!("The pull request's code could not be fetched again: {why}")),
+            Err(why) => {
+                self.say(&r.id, "info", format!("This review only reads the code. It could not get a copy to run: {why}"));
+                self.update(&r.id, |r| r.tries = None);
+                return Ok(None);
+            }
+        }
+        let (ok, end) = self.set_up(r, &place.app, rx).await?;
+        if !ok && end.is_none() {
+            self.say(&r.id, "info", "The setup command failed for this pull request. The review goes on without it.");
+        }
+        Ok(end)
+    }
+
+    /// Run the project's setup command, if it has one, in a task's new copy.
+    async fn set_up(&self, r: &Run, dest: &Path, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<(bool, Option<End>), String> {
+        let id = r.id.as_str();
         let cfg = self.config();
         let setup = cfg.workspaces.get(&r.workspace).map(|w| w.setup_command.trim().to_string()).unwrap_or_default();
         if setup.is_empty() {
-            return Ok(None);
+            return Ok((true, None));
         }
         let msg = Message {
             id: format!("setup-{}", now_ms()),
@@ -704,7 +749,7 @@ impl Engine {
         self.update(id, |r| r.messages.push(msg.clone()));
         self.emit_message(id, &msg);
         let shell = if cfg!(windows) { "cmd" } else { "sh" };
-        let mut cmd = match self.sandbox(&r, &dest).await? {
+        let mut cmd = match self.sandbox(r, dest).await? {
             Some(profile) => {
                 let mut c = command("/usr/bin/sandbox-exec");
                 c.arg("-f").arg(profile).arg(shell);
@@ -717,7 +762,10 @@ impl Engine {
         cmd.args(["/S", "/C"]).raw_arg(format!("\"{setup}\"")); // cmd has its own quoting rules
         #[cfg(not(windows))]
         cmd.args(["-c", &setup]);
-        cmd.current_dir(&dest)
+        if r.tries.is_some() {
+            cmd.env_clear().envs(Place::of(&self.paths, id).env());
+        }
+        cmd.current_dir(dest)
             .env("TOTA_WORKSPACE", &r.workspace)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -758,10 +806,7 @@ impl Engine {
         #[cfg(windows)]
         crate::job::release(pid);
         self.finish_tool(id, &msg.id, ok, output);
-        if !ok && end.is_none() {
-            return Err("The setup command for this workspace failed. Fix it in Settings → Workspace, then retry.".into());
-        }
-        Ok(end)
+        Ok((ok, end))
     }
 
     /// A picture the agent took of the running app, as a data address.
@@ -792,20 +837,28 @@ impl Engine {
     /// runs outside it, because it needs the model keys; macOS can't nest
     /// sandboxes, so the extension wraps each command instead.
     async fn sandbox(&self, r: &Run, root: &Path) -> Result<Option<PathBuf>, String> {
+        let file = self.paths.worker().join(format!("{}.sb", r.id));
+        if r.tries.is_some() {
+            if !tryout::possible(&self.config()) {
+                return Err("Reviews can only run code in the sandbox, which is off. Turn it on in Settings → Safety, or start a new review.".into());
+            }
+            write_atomic(&file, &Place::of(&self.paths, &r.id).profile(&self.paths), true)?;
+            return Ok(Some(file));
+        }
         if !cfg!(target_os = "macos") || !self.config().sandbox {
             return Ok(None);
         }
         let git_dir = run("git", &["rev-parse", "--absolute-git-dir"], root).await.ok();
         let common = run("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], root).await.ok();
         let profile = sandbox_profile(&self.paths, root, r.edits(), git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
-        let file = self.paths.worker().join(format!("{}.sb", r.id));
         write_atomic(&file, &profile, true)?;
         Ok(Some(file))
     }
 
     async fn spawn_pi(&self, r: &Run, offers: &[Offer]) -> Result<Child, String> {
         let cfg = self.config();
-        let root = PathBuf::from(r.worktree.as_deref().unwrap_or(&r.workspace));
+        let place = r.tries.as_ref().map(|_| Place::of(&self.paths, &r.id));
+        let root = place.as_ref().map_or_else(|| PathBuf::from(r.worktree.as_deref().unwrap_or(&r.workspace)), |p| p.app.clone());
         let root = real_path(&root).map_err(|_| format!("Folder not found: {}", root.display()))?;
         if crate::util::pi_outdated().await {
             return Err("This version of pi is no longer supported. Open Settings → Agent for the update command.".into());
@@ -829,6 +882,7 @@ impl Engine {
                 "credentials": credentials(&self.paths),
                 "sandbox": self.sandbox(r, &root).await?,
                 "workspace": r.workspace,
+                "tryout": place.as_ref().map(|p| p.env().into_iter().collect::<HashMap<_, _>>()),
                 "integrations": services,
                 "review": r.mode == "review",
                 "shots": self.paths.shots(&r.id),
@@ -842,6 +896,9 @@ impl Engine {
 
         let tools = if r.edits() {
             "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,serve,look,submit_plan,submit_evidence"
+        } else if place.is_some() {
+            // The others would look at the pull request's files from outside the sandbox.
+            "read,bash,ask_user,git_read,pr_read,serve,look"
         } else {
             "read,grep,find,ls,ask_user,git_read,pr_read"
         };
@@ -867,6 +924,10 @@ impl Engine {
             .arg(&sessions)
             .arg("--append-system-prompt")
             .arg(system_prompt(r, &cfg, &services, offers) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace)));
+        if place.is_some() {
+            // Its instructions and skills are someone else's words, and could be links to the user's files.
+            cmd.args(["--no-context-files", "--no-skills"]);
+        }
         if let Some(f) = r.session_file.as_deref().filter(|f| Path::new(f).exists()) {
             cmd.arg("--session").arg(f);
         }
@@ -1952,6 +2013,14 @@ fn system_prompt(r: &Run, cfg: &Config, services: &[String], offers: &[Offer]) -
     match (r.mode.as_str(), r.edits()) {
         ("code", true) => {}
         ("code", false) => p += "This task is read-only. Investigate, then describe the exact change you would make, with file paths and short code samples. The user can let you make it in a later message.\n",
+        ("review", _) if r.tries.is_some() => {
+            p += &format!("This is a code review in which you also run the code. Commit {} of the pull request is checked out in this folder. \
+It is a throwaway copy with only that commit in it, so use pr_read for the changes. Report only real problems.\n\
+Try the change: install what it needs, run the checks that cover it, and start the app with serve when it has one. Where the change shows on a page, take a picture of it with look. \
+Then try to break it: use a script or a request to prove a problem you suspect, and drop the ones that turn out not to happen. \
+You are in a strict sandbox without the user's files, keys or settings. When something can't run there, don't fight it: say so and read the code instead. \
+Don't fix the code. Say in the report's tried field what you ran and what came of it. If the project has an AGENTS.md or CLAUDE.md, read it.\n", &r.tries.as_deref().unwrap_or_default().chars().take(9).collect::<String>());
+        }
         ("review", edits) => {
             p += "This is a code review. Use git_read and pr_read to see the changes, and read the surrounding code before judging. \
 Report only real problems.\n";
@@ -2000,7 +2069,7 @@ You don't need to commit. After making changes, call submit_evidence once, then 
 
 /// Files that hold keys or tokens. Shell commands can't read them on macOS, and
 /// pi's own file tools refuse them everywhere.
-fn credentials(paths: &Paths) -> Vec<PathBuf> {
+pub(crate) fn credentials(paths: &Paths) -> Vec<PathBuf> {
     let home = home_dir();
     let pi = pi_agent_dir();
     let real = |p: PathBuf| real_path(&p).unwrap_or(p);

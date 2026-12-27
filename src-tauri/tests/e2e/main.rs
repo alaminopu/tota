@@ -6,6 +6,8 @@ mod day;
 mod desk;
 mod howto;
 mod proposals;
+#[cfg(target_os = "macos")]
+mod tryout;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

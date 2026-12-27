@@ -607,7 +607,7 @@ async fn start_due(e: &Arc<Engine>) {
             let rounds = before.map_or(0, |b| b.rounds) + 1;
             answer(e, &now.runs, &f, level, place, rounds, true).await.map(|_| ())
         } else {
-            match request(&f, level, place).await {
+            match request(&f, level, place, &now.cfg).await {
                 Ok(Some(mut req)) => {
                     req.desk_key = Some(f.item.key.clone());
                     launch(e, &f, req).await.map(|_| ())
@@ -702,7 +702,7 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
         announce(e);
         return Ok(run);
     }
-    let req = match request(&f, level, place.clone()).await? {
+    let req = match request(&f, level, place.clone(), &now.cfg).await? {
         Some(req) => req,
         None => own_pr_request(&f, place, None),
     };
@@ -727,10 +727,12 @@ pub fn dismiss(e: &Engine, key: &str, away: bool) -> Result<(), String> {
 // ---- what the agent is asked ------------------------------------------------
 
 /// The work for one item, or nothing while its failing checks can't be told yet.
-async fn request(f: &Found, level: Level, workspace: String) -> Result<Option<StartRequest>, String> {
+async fn request(f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
+    // Anyone can open a pull request from a fork, but not from a branch of this repository.
+    let runs = cfg.workspaces.get(&workspace).is_some_and(|w| w.run_reviews) && crate::tryout::possible(cfg) && !f.fork && !f.head.is_empty();
     let act = level == Level::Do;
     Ok(Some(match f.item.kind.as_str() {
-        "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
+        "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f, runs), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
         "mention" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
         "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
         _ if f.item.checks != "fail" => return Ok(None),
@@ -780,12 +782,17 @@ fn one_line(s: &str) -> String {
 /// For tasks that only read. Their use of connected services needs the user's OK.
 const ALONE: &str = "Nobody is watching, so don't ask questions: decide, and say what you assumed. Work from the code, and use a connected service only if you can't answer without it.";
 
-fn review_prompt(f: &Found) -> String {
+fn review_prompt(f: &Found, runs: bool) -> String {
     let n = &f.item.source.id;
+    let here = if runs {
+        "Its newest commit is checked out here. Run it: that proves or rules out what reading only suggests."
+    } else {
+        "The checked-out branch may differ from the pull request's, so trust the diff."
+    };
     format!(
         "Review pull request #{n} for the user, who was asked to review it. They decide from your report, so it has to be right and quick to read.
 
-1. Read the description, the diff and the checks with pr_read. The checked-out branch may differ from the pull request's, so trust the diff.
+1. Read the description, the diff and the checks with pr_read. {here}
 2. Read the code around each change: callers, edge cases, error handling, security, and whether tests cover the new behavior.
 3. Keep only problems you confirmed in the code. For each, give the file and line, what goes wrong and when, and a fix. Leave out taste and formatting. If it is sound, say so.
 
