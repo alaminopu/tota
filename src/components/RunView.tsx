@@ -77,6 +77,7 @@ export default function RunView({
   const meta = [
     modeName[run.mode],
     baseName(run.workspace),
+    run.autopilot && 'Autopilot',
     run.model,
     run.steps > 0 && plural(run.steps, 'step'),
     run.costUsd > 0 && money(run.costUsd),
@@ -156,12 +157,13 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
   const checks = { pass: 'Checks passed', fail: 'Checks failed', pending: 'Checks running', none: 'No checks' }[pr.checks];
   const review = { APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Awaiting review' }[pr.review];
   const state = pr.state === 'OPEN' ? (pr.isDraft ? 'Draft' : 'Open') : pr.state === 'MERGED' ? 'Merged' : 'Closed';
+  const watching = run.autopilot && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
   return (
     <div className="line boxed">
       <span className="line-left">
         <GitPullRequest size={15} />
         <strong>Pull request {pr.number ? `#${pr.number}` : ''}</strong>
-        <span className="dim">{[state, pr.state === 'OPEN' && checks, review].filter(Boolean).join(' · ')}</span>
+        <span className="dim">{[state, pr.state === 'OPEN' && checks, review, watching].filter(Boolean).join(' · ')}</span>
       </span>
       <span className="btns">
         <button className="btn" onClick={() => void tota.attempt(() => api.refreshPrs(), 'Status updated')}>

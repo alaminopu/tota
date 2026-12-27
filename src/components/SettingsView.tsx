@@ -50,7 +50,14 @@ function WorkspaceTab({ tota }: { tota: Tota }) {
             aria-label="Setup command"
             placeholder="bun install"
             value={config.workspaces[ws.path]?.setupCommand ?? ''}
-            onSave={(setupCommand) => void tota.updateConfig((c) => ({ workspaces: { ...c.workspaces, [ws.path]: { setupCommand } } }))}
+            onSave={(setupCommand) => void tota.updateConfig((c) => ({ workspaces: { ...c.workspaces, [ws.path]: { ...c.workspaces[ws.path], setupCommand } } }))}
+          />
+        </Setting>
+        <Setting title="Let Autopilot merge" help="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
+          <Toggle
+            on={!!config.workspaces[ws.path]?.autoMerge}
+            label="Let Autopilot merge"
+            onChange={(autoMerge) => void tota.updateConfig((c) => ({ workspaces: { ...c.workspaces, [ws.path]: { ...c.workspaces[ws.path], setupCommand: c.workspaces[ws.path]?.setupCommand ?? '', autoMerge } } }))}
           />
         </Setting>
       </div>

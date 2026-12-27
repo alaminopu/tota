@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Eye, Folder, GitBranch, ListChecks, Pencil } from 'lucide-react';
+import { ArrowUp, Eye, Folder, GitBranch, ListChecks, Pencil, Rocket } from 'lucide-react';
 import type { Access, Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -28,6 +28,11 @@ const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note: Recor
     label: 'Edit',
     icon: <Pencil size={14} />,
     note: { code: 'Works in a copy, then you review it', review: 'Also fixes what it finds, in a copy', ask: 'Edits when you ask, in a copy' },
+  },
+  auto: {
+    label: 'Autopilot',
+    icon: <Rocket size={14} />,
+    note: { code: 'Opens the pull request, fixes failing checks', review: 'Fixes what it finds, opens the pull request', ask: 'If you ask for a change, opens the pull request' },
   },
 };
 
@@ -67,14 +72,16 @@ export default function Composer({
   const closed = run?.outcome === 'discarded';
   const modes = useMarker<HTMLDivElement>();
   // Only Code starts with edits on. A read-only task can be switched once it has finished.
-  const canSwitch = !run || (!canEdit(run) && !isActive(run.status));
+  const canSwitch = !run || !isActive(run.status);
+  // A task that edits already has its copy, so only Autopilot is left to choose.
+  const edits = !!run && canEdit(run);
   const slot = run?.id ?? mode;
-  const access = drafts.access[slot] ?? (!run && mode === 'code' ? 'edit' : 'read');
+  const access = edits ? (run.autopilot ? 'auto' : 'edit') : drafts.access[slot] ?? (!run && mode === 'code' ? 'edit' : 'read');
   /** Sending this makes a new copy of the project. */
-  const copies = canSwitch && access !== 'read';
+  const copies = canSwitch && !edits && access !== 'read';
   const canAddLocal = copies && !!ws?.changedFiles && (!run || run.workspace === ws.path);
   // Reviews and questions are often about the work you have not committed yet.
-  const withLocal = drafts.options.withLocal ?? (run?.mode ?? mode) !== 'code';
+  const withLocal = drafts.options.withLocal ?? ((run?.mode ?? mode) !== 'code' && access !== 'auto');
   const branch = run && (!copies || run.workspace !== ws?.path) ? (run.branch ?? run.baseBranch) : ws?.isGit && ws.branch;
 
   useEffect(() => {
@@ -91,7 +98,7 @@ export default function Composer({
     drafts.setSending((s) => ({ ...s, [key]: true }));
     const ok = await tota.attempt(async () => {
       if (run) {
-        await api.send(run.id, prompt, copies ? { allowEdits: true, planFirst: access === 'plan', includeUncommitted: canAddLocal && withLocal } : undefined);
+        await api.send(run.id, prompt, copies ? { allowEdits: true, planFirst: access === 'plan', autopilot: access === 'auto', includeUncommitted: canAddLocal && withLocal } : undefined);
         return;
       }
       const started = await api.start({
@@ -99,6 +106,7 @@ export default function Composer({
         mode,
         workspace: ws!.path,
         planFirst: access === 'plan',
+        autopilot: access === 'auto',
         canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
       });
@@ -152,8 +160,8 @@ export default function Composer({
               className={`access ${access}`}
               value={access}
               disabled={busy}
-              options={(Object.keys(ACCESS) as Access[]).map((a) => ({ value: a, label: ACCESS[a].label, icon: ACCESS[a].icon, note: ACCESS[a].note[run?.mode ?? mode] }))}
-              onChange={(a) => drafts.setAccess((all) => ({ ...all, [slot]: a }))}
+              options={(edits ? (['edit', 'auto'] as Access[]) : (Object.keys(ACCESS) as Access[])).map((a) => ({ value: a, label: ACCESS[a].label, icon: ACCESS[a].icon, note: ACCESS[a].note[run?.mode ?? mode] }))}
+              onChange={(a) => edits ? void tota.attempt(() => api.setAutopilot(run.id, a === 'auto')) : drafts.setAccess((all) => ({ ...all, [slot]: a }))}
             />
           )}
           <button className="send" aria-label="Send" disabled={!text.trim() || busy || !ws?.exists} onClick={() => void submit()}>

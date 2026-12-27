@@ -98,11 +98,16 @@ async fn start_run(e: Eng<'_>, req: StartRequest) -> Res<Run> {
 }
 
 #[tauri::command]
-async fn send_message(e: Eng<'_>, id: String, text: String, allow_edits: Option<bool>, plan_first: Option<bool>, include_uncommitted: Option<bool>) -> Res<()> {
+async fn send_message(e: Eng<'_>, id: String, text: String, allow_edits: Option<bool>, plan_first: Option<bool>, autopilot: Option<bool>, include_uncommitted: Option<bool>) -> Res<()> {
     if allow_edits == Some(true) {
-        e.allow_edits(&id, plan_first == Some(true), include_uncommitted == Some(true)).await?;
+        e.allow_edits(&id, plan_first == Some(true), autopilot == Some(true), include_uncommitted == Some(true)).await?;
     }
     e.send(&id, &text)
+}
+
+#[tauri::command]
+async fn set_autopilot(e: Eng<'_>, id: String, on: bool) -> Res<()> {
+    e.set_autopilot(&id, on).await
 }
 
 #[tauri::command]
@@ -382,7 +387,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, save_config, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
-            send_message, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
+            send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
             discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
             test_pi_connection, open_run, remove_pi_provider, pi_sign_in, cancel_pi_sign_in, list_integrations,

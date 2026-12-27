@@ -388,6 +388,68 @@ pub async fn pr_status(url: &str, cwd: &Path) -> Result<PullRequest, String> {
     })
 }
 
+pub enum Checks {
+    /// Nothing to act on yet.
+    Wait,
+    /// Someone pushed another commit.
+    Moved,
+    /// The logs of what failed.
+    Failed(String),
+}
+
+/// Names and logs of the checks that failed on commit `sha`, or nothing if
+/// GitHub's answer is about another commit or some checks are still running.
+pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Checks, String> {
+    let raw = run("gh", &["pr", "view", url, "--json", "headRefOid,statusCheckRollup"], cwd).await?;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let rollup = v["statusCheckRollup"].as_array().cloned().unwrap_or_default();
+    let is = |c: &Value| checks(&json!([c]));
+    if rollup.iter().any(|c| is(c) == "pending") {
+        return Ok(Checks::Wait);
+    }
+    let head = v["headRefOid"].as_str().unwrap_or("");
+    if head != sha {
+        // Right after a push GitHub can still report the commit before it. Any other commit is someone else's.
+        let older = head.is_empty() || run("git", &["merge-base", "--is-ancestor", head, sha], cwd).await.is_ok();
+        return Ok(if older { Checks::Wait } else { Checks::Moved });
+    }
+    let mut out = String::new();
+    for c in rollup.iter().filter(|c| is(c) == "fail").take(4) {
+        let name = c["name"].as_str().or(c["context"].as_str()).unwrap_or("check");
+        out += &format!("## {name} failed\n");
+        let job = c["detailsUrl"].as_str().and_then(|u| u.split("/job/").nth(1)).map(|j| j.split(['?', '/']).next().unwrap_or(j));
+        let log = match job {
+            Some(j) => run("gh", &["run", "view", "--job", j, "--log-failed"], cwd).await.unwrap_or_else(|e| format!("The log could not be read: {e}")),
+            None => c["description"].as_str().unwrap_or("No log available.").to_string(),
+        };
+        out += &crate::engine::tail(&log, 6000);
+        out += "\n\n";
+    }
+    Ok(if out.is_empty() { Checks::Wait } else { Checks::Failed(out) })
+}
+
+/// Merge a pull request, only if it still points at `sha`, in a way the repository allows.
+pub async fn merge(pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String> {
+    let raw = run("gh", &["repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed"], cwd).await?;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let how = if v["squashMergeAllowed"] == true {
+        "--squash"
+    } else if v["mergeCommitAllowed"] == true {
+        "--merge"
+    } else {
+        "--rebase"
+    };
+    if pr.is_draft {
+        let raw = run("gh", &["pr", "view", &pr.url, "--json", "headRefOid"], cwd).await?;
+        let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        if v["headRefOid"] != sha {
+            return Err("someone pushed another commit to it.".into());
+        }
+        run("gh", &["pr", "ready", &pr.url], cwd).await?;
+    }
+    run("gh", &["pr", "merge", &pr.url, how, "--match-head-commit", sha], cwd).await.map(|_| ())
+}
+
 pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
     let watched = parse_channels(&e.config().slack_channels);
     let slack_feed = async {

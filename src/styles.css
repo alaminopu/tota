@@ -465,6 +465,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .access .picker-list .picker-icon { width: 28px; height: 28px; border-radius: 8px; background: var(--hover); }
 .access .plan .picker-icon { color: var(--amber); }
 .access .edit .picker-icon { color: var(--accent-ink); }
+.access .auto .picker-icon, .access.auto .picker-button svg:first-child { color: var(--violet); }
 .access.plan .picker-button svg:first-child { color: var(--amber); }
 .access.edit .picker-button svg:first-child { color: var(--accent-ink); }
 .quiet { margin-left: -7px; }
@@ -571,3 +572,5 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
   .shimmer { color: inherit; background: none; }
   .spinner { animation: spin 3s linear infinite !important; }
 }
+
+.form label.check { display: inline-flex; flex-direction: row; align-items: center; justify-content: flex-start; justify-self: start; gap: 8px; width: auto; font-size: 13px; font-weight: 400; color: var(--ink-2); }

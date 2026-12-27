@@ -53,6 +53,8 @@ pub struct StartRequest {
     pub include_uncommitted: bool,
     /// Whether it may change files, in its own copy. Unset: only Code tasks may.
     pub can_edit: Option<bool>,
+    /// Work without stopping for approvals, then open and look after the pull request.
+    pub autopilot: bool,
     pub source: Option<Source>,
     #[serde(skip)]
     pub untrusted: bool,
@@ -337,7 +339,10 @@ impl Engine {
             created_at: now,
             updated_at: now,
             model: req.model.filter(|m| !m.trim().is_empty()),
-            plan_first: req.plan_first && edits,
+            plan_first: req.plan_first && edits && !req.autopilot,
+            autopilot: req.autopilot && edits,
+            auto_rounds: 0,
+            auto_sha: None,
             include_uncommitted: req.include_uncommitted,
             untrusted: req.untrusted,
             routine_id: req.routine_id,
@@ -385,7 +390,7 @@ impl Engine {
 
     /// Let a finished read-only task make changes from its next message on. It gets its
     /// own copy of the project.
-    pub async fn allow_edits(self: &Arc<Self>, id: &str, plan_first: bool, include_uncommitted: bool) -> Result<(), String> {
+    pub async fn allow_edits(self: &Arc<Self>, id: &str, plan_first: bool, autopilot: bool, include_uncommitted: bool) -> Result<(), String> {
         let _held = self.reserve_soon(id).await?;
         let r = self.get_run(id)?;
         if r.edits() {
@@ -395,8 +400,26 @@ impl Engine {
         can_branch(&git::inspect(&r.workspace).await)?;
         self.update(id, |r| {
             r.allow_edits = Some(true);
-            r.plan_first = plan_first;
+            r.plan_first = plan_first && !autopilot;
+            r.autopilot = autopilot;
             r.include_uncommitted = include_uncommitted;
+        });
+        Ok(())
+    }
+
+    /// Turn Autopilot on or off for a task that already edits. It applies from the next message on.
+    pub async fn set_autopilot(&self, id: &str, on: bool) -> Result<(), String> {
+        let _held = self.reserve_soon(id).await?;
+        if !self.get_run(id)?.edits() {
+            return Err("This task is read-only.".into());
+        }
+        self.update(id, |r| {
+            r.autopilot = on;
+            r.auto_rounds = 0;
+            r.auto_sha = None;
+            if on {
+                r.plan_first = false;
+            }
         });
         Ok(())
     }
@@ -425,6 +448,8 @@ impl Engine {
         self.check_can_run()?;
         self.say(id, "user", text);
         self.update(id, |r| {
+            r.auto_rounds = 0;
+            r.auto_sha = None;
             r.unsent.push(text.into());
             r.status = Status::Queued;
         });
@@ -523,8 +548,9 @@ impl Engine {
             if let (true, Some(why)) = (more, blocked) {
                 self.say(&id, "error", format!("Your last message was not sent. {why}"));
             }
-            return;
+            break;
         }
+        self.land(&id).await;
     }
 
     fn keep_for_later(&self, id: &str, text: String) {
@@ -717,6 +743,7 @@ impl Engine {
                 "sensitive": cfg.sensitive_paths,
                 "gateSensitive": cfg.plan_gate_sensitive,
                 "planFirst": r.plan_first,
+                "autopilot": r.autopilot,
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
                 "credentials": credentials(&self.paths),
@@ -1026,6 +1053,8 @@ impl Engine {
             self.emit_message(id, &m);
         }
         match (self.get_run(id).map(|r| r.status), note) {
+            // Autopilot carries on from here and says how it went.
+            (Ok(Status::Review | Status::Done), None) if r.autopilot && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
             (Ok(Status::Review), _) => self.notify(id, "Ready for your review"),
             (Ok(Status::Done), _) => self.notify(id, "Finished"),
             (Ok(Status::Error), _) => self.notify(id, "Task failed"),
@@ -1219,16 +1248,159 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn refresh_prs(&self) {
+    // ---- autopilot --------------------------------------------------------------
+
+    /// Autopilot stops here and the user takes over.
+    fn hand_back(&self, id: &str, why: &str) {
+        self.audit("autopilot_stopped", why, Some(id));
+        self.update(id, |r| r.autopilot = false);
+        self.say(id, "info", format!("Autopilot is off for this task. {why}"));
+        self.notify(id, "Needs you");
+    }
+
+    fn busy(&self, id: &str) -> bool {
+        self.live.lock().unwrap().contains_key(id)
+    }
+
+    /// A task has finished: on Autopilot, publish what it made.
+    async fn land(&self, id: &str) {
+        let Ok(r) = self.get_run(id) else { return };
+        if !r.autopilot || self.paused() {
+            return;
+        }
+        if r.status == Status::Done && r.auto_rounds > 0 && r.auto_sha.is_some() && r.auto_sha == r.published_sha {
+            self.hand_back(id, "The checks on the pull request fail, and the agent found nothing to change.");
+            return;
+        }
+        if r.status != Status::Review {
+            return;
+        }
+        if r.base_sha != r.head_sha {
+            self.hand_back(id, "The pull request would include your own uncommitted changes, so look it over and open it yourself.");
+            return;
+        }
+        let changes = match self.changes(id, true).await {
+            Ok(c) => c,
+            Err(_) if self.busy(id) => return,
+            Err(e) => return self.hand_back(id, &e),
+        };
+        if !changes.warnings.is_empty() {
+            self.hand_back(id, &format!("Look at the changes before they go out: {}", changes.warnings.join(" ")));
+            return;
+        }
+        let ev = r.evidence.clone().unwrap_or_default();
+        let s = |k: &str| ev[k].as_str().unwrap_or("").trim().to_string();
+        let mut body: Vec<String> = vec![s("summary")];
+        if !s("verification").is_empty() {
+            body.push(format!("**Verification**\n{}", s("verification")));
+        }
+        let untested: Vec<String> = ev["untested"].as_array().into_iter().flatten().filter_map(|u| u.as_str()).map(|u| format!("- {u}")).collect();
+        if !untested.is_empty() {
+            body.push(format!("**Not tested**\n{}", untested.join("\n")));
+        }
+        if let Some(src) = r.source.as_ref().filter(|s| s.kind == "linear") {
+            body.push(format!("Linear: {}", if src.url.is_empty() { &src.label } else { &src.url }));
+        }
+        let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or(r.title);
+        let req = PublishRequest {
+            run_id: id.into(),
+            tree: changes.tree,
+            title,
+            body: body.into_iter().filter(|b| !b.is_empty()).collect::<Vec<_>>().join("\n\n"),
+            draft: self.config().github_draft_default,
+            report_back: false,
+        };
+        match self.publish(req).await {
+            Ok(_) => self.notify(id, "Pull request is up"),
+            // A message from the user got in first. Autopilot carries on after it.
+            Err(_) if self.busy(id) => {}
+            Err(e) => self.hand_back(id, &format!("The pull request could not be opened: {e}")),
+        }
+    }
+
+    /// Look after a pull request Autopilot opened: fix failing checks, and
+    /// merge it if this project allows that.
+    async fn follow_pr(self: &Arc<Self>, id: &str) {
+        let Ok(r) = self.get_run(id) else { return };
+        let (Some(pr), Some(sha)) = (&r.pr, &r.published_sha) else { return };
+        if self.paused() || r.active() || r.status != Status::Done || r.outcome.as_deref() != Some("pr") || pr.state != "OPEN" {
+            return;
+        }
+        let repo = Path::new(&r.workspace);
+        if pr.checks == "fail" && r.auto_sha.as_ref() != Some(sha) {
+            let Ok(checks) = integrations::failed_checks(&pr.url, sha, repo).await else { return };
+            {
+                // Held throughout, so a message from the user can't slip in between.
+                let mut live = self.live.lock().unwrap();
+                let Ok(now) = self.get_run(id) else { return };
+                // Reading the logs takes a while. Paused, switched off or picked up by the user meanwhile: leave it be.
+                if self.paused() || !now.autopilot || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
+                    return;
+                }
+                let log = match checks {
+                    integrations::Checks::Wait => return,
+                    integrations::Checks::Moved => return self.hand_back(id, "Someone pushed another commit to the pull request, and its checks fail."),
+                    integrations::Checks::Failed(log) => log,
+                };
+                if now.auto_rounds >= MAX_FIXES {
+                    return self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
+                }
+                if let Err(why) = self.check_can_run() {
+                    return self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
+                }
+                let round = now.auto_rounds + 1;
+                let text = format!(
+                    "The checks on the pull request failed. Find the cause, fix it, and verify the fix here. If the failure has nothing to do with this change, change nothing and say so.\n\n{}",
+                    untrusted_block("the failed checks", &log)
+                );
+                self.say(id, "info", format!("The checks failed. Autopilot is fixing them, attempt {round} of {MAX_FIXES}."));
+                self.update(id, |r| {
+                    r.auto_rounds = round;
+                    r.auto_sha = Some(sha.clone());
+                    r.unsent.push(text);
+                    r.status = Status::Queued;
+                });
+                self.spawn(&mut live, id);
+            }
+            self.audit("autopilot_fix", &pr.url, Some(id));
+            return;
+        }
+        let allowed = self.config().workspaces.get(&r.workspace).is_some_and(|w| w.auto_merge);
+        let approved = matches!(pr.review.as_str(), "" | "APPROVED");
+        if allowed && approved && pr.checks == "pass" && !r.untrusted {
+            let Ok(_held) = self.reserve(id) else { return };
+            match integrations::merge(pr, sha, repo).await {
+                Ok(()) => {
+                    self.audit("merge", &pr.url, Some(id));
+                    self.update(id, |r| {
+                        if let Some(p) = &mut r.pr {
+                            p.state = "MERGED".into();
+                        }
+                    });
+                    self.say(id, "info", format!("Merged {}", pr.url));
+                    self.notify(id, "Pull request merged");
+                }
+                Err(e) => self.hand_back(id, &format!("The pull request could not be merged: {e}")),
+            }
+        }
+    }
+
+    pub async fn refresh_prs(self: &Arc<Self>) {
         let open: Vec<Run> = self.list_runs().into_iter().filter(|r| r.pr.as_ref().is_some_and(|p| p.state == "OPEN")).collect();
         for r in open {
             let old = r.pr.unwrap_or_default();
             if let Ok(pr) = integrations::pr_status(&old.url, Path::new(&r.workspace)).await {
                 let merged = pr.state == "MERGED";
                 let failed = pr.checks == "fail" && old.checks != "fail";
+                let passed = pr.checks == "pass" && old.checks != "pass";
                 self.update(&r.id, |r| r.pr = Some(pr));
                 if merged {
                     self.notify(&r.id, "Pull request merged");
+                } else if r.autopilot {
+                    if passed {
+                        self.notify(&r.id, "Pull request checks passed");
+                    }
+                    self.follow_pr(&r.id).await;
                 } else if failed {
                     self.notify(&r.id, "Pull request checks failed");
                 }
@@ -1412,11 +1584,17 @@ impl Worker<'_> {
             "question" => "Tota has a question",
             _ => "Approval needed",
         };
-        self.engine.update(self.id, |r| {
+        let limit = gate.kind == "steps";
+        let auto = self.engine.update(self.id, |r| {
             r.gates.push(gate);
             r.status = Status::Waiting;
+            r.autopilot
         });
-        self.engine.notify(self.id, title);
+        if limit && auto == Some(true) {
+            self.engine.hand_back(self.id, "It reached the step limit. You can let it keep going, or stop it here.");
+        } else {
+            self.engine.notify(self.id, title);
+        }
         Flow::Continue
     }
 }
@@ -1490,7 +1668,7 @@ fn kill_tree(pid: u32) {
     }
 }
 
-fn tail(s: &str, max: usize) -> String {
+pub fn tail(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }
@@ -1580,6 +1758,9 @@ fn can_branch(ws: &git::Workspace) -> Result<(), String> {
     }
 }
 
+/// How often Autopilot tries to fix failing checks before it stops.
+const MAX_FIXES: u32 = 3;
+
 fn system_prompt(r: &Run, cfg: &Config, services: &[String]) -> String {
     let mut p = String::from("You are working inside Tota, a desktop app where a developer hands you tasks and reviews the result.\n");
     match (r.mode.as_str(), r.edits()) {
@@ -1606,6 +1787,9 @@ You don't need to commit. After making changes, call submit_evidence once, then 
         }
         if let Some(base) = r.base_sha.as_ref().filter(|b| r.head_sha.as_ref() != Some(*b)) {
             p += &format!("The user's uncommitted changes are included here as commit {base}. To see them, use git_read with op show and that ref.\n");
+        }
+        if r.autopilot {
+            p += "The user is not watching. Don't ask questions: decide, and list what you assumed in submit_evidence. Verify thoroughly, because a pull request is opened from your result.\n";
         }
         if r.plan_first {
             p += "The user wants to approve a plan first. Investigate, then call submit_plan before changing anything.\n";

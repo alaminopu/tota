@@ -25,6 +25,8 @@ interface Policy {
 	gateSensitive: boolean;
 	planFirst: boolean;
 	approveCommands: boolean;
+	/** Nobody is watching: refuse what would need approval instead of waiting. */
+	autopilot: boolean;
 	maxSteps: number;
 	credentials: string[];
 	/** Names of the services the user connected. */
@@ -158,6 +160,8 @@ export default function (pi: any) {
 				return { block: true, reason: "The user stopped the run at its step limit." };
 			}
 			limit = steps + policy.maxSteps;
+			// The user is here now, so questions and approvals go to them again.
+			policy.autopilot = false;
 		}
 
 		const changes = toolName === "bash" || toolName === "write" || toolName === "edit";
@@ -179,7 +183,8 @@ export default function (pi: any) {
 			}
 			if (changes) {
 				if (!inside(real)) return { block: true, reason: `Only files inside ${root} can be changed.` };
-				if (policy.gateSensitive && sensitive.some((r) => r.test(rel))) {
+				// On Autopilot the edit stays in the copy, and Tota stops before publishing it.
+				if (policy.gateSensitive && !policy.autopilot && sensitive.some((r) => r.test(rel))) {
 					return approve(ctx, `path:${rel}`, { kind: "path", path: rel, tool: toolName, preview: String(input.content ?? JSON.stringify(input.edits ?? input.newText ?? "", null, 2)).slice(0, 4000) });
 				}
 			} else if (exposesCredentials(real, toolName !== "read" && toolName !== "ls")) {
@@ -195,7 +200,8 @@ export default function (pi: any) {
 			const command = String(input.command ?? "");
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
 			const risk = RISKY.find(([re]) => re.test(command));
-			const file = policy.gateSensitive ? sensitiveTarget(command) : undefined;
+			if (risk && policy.autopilot) return { block: true, reason: `Not allowed while nobody is watching: ${risk[1].toLowerCase()}. Find another way, or leave it out and say so.` };
+			const file = policy.gateSensitive && !policy.autopilot ? sensitiveTarget(command) : undefined;
 			if (risk || file || policy.approveCommands) {
 				return approve(ctx, `cmd:${command}`, {
 					kind: "command",
@@ -251,6 +257,7 @@ export default function (pi: any) {
 			options: Type.Optional(Type.Array(Type.String(), { description: "2-4 short answers" })),
 		}),
 		async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+			if (policy.autopilot) return text("Nobody is watching. Use your best judgment and state the assumption.");
 			const r = await ask(ctx, { kind: "question", question: p.question, options: p.options ?? [] });
 			return text(r.answer ? `The user answered: ${r.answer}` : "The user did not answer. Use your best judgment and state the assumption.");
 		},
