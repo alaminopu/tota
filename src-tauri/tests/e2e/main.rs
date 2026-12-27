@@ -77,7 +77,8 @@ fn env() -> Option<&'static Env> {
         unsafe {
             std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
             std::env::set_var("PI_OFFLINE", "1");
-            std::env::set_var("ANTHROPIC_API_KEY", "TOPSECRET");
+            // Not a key, or pi would use it.
+            std::env::set_var("ANTHROPIC_CUSTOM_HEADERS", "x: TOPSECRET");
             std::env::set_var("TOTA_EMULATOR", format!("http://127.0.0.1:{port}"));
             std::env::set_var("TEST_API_KEY", "TOPSECRET");
             let old = std::env::var_os("PATH").unwrap();

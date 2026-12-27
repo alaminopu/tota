@@ -9,11 +9,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::process::Command;
 
 /// Models are named `claude-code/<model>`, and `claude-code/` alone is its own choice.
 pub const PREFIX: &str = "claude-code/";
+/// How the bridge's session files end.
+pub const SESSION: &str = ".claude.json";
 const BRIDGE: &str = include_str!("../resources/claude-bridge.mjs");
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -21,6 +24,8 @@ const BRIDGE: &str = include_str!("../resources/claude-bridge.mjs");
 pub struct Status {
     pub installed: bool,
     pub signed_in: bool,
+    /// It gave no answer, so nothing is known.
+    pub unknown: bool,
     /// The kind of Claude plan. Without one, use is billed by Anthropic.
     pub plan: Option<String>,
 }
@@ -62,17 +67,37 @@ fn claude(args: &[&str]) -> Option<Command> {
     Some(cmd)
 }
 
+/// What the last look said, for when there is no time to look.
+static PLAN: AtomicBool = AtomicBool::new(false);
+pub fn on_plan() -> bool {
+    PLAN.load(Ordering::Relaxed)
+}
+
 pub async fn status() -> Status {
     let Some(mut cmd) = claude(&["auth", "status"]) else { return Status::default() };
     let out = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await;
     let v = out.ok().and_then(Result::ok).and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or(Value::Null);
-    read_status(&v)
+    let now = read_status(&v);
+    if !now.unknown {
+        PLAN.store(now.signed_in && now.plan.is_some(), Ordering::Relaxed);
+    }
+    now
+}
+
+fn not_ready(now: &Status) -> Option<&'static str> {
+    if now.unknown {
+        Some("Claude Code did not say whether you are signed in. Try again, or run `claude update` in a terminal.")
+    } else if !now.signed_in {
+        Some("Claude Code is not signed in. Run `claude` in a terminal and sign in there, then try again.")
+    } else {
+        None
+    }
 }
 
 /// It also says who is signed in. That stays out of Tota.
 fn read_status(v: &Value) -> Status {
     let plan = (v["authMethod"] == "claude.ai").then(|| v["subscriptionType"].as_str().unwrap_or("").to_string());
-    Status { installed: true, signed_in: v["loggedIn"] == true, plan }
+    Status { installed: true, signed_in: v["loggedIn"] == true, unknown: !v["loggedIn"].is_boolean(), plan }
 }
 
 /// Everything a task needs to run with Claude Code.
@@ -100,8 +125,11 @@ pub fn folder(worker: &Path, id: &str) -> PathBuf {
 pub async fn worker(job: Job<'_>) -> Result<Command, String> {
     let path = find().ok_or("Claude Code is not installed. Install it, or choose another provider in Settings → Agent.")?;
     let now = status().await;
-    if !now.signed_in {
-        return Err("Claude Code is not signed in. Run `claude` in a terminal and sign in there, then send a message to continue. If you are signed in, run `claude update`.".into());
+    if let Some(why) = not_ready(&now) {
+        return Err(why.into());
+    }
+    if now.plan.is_none() && job.budget.is_some_and(|b| b <= 0.0) {
+        return Err("Today's spending limit is used up. Raise it in Settings → Limits.".into());
     }
     let dist = pi_dist().ok_or("Tota's tools need pi installed with npm. Open Settings → Agent for the install command.")?;
     let bridge = job.worker.join("claude-bridge.mjs");
@@ -138,8 +166,8 @@ pub async fn test(model: &str) -> PiTestResult {
     if !now.installed {
         return result(false, "Claude Code is not installed.");
     }
-    if !now.signed_in {
-        return result(false, "Claude Code is not signed in. Run `claude` in a terminal and sign in there. If you are signed in, run `claude update`.");
+    if let Some(why) = not_ready(&now) {
+        return result(false, why);
     }
     let mut args = vec!["-p", "Reply with exactly: OK", "--output-format", "json", "--restricted", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome", "--no-session-persistence"];
     if !model.is_empty() {
@@ -168,10 +196,12 @@ mod tests {
     fn only_a_plan_is_free_of_charges() {
         let read = |v| read_status(&v);
         let plan = read(json!({ "loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max", "email": "someone@example.com" }));
-        assert_eq!(plan, Status { installed: true, signed_in: true, plan: Some("max".into()) });
+        assert_eq!(plan, Status { installed: true, signed_in: true, unknown: false, plan: Some("max".into()) });
         assert_eq!(read(json!({ "loggedIn": true, "authMethod": "console" })).plan, None);
-        assert!(!read(json!({ "loggedIn": false, "authMethod": "none" })).signed_in);
-        // An old version that doesn't know the question.
-        assert!(!read(Value::Null).signed_in);
+        let out = read(json!({ "loggedIn": false, "authMethod": "none" }));
+        assert!(!out.signed_in && !out.unknown);
+        // No answer is not the same as being signed out.
+        let none = read(Value::Null);
+        assert!(!none.signed_in && none.unknown && not_ready(&none) != not_ready(&out));
     }
 }

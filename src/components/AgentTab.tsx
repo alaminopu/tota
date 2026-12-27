@@ -169,6 +169,10 @@ export default function AgentTab({ tota }: { tota: Tota }) {
                 </button>{' '}
                 and sign in there, then check again.
               </>
+            ) : pi.claudeCode.unknown ? (
+              <>
+                It didn’t say whether you are signed in. Check again, or run <code>claude update</code> in a terminal.
+              </>
             ) : !pi.claudeCode.signedIn ? (
               <>
                 Run <code>claude</code> in a terminal and sign in there, then check again.
@@ -192,7 +196,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
           ) : claudeCode ? (
             <InUse on />
           ) : (
-            <button className="btn primary" disabled={busy || !!signing} onClick={() => void save({ provider: CLAUDE_CODE, model: c.claudeModel, key: '' })}>
+            <button className="btn primary" disabled={busy || !!signing} onClick={() => void save({ provider: CLAUDE_CODE, model: here ? model : c.claudeModel, key: '' })}>
               Use
             </button>
           )}
