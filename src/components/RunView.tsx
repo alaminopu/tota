@@ -100,7 +100,7 @@ export default function RunView({
   const proposals =
     !active &&
     run.proposals?.map((p) => (
-      <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} comments={p.kind === 'pr_review' ? written : 0} onPost={p.kind === 'pr_review' && written > 0 ? (body) => postReview(pr, tota, run.workspace, body, run) : undefined} />
+      <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} comments={p.kind === 'pr_review' ? written : 0} onPost={p.kind === 'pr_review' && written > 0 ? (body) => postReview(pr, tota, run.workspace, body, run, p.id) : undefined} />
     ));
   const ask = async (d: Draft) => {
     const ok = await tota.attempt(() => api.send(run.id, `${d.body.trim()}\n\nThis is about ${d.side === 'LEFT' ? 'removed line' : 'line'} ${d.line} of a file in the pull request.\n\n${quote('the pull request', `${d.path}\n${d.code}`)}`));

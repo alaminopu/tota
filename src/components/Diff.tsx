@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileText, UnfoldVertical } from 'lucide-react';
-import { canComment, lineOf } from '../lib/comments';
+import { canComment } from '../lib/comments';
 import { highlight, languageOf, type Token } from '../lib/highlight';
 import { Tokens } from './Code';
 import { Reveal, still } from './ui';
@@ -323,13 +323,17 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus, onComment }: {
               ) : (
                 <React.Fragment key={i}>
                   <div className={`row ${r.kind}`} data-line={r.newNo}>
-                    <span className="no">{r.oldNo}</span>
-                    {onComment && canComment(r) ? (
-                      <button className="no" tabIndex={i === first ? 0 : -1} aria-label={`Comment on ${r.kind === 'del' ? 'removed ' : ''}line ${lineOf(r)}`} onClick={() => onComment(file.path, r)}>
-                        {r.newNo}
-                      </button>
-                    ) : (
-                      <span className="no">{r.newNo}</span>
+                    {[r.oldNo, r.newNo].map((no, side) =>
+                      // The number you see is the one to press: a removed line has only its old one.
+                      onComment && canComment(r) && side === (r.kind === 'del' ? 0 : 1) ? (
+                        <button key={side} className="no" tabIndex={i === first ? 0 : -1} aria-label={`Comment on ${r.kind === 'del' ? 'removed ' : ''}line ${no}`} onClick={() => onComment(file.path, r)}>
+                          {no}
+                        </button>
+                      ) : (
+                        <span key={side} className="no">
+                          {no}
+                        </span>
+                      ),
                     )}
                     <span className="code">{colors[i]?.length ? <Tokens line={colors[i]!} /> : r.text || ' '}</span>
                   </div>
