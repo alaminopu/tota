@@ -14,6 +14,12 @@ pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+/// Whether a time in milliseconds falls on today's date, where the user is.
+pub fn is_today(ms: u64) -> bool {
+    use chrono::{Local, TimeZone};
+    Local.timestamp_millis_opt(ms as i64).single().is_some_and(|d| d.date_naive() == Local::now().date_naive())
+}
+
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

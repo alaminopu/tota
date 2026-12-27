@@ -1,0 +1,109 @@
+import React, { useRef, useState } from 'react';
+import { AtSign, CircleDot, ExternalLink, GitPullRequest, SearchCheck, X } from 'lucide-react';
+import type { Desk, DeskItem } from '../lib/types';
+import type { Tota } from '../lib/useTota';
+import { api } from '../lib/api';
+import { deskGroups, itemState, KINDS, taskOf } from '../lib/desk';
+import { baseName, timeAgo } from '../lib/format';
+import { homeOf, ProjectPicker } from './Automation';
+import Logo from './Logo';
+import { leave, openLink, StatusTag } from './ui';
+
+const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot };
+const SERVICES = { github: 'GitHub', linear: 'Linear', slack: 'Slack' };
+const FEW = 5;
+
+/** The user's own work in every tool, across all projects. */
+export default function DeskList({ tota, desk, onOpen }: { tota: Tota; desk: Desk; onOpen: (id: string) => void }) {
+  const [all, setAll] = useState<string[]>([]);
+  const groups = deskGroups(desk.items, tota.runs);
+  const many = new Set(desk.items.map((i) => i.workspace)).size > 1;
+  return (
+    <>
+      {groups.map((g) => {
+        const Icon = ICONS[g.kind];
+        const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);
+        return (
+          <div className="group desk-group" key={g.kind}>
+            <h2>
+              <Icon size={14} className={`desk-${g.kind}`} />
+              {g.name}
+              <span className="dim">{g.items.length}</span>
+            </h2>
+            {shown.map((i) => (
+              <DeskRow key={i.key} item={i} tota={tota} onOpen={onOpen} showRepo={many} />
+            ))}
+            {shown.length < g.items.length && (
+              <button className="show-more" onClick={() => setAll([...all, g.kind])}>
+                Show {g.items.length - shown.length} more
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {desk.errors.map((e) => (
+        <p key={e.source} className="desk-error">
+          <span className="minus">{SERVICES[e.source]} could not be checked.</span> {e.message}
+        </p>
+      ))}
+    </>
+  );
+}
+
+function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: Tota; onOpen: (id: string) => void; showRepo: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  const run = taskOf(i, tota.runs);
+  const state = itemState(i);
+  const homeless = !i.workspace && tota.config!.recentWorkspaces.length > 0;
+  const meta = [
+    i.source.label,
+    showRepo && i.workspace && baseName(i.workspace),
+    i.kind !== 'pr' && i.who,
+    i.kind === 'issue' && i.state,
+    i.additions + i.deletions > 0 && `+${i.additions} −${i.deletions}`,
+    timeAgo(i.at),
+  ].filter(Boolean);
+
+  const start = async () => {
+    setBusy(true);
+    await tota.attempt(() => api.startDeskItem(i.key), 'Started. You will find it under In progress');
+    setBusy(false);
+  };
+  return (
+    <div className="desk-row" ref={row}>
+      <Logo id={i.source.kind} name={i.source.kind} size={30} />
+      <button className="desk-main" onClick={() => (run ? onOpen(run.id) : i.url && openLink(i.url))} title={run ? 'Open the task' : `Open in ${SERVICES[i.source.kind as keyof typeof SERVICES] ?? 'your browser'}`}>
+        <span className="run-title">
+          {i.title}
+          {!run && i.url && <ExternalLink size={12} className="desk-out" />}
+        </span>
+        <span className="run-meta">{meta.join(' · ')}</span>
+        {i.held && !run && !homeless && <span className="desk-held">{i.held}</span>}
+      </button>
+      {state && (!run || i.kind === 'pr') && <span className={`tag ${state.tone}`}><span>{state.text}</span></span>}
+      {run && i.kind === 'pr' && run.id !== i.runId ? null : run ? (
+        <button onClick={() => onOpen(run.id)}>
+          <StatusTag run={run} />
+        </button>
+      ) : homeless ? (
+        <ProjectPicker tota={tota} home={homeOf(i.source.label, i.source.kind)} label={`Project for ${i.source.label}`} />
+      ) : (i.kind !== 'pr' || i.checks === 'fail') && (
+        <button className="btn" disabled={busy} onClick={() => void start()}>
+          {busy ? 'Starting…' : KINDS.find((k) => k.kind === i.kind)!.action}
+        </button>
+      )}
+      <button
+        className="desk-away"
+        aria-label={`Put away ${i.title}`}
+        title="Put away until something new happens"
+        onClick={() => void leave([row.current!], () => tota.attempt(() => api.dismissDeskItem(i.key, true)))}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
+/** How many things are on the desk without a task yet. */
+export const todoCount = (desk: Desk | null) => desk?.items.filter((i) => !i.dismissed && !i.runId).length ?? 0;

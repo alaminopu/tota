@@ -5,5 +5,6 @@
 - **Project extensions:** pi settings, extensions and MCP servers inside a project are ignored, because they would run outside the sandbox.
 - **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
 - **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.
+- **Sending:** what a task prepares is held back if it looks like it contains a password or key. The check knows common formats, so it can miss some. Tasks started from outside text never create new issues by themselves.
 - **Limits:** a daily spending limit (from pi's cost estimates), a step limit and a concurrency limit.
 - Tokens are stored in `~/.tota/secrets.json` and `mcp-secrets.json`, unencrypted and readable only by your user account.

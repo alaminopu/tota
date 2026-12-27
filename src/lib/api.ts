@@ -4,7 +4,7 @@ import type * as T from './types';
 export const api = {
   boot: () => invoke<T.Boot>('boot'),
   saveConfig: (config: T.Config) => invoke<T.Config>('save_config', { config }),
-  saveSecret: (name: 'slack' | 'linear', value: string) =>
+  saveSecret: (name: 'slack' | 'linear' | 'calendar', value: string) =>
     invoke<T.Boot['secrets']>('save_secret', { name, value }),
   inspectWorkspace: (path: string) => invoke<T.Workspace>('inspect_workspace', { path }),
   pickFolder: () => invoke<string | null>('pick_folder'),
@@ -36,6 +36,14 @@ export const api = {
   open: (id: string, target: 'editor' | 'terminal' | 'folder') =>
     invoke<void>('open_run', { id, target }),
   inbox: (workspace: string) => invoke<T.Inbox>('fetch_inbox', { workspace }),
+  desk: () => invoke<T.Desk>('get_desk'),
+  refreshDesk: () => invoke<void>('refresh_desk'),
+  startDeskItem: (key: string) => invoke<T.Run>('start_desk_item', { key }),
+  dismissDeskItem: (key: string, away: boolean) => invoke<void>('dismiss_desk_item', { key, away }),
+  slackPeople: () => invoke<{ id: string; name: string }[]>('slack_people'),
+  sendProposal: (id: string, proposal: string, title: string, body: string) => invoke<T.Proposal>('send_proposal', { id, proposal, title, body }),
+  dismissProposal: (id: string, proposal: string) => invoke<void>('dismiss_proposal', { id, proposal }),
+  day: (date: string) => invoke<T.Day>('get_day', { date }),
   slackReply: (channel: string, thread: string, text: string) =>
     invoke<void>('slack_reply', { channel, thread, text }),
   saveRoutine: (routine: T.Routine) => invoke<void>('save_routine', { routine }),

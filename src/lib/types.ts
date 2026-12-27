@@ -45,6 +45,100 @@ export interface Evidence {
   prTitle?: string;
 }
 
+/** Something ready to leave Tota. Only you, or a setting you chose, sends it. */
+export interface Proposal {
+  id: string;
+  kind: 'slack_reply' | 'linear_issue' | 'linear_comment' | 'github_issue' | 'pr_review';
+  /** Where it goes: `#eng`, `ENG-103`, `PR #12`. */
+  target: string;
+  title: string;
+  body: string;
+  state: 'ready' | 'sent' | 'dismissed';
+  url: string;
+  error?: string | null;
+}
+
+export interface Finding {
+  severity: 'critical' | 'warning' | 'nit';
+  title: string;
+  file: string;
+  line?: number | null;
+  detail: string;
+  fix: string;
+}
+
+export interface Report {
+  verdict: 'approve' | 'comment' | 'changes';
+  summary: string;
+  walkthrough: { title: string; text: string; files: string[] }[];
+  findings: Finding[];
+}
+
+/** How far Tota goes by itself: not at all, get it ready for you, or finish it. */
+export type Level = 'off' | 'prepare' | 'do';
+
+export interface DeskConfig {
+  /** You have looked at these settings and turned them on. */
+  on: boolean;
+  reviews: Level;
+  issues: Level;
+  mentions: Level;
+  ownPrs: Level;
+  perDay: number;
+  /** Which project a Linear team (`ENG`) or `slack` belongs to. */
+  projects: Record<string, string>;
+  slackUser: string;
+}
+
+export interface DeskItem {
+  key: string;
+  kind: 'review' | 'pr' | 'issue' | 'mention';
+  title: string;
+  detail: string;
+  who: string;
+  url: string;
+  source: Source;
+  workspace: string;
+  at: number;
+  checks: 'pass' | 'fail' | 'pending' | 'none' | '';
+  review: string;
+  isDraft: boolean;
+  priority: number;
+  state: string;
+  additions: number;
+  deletions: number;
+  runId?: string | null;
+  /** Why nothing was started by itself. */
+  held?: string | null;
+  dismissed: boolean;
+}
+
+export interface Desk {
+  checkedAt: number;
+  items: DeskItem[];
+  errors: { source: 'github' | 'linear' | 'slack'; message: string }[];
+  startedToday: number;
+}
+
+export interface CalEvent {
+  id: string;
+  title: string;
+  start: number;
+  end: number;
+  allDay: boolean;
+  location: string;
+  join: string;
+}
+
+export interface Day {
+  date: string;
+  events: CalEvent[];
+  calendarError?: string | null;
+  runs: Run[];
+  moments: { at: number; action: string; detail: string; runId?: string | null }[];
+  spentUsd: number;
+}
+
 export interface Run {
   id: string;
   title: string;
@@ -54,6 +148,9 @@ export interface Run {
   autopilot?: boolean;
   /** Attempts to fix failing checks since your last message. */
   autoRounds?: number;
+  deskKey?: string | null;
+  proposals?: Proposal[];
+  report?: Report | null;
   workspace: string;
   status: Status;
   createdAt: number;
@@ -128,6 +225,7 @@ export interface Config {
   sensitivePaths: string[];
   sandbox: boolean;
   notifications: boolean;
+  desk: DeskConfig;
   /** Inbox items the user put away, and when. Newer activity brings them back. */
   inboxDismissed: Record<string, number>;
 }
@@ -236,7 +334,7 @@ export interface Boot {
   runs: Run[];
   paused: boolean;
   spentToday: number;
-  secrets: { slack: boolean; linear: boolean };
+  secrets: { slack: boolean; linear: boolean; calendar: boolean };
   platform: string;
   home: string;
 }

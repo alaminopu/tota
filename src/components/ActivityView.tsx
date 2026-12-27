@@ -2,16 +2,10 @@ import React, { useEffect, useState } from 'react';
 import type { Activity } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { money, plural } from '../lib/format';
+import { ACTIONS, money, plural } from '../lib/format';
 import SpendChart from './SpendChart';
 import { RunRow } from './Today';
 import { Empty } from './ui';
-
-const ACTIONS: Record<string, string> = {
-  plan: 'Plan', command: 'Command', sensitive_path: 'Sensitive file', step_limit: 'Step limit', question: 'Question',
-  prompt: 'Prompt', apply: 'Applied', push: 'Pushed', open_pr: 'Opened PR', update_pr: 'Updated PR', post_review: 'Posted review',
-  report_back: 'Posted link', slack_reply: 'Slack reply', discard: 'Discarded', pause_all: 'Paused all', resume_all: 'Resumed',
-};
 
 export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id: string) => void }) {
   const [data, setData] = useState<Activity | null>(null);

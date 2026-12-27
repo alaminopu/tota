@@ -212,7 +212,16 @@ export default function App() {
           ) : run ? (
             <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSettings={agentSettings} />
           ) : view === 'today' ? (
-            <Today tota={tota} onOpen={setRunId} onStarted={setRunId} onSettings={agentSettings} />
+            <Today
+              tota={tota}
+              onOpen={setRunId}
+              onStarted={setRunId}
+              onSettings={agentSettings}
+              onCalendar={() => {
+                setSource('calendar');
+                go('integrations');
+              }}
+            />
           ) : view === 'inbox' ? (
             <InboxView
               tota={tota}

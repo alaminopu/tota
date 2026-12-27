@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { CalendarDays, ChevronRight, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { Integration } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
-import { GithubSource, ServiceSource } from './InboxSources';
+import { CalendarSource, GithubSource, ServiceSource } from './InboxSources';
 import Logo from './Logo';
 import { Menu, openLink, Reveal, still, Toggle } from './ui';
 
-export type InboxSource = 'slack' | 'linear' | 'github';
+export type InboxSource = 'slack' | 'linear' | 'github' | 'calendar';
 type Draft = { preset?: Preset; edit?: Integration };
 
 export default function IntegrationsView({ tota, source, onSource }: { tota: Tota; source: InboxSource | null; onSource: (s: InboxSource | null) => void }) {
@@ -92,24 +92,24 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
         </>
       )}
 
-      <h2>Inbox and routines</h2>
-      <p className="dim">These fill your inbox and start routines. They are set up separately from the tools above.</p>
+      <h2>Your day, inbox and routines</h2>
+      <p className="dim">These fill your Today screen and inbox, and start routines. They are set up separately from the tools above.</p>
       <div className="panel">
-        {(['slack', 'linear', 'github'] as const).map((id) => {
-          const feed = tota.inbox?.[id];
+        {(['github', 'linear', 'slack', 'calendar'] as const).map((id) => {
+          const feed = id === 'calendar' ? { configured: tota.secrets.calendar, error: null } : tota.inbox?.[id];
           const open = source === id;
           return (
             <div key={id} id={`source-${id}`} className="source">
               <button className="source-head" aria-expanded={open} onClick={() => onSource(open ? null : id)}>
                 <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
-                <Logo id={id} name={id} size={24} />
-                <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', github: 'GitHub' }[id]}</span>
+                {id === 'calendar' ? <span className="logo calendar"><CalendarDays size={14} /></span> : <Logo id={id} name={id} size={24} />}
+                <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', github: 'GitHub', calendar: 'Calendar' }[id]}</span>
                 <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>
                   {feed?.error ? 'Problem' : feed?.configured ? 'Connected' : tota.inboxLoading ? 'Checking…' : 'Not connected'}
                 </span>
               </button>
               <Reveal open={open}>
-                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : <ServiceSource tota={tota} kind={id} />}</div>
+                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : id === 'calendar' ? <CalendarSource tota={tota} /> : <ServiceSource tota={tota} kind={id} />}</div>
               </Reveal>
             </div>
           );

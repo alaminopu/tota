@@ -3,11 +3,13 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { money } from '../lib/format';
 import AgentTab from './AgentTab';
+import AutomationTab from './Automation';
 import { SavedInput, Setting, Toggle, useMarker } from './ui';
 
-export type SettingsTab = 'agent' | 'workspace' | 'limits';
+export type SettingsTab = 'agent' | 'automation' | 'workspace' | 'limits';
 const TABS: [SettingsTab, string][] = [
   ['agent', 'Agent'],
+  ['automation', 'Automation'],
   ['workspace', 'Workspace'],
   ['limits', 'Limits'],
 ];
@@ -27,6 +29,7 @@ export default function SettingsView({ tota, tab, onTab }: { tota: Tota; tab: Se
         ))}
       </div>
       {tab === 'agent' && <AgentTab tota={tota} />}
+      {tab === 'automation' && <AutomationTab tota={tota} />}
       {tab === 'workspace' && <WorkspaceTab key={tota.workspace?.path} tota={tota} />}
       {tab === 'limits' && <LimitsTab tota={tota} />}
     </section>

@@ -31,6 +31,10 @@ interface Policy {
 	credentials: string[];
 	/** Names of the services the user connected. */
 	integrations: string[];
+	/** This is a code review, which ends with a report. */
+	review: boolean;
+	/** What this task may prepare for the user to send, and where each goes. */
+	proposals: { kind: string; target: string }[];
 	/** macOS sandbox profile for shell commands, if any. */
 	sandbox: string | null;
 }
@@ -150,7 +154,7 @@ export default function (pi: any) {
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
 		const { toolName, input } = event;
-		if (toolName === "ask_user" || toolName === "submit_plan" || toolName === "submit_evidence") return undefined;
+		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "propose"].includes(toolName)) return undefined;
 
 		steps++;
 		if (steps > limit) {
@@ -302,6 +306,66 @@ export default function (pi: any) {
 			return text(await show("gh", args, { cwd: policy.workspace, trusted: true }));
 		},
 	});
+
+	/** Hand something to the app, which checks and keeps it. */
+	const handIn = async (ctx: any, kind: string, args: unknown) => {
+		const r = await ask(ctx, { kind, args });
+		if (!r.ok) throw new Error(r.text ?? "Stopped.");
+		return text(r.text);
+	};
+
+	if (policy.review) {
+		pi.registerTool({
+			name: "submit_review",
+			label: "Submit review",
+			description: "Hand in the finished review, once at the end. The user reads it as a report. Calling it again replaces it.",
+			parameters: Type.Object({
+				verdict: Type.Union(["approve", "comment", "changes"].map((v) => Type.Literal(v))),
+				summary: Type.String({ description: "What the change does and whether it is sound, 1-3 sentences" }),
+				walkthrough: Type.Array(
+					Type.Object({
+						title: Type.String({ description: "A few words" }),
+						text: Type.String({ description: "Markdown: what changed here and why it matters" }),
+						files: Type.Array(Type.String(), { description: "Paths in the repository" }),
+					}),
+					{ description: "The change explained in the order it is best read, 2-6 steps" },
+				),
+				findings: Type.Array(
+					Type.Object({
+						severity: Type.String({ description: "critical (breaks something or is unsafe), warning (wrong in some cases) or nit" }),
+						title: Type.String({ description: "The problem in one line" }),
+						file: Type.Optional(Type.String()),
+						line: Type.Optional(Type.Integer({ description: "Line in the new version of the file" })),
+						detail: Type.String({ description: "Markdown: what goes wrong, when, and how you know" }),
+						fix: Type.String({ description: "Markdown: the concrete change to make" }),
+					}),
+					{ description: "Real problems only. Empty is fine" },
+				),
+			}),
+			execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "review", p),
+		});
+	}
+
+	if (policy.proposals.length) {
+		const about: Record<string, string> = {
+			slack_reply: "a reply in the Slack thread this task came from, in",
+			linear_comment: "a comment on the Linear issue this task came from,",
+			linear_issue: "a new Linear issue, team",
+			github_issue: "a new GitHub issue in",
+		};
+		const kinds = policy.proposals.map((o) => `- ${o.kind}: ${about[o.kind]} ${o.target}`).join("\n");
+		pi.registerTool({
+			name: "propose",
+			label: "Prepare to send",
+			description: `Prepare a message or issue for the user. This never sends anything. Available here:\n${kinds}`,
+			parameters: Type.Object({
+				kind: Type.Union(Object.keys(about).map((v) => Type.Literal(v))),
+				title: Type.Optional(Type.String({ description: "Issues only: one specific line" })),
+				body: Type.String({ description: "Markdown. For slack_reply, plain Slack style: short, *bold*, `code`, <https://url|label>, no headings or tables" }),
+			}),
+			execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "propose", p),
+		});
+	}
 
 	if (policy.integrations.length) {
 		const servers = policy.integrations.join(", ");

@@ -21,6 +21,36 @@ pub struct Channel {
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+}
+
+/// People in the Slack workspace, so the user can say which one they are.
+pub async fn slack_people(e: &Engine) -> Result<Vec<Person>, String> {
+    let ep = slack(e).ok_or("Slack is not connected.")?;
+    let mut out: Vec<Person> = vec![];
+    let mut cursor = String::new();
+    // Enough for 10,000 members, bots and people who left included.
+    for _ in 0..50 {
+        let mut q = vec![("limit", "200")];
+        if !cursor.is_empty() {
+            q.push(("cursor", &cursor));
+        }
+        let v = ep.slack_get("users.list", &q).await?;
+        let humans = v["members"].as_array().into_iter().flatten().filter(|u| u["deleted"] != true && u["is_bot"] != true && u["id"] != "USLACKBOT");
+        out.extend(humans.map(|u| Person { id: text(&u["id"]), name: person_name(u).unwrap_or_else(|| text(&u["id"])) }));
+        cursor = text(&v["response_metadata"]["next_cursor"]);
+        if cursor.is_empty() {
+            break;
+        }
+    }
+    out.sort_by_cached_key(|p| p.name.to_lowercase());
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlackMessage {
     pub channel_id: String,
     pub channel: String,
@@ -42,6 +72,7 @@ pub struct Issue {
     pub state: String,
     pub labels: Vec<String>,
     pub assignee: String,
+    pub creator: String,
     /// As the service gives it, for example 2026-01-31T12:00:00Z.
     pub updated_at: String,
 }
@@ -219,6 +250,27 @@ pub fn parse_channels(raw: &str) -> Vec<String> {
 }
 
 pub async fn slack_messages(e: &Engine, only: &[String]) -> Result<Vec<SlackMessage>, String> {
+    slack_history(e, only, "15", |_| true).await
+}
+
+/// Messages from people that mention Slack member `user`, in the same channels.
+pub async fn slack_mentions(e: &Engine, only: &[String], user: &str) -> Result<Vec<SlackMessage>, String> {
+    // Bots are left out so that two agents can't keep each other busy.
+    slack_history(e, only, "100", |m| !m["bot_id"].is_string() && m["user"] != user && mentions(m["text"].as_str().unwrap_or(""), user)).await
+}
+
+/// Looks at Slack's own text, where a mention is `<@U123>` or `<@U123|name>`.
+fn mentions(raw: &str, user: &str) -> bool {
+    !user.is_empty() && (raw.contains(&format!("<@{user}>")) || raw.contains(&format!("<@{user}|")))
+}
+
+/// The address of the Slack workspace, to link to messages.
+pub async fn slack_site(e: &Engine) -> Option<String> {
+    let who = slack(e)?.slack_get("auth.test", &[]).await.ok()?;
+    who["url"].as_str().map(|u| u.trim_end_matches('/').to_string())
+}
+
+async fn slack_history(e: &Engine, only: &[String], limit: &str, keep: impl Fn(&Value) -> bool) -> Result<Vec<SlackMessage>, String> {
     let ep = slack(e).ok_or("Slack is not connected.")?;
     let all = slack_channels(e).await?;
     let demo = emulated().is_some();
@@ -233,8 +285,8 @@ pub async fn slack_messages(e: &Engine, only: &[String]) -> Result<Vec<SlackMess
     };
     let mut out = vec![];
     for c in picked {
-        let v = ep.slack_get("conversations.history", &[("channel", &c.id), ("limit", "15")]).await?;
-        for m in v["messages"].as_array().into_iter().flatten() {
+        let v = ep.slack_get("conversations.history", &[("channel", &c.id), ("limit", limit)]).await?;
+        for m in v["messages"].as_array().into_iter().flatten().filter(|m| keep(m)) {
             let body = text(&m["text"]);
             if body.trim().is_empty() || matches!(m["subtype"].as_str(), Some("channel_join" | "channel_leave")) {
                 continue;
@@ -257,19 +309,16 @@ pub async fn slack_messages(e: &Engine, only: &[String]) -> Result<Vec<SlackMess
     Ok(out)
 }
 
+fn person_name(user: &Value) -> Option<String> {
+    [&user["profile"]["display_name"], &user["real_name"], &user["name"]].iter().map(|x| text(x)).find(|s| !s.is_empty())
+}
+
 async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
     if let Some(n) = e.slack_names.lock().unwrap().get(id) {
         return n.clone();
     }
     let name = match ep.slack_get("users.info", &[("user", id)]).await {
-        Ok(v) => {
-            let p = &v["user"];
-            [&p["profile"]["display_name"], &p["real_name"], &p["name"]]
-                .iter()
-                .map(|x| text(x))
-                .find(|s| !s.is_empty())
-                .unwrap_or_else(|| id.into())
-        }
+        Ok(v) => person_name(&v["user"]).unwrap_or_else(|| id.into()),
         Err(_) => id.into(),
     };
     e.slack_names.lock().unwrap().insert(id.into(), name.clone());
@@ -304,14 +353,24 @@ fn readable(e: &Engine, raw: &str) -> String {
 }
 
 pub async fn linear_issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
-    let ep = linear(e).ok_or("Linear is not connected.")?;
     let team = e.config().linear_team.trim().to_uppercase();
     let mut filter = json!({ "state": { "type": { "nin": ["completed", "canceled"] } } });
     if !team.is_empty() {
         filter["team"] = json!({ "key": { "eq": team } });
     }
+    issues(e, filter).await
+}
+
+/// Open issues assigned to the user, in every team.
+pub async fn my_issues(e: &Engine) -> Result<Vec<Issue>, String> {
+    let filter = json!({ "state": { "type": { "nin": ["completed", "canceled"] } }, "assignee": { "isMe": { "eq": true } } });
+    issues(e, filter).await.map(|(_, items)| items)
+}
+
+async fn issues(e: &Engine, filter: Value) -> Result<(String, Vec<Issue>), String> {
+    let ep = linear(e).ok_or("Linear is not connected.")?;
     let q = "query($filter: IssueFilter) { viewer { name } issues(first: 50, orderBy: updatedAt, filter: $filter) { nodes { \
-        id identifier title description url priority updatedAt state { name } labels { nodes { name } } assignee { name } } } }";
+        id identifier title description url priority updatedAt state { name } labels { nodes { name } } assignee { name } creator { name } } } }";
     let d = ep.graphql(q, json!({ "filter": filter })).await?;
     let items = d["issues"]["nodes"]
         .as_array()
@@ -327,6 +386,7 @@ pub async fn linear_issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
             state: text(&n["state"]["name"]),
             labels: n["labels"]["nodes"].as_array().into_iter().flatten().map(|l| text(&l["name"])).collect(),
             assignee: text(&n["assignee"]["name"]),
+            creator: text(&n["creator"]["name"]),
             updated_at: text(&n["updatedAt"]),
         })
         .collect();
@@ -358,20 +418,72 @@ pub async fn pull_requests(workspace: &str) -> Result<Vec<Pr>, String> {
     )
     .await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    Ok(v.as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| Pr {
-            number: p["number"].as_u64().unwrap_or(0),
-            title: text(&p["title"]),
-            branch: text(&p["headRefName"]),
-            url: text(&p["url"]),
-            author: text(&p["author"]["login"]),
-            is_draft: p["isDraft"] == true,
-            checks: checks(&p["statusCheckRollup"]),
-            updated_at: text(&p["updatedAt"]),
-        })
-        .collect())
+    Ok(v.as_array().into_iter().flatten().map(pr).collect())
+}
+
+fn pr(p: &Value) -> Pr {
+    Pr {
+        number: p["number"].as_u64().unwrap_or(0),
+        title: text(&p["title"]),
+        branch: text(&p["headRefName"]),
+        url: text(&p["url"]),
+        author: text(&p["author"]["login"]),
+        is_draft: p["isDraft"] == true,
+        checks: checks(&p["statusCheckRollup"]),
+        updated_at: text(&p["updatedAt"]),
+    }
+}
+
+/// A pull request the user has something to do with.
+#[derive(Debug, Clone, Default)]
+pub struct MyPr {
+    pub pr: Pr,
+    /// Someone asked for the user's review. Otherwise it is the user's own.
+    pub to_review: bool,
+    pub body: String,
+    /// Its newest commit.
+    pub head: String,
+    /// APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | ""
+    pub review: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+pub fn github_connected(error: &str) -> bool {
+    !(error.starts_with("Could not run") || error.contains("gh auth login") || error.contains("401"))
+}
+
+pub async fn has_github_remote(cwd: &Path) -> bool {
+    run("git", &["remote", "get-url", "origin"], cwd).await.is_ok_and(|u| u.contains("github"))
+}
+
+/// Open pull requests in one project that wait for the user's review, and the user's own.
+pub async fn my_pull_requests(cwd: &Path) -> Result<Vec<MyPr>, String> {
+    // A review asked from the user's whole team also matches their own pull requests.
+    let (asked, own) = tokio::join!(
+        my_prs(cwd, &["--search", "review-requested:@me -author:@me draft:false sort:updated-desc"], true),
+        my_prs(cwd, &["--author", "@me"], false),
+    );
+    let (mut asked, own) = (asked?, own?);
+    asked.retain(|p| !p.pr.is_draft && !own.iter().any(|o| o.pr.url == p.pr.url));
+    Ok(asked.into_iter().chain(own).collect())
+}
+
+async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>, String> {
+    let fields = "number,title,headRefName,url,author,isDraft,statusCheckRollup,updatedAt,additions,deletions,reviewDecision,headRefOid,body";
+    let args = [&["pr", "list", "--limit", "30", "--json", fields], which].concat();
+    let raw = run("gh", &args, cwd).await?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub gave an answer Tota could not read.")?;
+    let one = |p: &Value| MyPr {
+        pr: pr(p),
+        to_review,
+        body: text(&p["body"]),
+        head: text(&p["headRefOid"]),
+        review: text(&p["reviewDecision"]),
+        additions: p["additions"].as_u64().unwrap_or(0),
+        deletions: p["deletions"].as_u64().unwrap_or(0),
+    };
+    Ok(v.as_array().into_iter().flatten().map(one).collect())
 }
 
 pub async fn pr_status(url: &str, cwd: &Path) -> Result<PullRequest, String> {
@@ -395,6 +507,16 @@ pub enum Checks {
     Moved,
     /// The logs of what failed.
     Failed(String),
+}
+
+/// The newest commit of a pull request, if GitHub says so soon.
+pub async fn pr_head(url: &str, cwd: &Path) -> Option<String> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let raw = crate::util::run_env("gh", &["pr", "view", url, "--json", "headRefOid"], cwd, &[], 10).await.ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    v["headRefOid"].as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 
 /// Names and logs of the checks that failed on commit `sha`, or nothing if
@@ -474,12 +596,10 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
             return Feed::off();
         }
         match run("gh", &["api", "user", "--jq", ".login"], cwd).await {
-            Err(m) if m.starts_with("Could not run") => Feed::off(),
-            Err(m) if m.contains("gh auth login") || m.contains("401") => Feed::off(),
+            Err(m) if !github_connected(&m) => Feed::off(),
             Err(m) => Feed::from(Err(m)),
             Ok(login) => {
-                let has_remote = run("git", &["remote", "get-url", "origin"], cwd).await.is_ok_and(|u| u.contains("github"));
-                let prs = if has_remote { pull_requests(workspace).await } else { Ok(vec![]) };
+                let prs = if has_github_remote(cwd).await { pull_requests(workspace).await } else { Ok(vec![]) };
                 Feed::from(prs.map(|p| (login.trim().to_string(), p)))
             }
         }
@@ -497,14 +617,83 @@ pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) 
     ep.slack_send(client().post(format!("{}/chat.postMessage", ep.url)).json(&body)).await.map(|_| ())
 }
 
+pub fn slack_connected(e: &Engine) -> bool {
+    slack(e).is_some()
+}
+
+pub fn linear_connected(e: &Engine) -> bool {
+    linear(e).is_some()
+}
+
+/// Comment on an issue. Returns the comment's address.
+pub async fn linear_comment(e: &Engine, issue: &str, body: &str) -> Result<String, String> {
+    let ep = linear(e).ok_or("Linear is not connected.")?;
+    let q = "mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success comment { url } } }";
+    let d = ep.graphql(q, json!({ "id": issue, "body": body })).await?;
+    if d["commentCreate"]["success"] != true {
+        return Err("Linear did not accept the comment.".into());
+    }
+    Ok(text(&d["commentCreate"]["comment"]["url"]))
+}
+
+pub struct NewIssue {
+    pub url: String,
+    pub identifier: String,
+    pub team: String,
+}
+
+/// Create an issue in the chosen team, or in the only one there is.
+pub async fn linear_create(e: &Engine, title: &str, body: &str) -> Result<NewIssue, String> {
+    let ep = linear(e).ok_or("Linear is not connected.")?;
+    let chosen = e.config().linear_team.trim().to_uppercase();
+    let filter = if chosen.is_empty() { json!({}) } else { json!({ "key": { "eq": chosen } }) };
+    let q = "query($filter: TeamFilter) { teams(first: 50, filter: $filter) { nodes { id key } } }";
+    let d = ep.graphql(q, json!({ "filter": filter })).await?;
+    let teams: Vec<(String, String)> = d["teams"]["nodes"].as_array().into_iter().flatten().map(|t| (text(&t["id"]), text(&t["key"]))).collect();
+    let (id, team) = match &teams[..] {
+        [one] => one.clone(),
+        [] if !chosen.is_empty() => return Err(format!("Linear has no team {chosen}. Check the team key on the Integrations page.")),
+        [] => return Err("Your Linear account has no team to create issues in.".into()),
+        many => {
+            let keys = many.iter().take(8).map(|(_, k)| k.as_str()).collect::<Vec<_>>().join(", ");
+            return Err(format!("Choose which Linear team gets new issues first, on the Integrations page. Yours: {keys}."));
+        }
+    };
+    let q = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }";
+    let d = ep.graphql(q, json!({ "input": { "teamId": id, "title": title, "description": body } })).await?;
+    let made = &d["issueCreate"];
+    if made["success"] != true {
+        return Err("Linear did not accept the issue.".into());
+    }
+    Ok(NewIssue { url: text(&made["issue"]["url"]), identifier: text(&made["issue"]["identifier"]), team })
+}
+
+async fn gh(args: &[&str], cwd: &Path) -> Result<String, String> {
+    run("gh", args, cwd).await.map_err(|e| {
+        if e.starts_with("Could not run") {
+            "GitHub needs its command line tool. Install `gh` and sign in with `gh auth login`.".into()
+        } else if e.contains("gh auth login") {
+            "GitHub is not signed in. Run `gh auth login` in a terminal.".into()
+        } else {
+            format!("GitHub did not accept it: {e}")
+        }
+    })
+}
+
+/// `repo` is given to `gh`, which could otherwise pick another remote.
+pub async fn github_issue(repo: &str, title: &str, body: &str, cwd: &Path) -> Result<String, String> {
+    let out = gh(&["issue", "create", "--repo", repo, "--title", title, "--body", body], cwd).await?;
+    Ok(out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or("").trim().to_string())
+}
+
+pub async fn review_pr(number: &str, body: &str, cwd: &Path) -> Result<(), String> {
+    gh(&["pr", "review", number, "--comment", "--body", body], cwd).await.map(|_| ())
+}
+
 pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), String> {
     match src.kind.as_str() {
         "slack" => slack_post(e, &src.channel, &src.ts, message).await,
-        "linear" => {
-            let ep = linear(e).ok_or("Linear is not connected.")?;
-            let q = "mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }";
-            ep.graphql(q, json!({ "id": src.id, "body": message })).await.map(|_| ())
-        }
+        "linear" => linear_comment(e, &src.id, message).await.map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -520,6 +709,12 @@ mod tests {
         assert_eq!(checks(&json!([{"state":"PENDING"},{"conclusion":"FAILURE"}])), "fail");
         assert_eq!(checks(&json!([{"conclusion":"SUCCESS"},{"conclusion":"SKIPPED"}])), "pass");
         assert_eq!(checks(&json!([{"state":"PENDING"},{"conclusion":"SUCCESS"}])), "pending");
+    }
+
+    #[test]
+    fn mentions_match_the_whole_id() {
+        assert!(mentions("hey <@U1> look", "U1") && mentions("<@U1|maya>", "U1"));
+        assert!(!mentions("<@U12> look", "U1") && !mentions("U1 @U1", "U1") && !mentions("<@>", ""));
     }
 
     #[test]

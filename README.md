@@ -17,6 +17,8 @@ Tota is a desktop app for macOS, Linux and Windows. It runs [`pi`](https://githu
 
 > **Beta.** The core workflow is tested on all three systems. Only macOS has a sandbox. Read [what it does and doesn't protect against](docs/safety.md) first.
 
+Or start the day with it. **Today** gathers the reviews, mentions, issues and meetings that are yours, and Tota can [have the first draft ready](docs/how-it-works.md#your-day): reviews written, replies drafted, plans waiting for your yes.
+
 ## Get started
 
 You need [Bun](https://bun.sh), [Rust](https://rustup.rs) 1.89 or later, git, and the [GitHub CLI](https://cli.github.com) for pull requests. There is no download yet, so build it:

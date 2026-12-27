@@ -13,6 +13,27 @@ Every task has an access level, next to its type: **Read only**, **Plan first** 
 
 **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
 
+## Your day
+
+**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear issues assigned to you. Your calendar is next to it. Pick another day to see what was worked on, decided and sent.
+
+Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**:
+
+| | Prepare | Do it |
+| --- | --- | --- |
+| Pull requests waiting for you | Writes a review, which you read and post | Posts the review as a comment. It never approves |
+| Slack mentions | Looks into it and writes a reply, which you send | Sends the reply |
+| Your failing pull requests | Explains the failure and how to fix it | |
+| Linear issues | Writes a plan, which you approve | Runs the issue on Autopilot |
+
+Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
+
+To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, paste your calendar's private link in **Integrations**. If you have several projects, Tota asks once which project a Linear team or Slack belongs to.
+
+A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Replies, comments and new issues wait as drafts you can edit before sending.
+
+A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear issue, a new Linear or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
+
 ## Autopilot
 
 On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While the app is open, Tota then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
@@ -23,6 +44,7 @@ It stops and hands the task back when:
 - the pull request would include your own uncommitted changes
 - the checks still fail after three attempts, or the agent finds nothing to change
 - the task reaches its step limit or your daily spending limit
+- someone else pushed a commit to the pull request and its checks fail
 
 Risky commands, such as `sudo` or sending data to another server, are refused. Changes in connected services still ask you. Tasks a routine starts from a Slack message, issue or pull request still ask before each command, because other people wrote that text.
 

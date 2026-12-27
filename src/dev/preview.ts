@@ -1,7 +1,8 @@
 /** Sample data for viewing the UI in a browser and for the website's demo. Never part of the app itself. */
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Boot, Changes, Integration, Message, Run } from '../lib/types';
+import type { Boot, Changes, Desk, DeskItem, Integration, Message, Report, Run } from '../lib/types';
+import { dayKey } from '../lib/desk';
 import { simulate } from './sim';
 
 const now = Date.now();
@@ -44,6 +45,26 @@ const changes: Changes = {
   ],
 };
 
+const report: Report = {
+  verdict: 'changes',
+  summary: 'Adds carts that signed-in shoppers can save and reopen later. The storage and the page are solid, but any signed-in user can open someone else’s cart.',
+  walkthrough: [
+    { title: 'A new table holds saved carts', text: 'Each row keeps the owner, the items as JSON and a name. There is an index on the owner, which the list page needs.', files: ['migrations/0042_saved_carts.sql'] },
+    { title: 'Saving and loading', text: '`saveCart()` copies the open cart and `loadCart()` puts it back. **Prices are looked up again** when a cart is loaded, so an old cart never sells at an old price.', files: ['src/cart/save.ts', 'src/cart/price.ts'] },
+    { title: 'The page', text: 'A list with rename and delete. Deleting asks first.', files: ['src/pages/saved-carts.tsx'] },
+  ],
+  findings: [
+    { severity: 'critical', title: 'Anyone signed in can open any saved cart', file: 'src/cart/save.ts', line: 42, detail: '`loadCart(id)` looks the cart up by id alone. Ids count up from 1, so trying the next number shows another shopper’s cart.', fix: 'Look it up by owner too:\n\n```ts\ndb.carts.find({ id, ownerId: user.id })\n```' },
+    { severity: 'warning', title: 'A deleted product breaks the whole cart', file: 'src/cart/price.ts', line: 18, detail: '`priceOf()` throws when the product is gone, so the page shows an error instead of the other items.', fix: 'Skip the missing item and tell the shopper it is no longer sold.' },
+    { severity: 'nit', title: 'The list is not sorted', file: 'src/pages/saved-carts.tsx', line: 31, detail: 'Carts come back in whatever order the database likes.', fix: 'Sort by when they were saved, newest first.' },
+  ],
+};
+const reviewText = `Adds carts that signed-in shoppers can save and reopen later. The storage and the page are solid, but any signed-in user can open someone else’s cart.
+
+**Critical** \`src/cart/save.ts:42\` Anyone signed in can open any saved cart. Look it up by owner too.
+
+**Warning** \`src/cart/price.ts:18\` A deleted product breaks the whole cart. Skip the missing item and tell the shopper.`;
+
 const runs: Run[] = [
   run({ id: 'plan', title: 'ENG-103 Offset file race in the resume path', status: 'waiting', worktree: '/w', updatedAt: now - 12e4,
     source: { kind: 'linear', id: 'i1', label: 'ENG-103', url: 'https://linear.app' },
@@ -54,11 +75,14 @@ const runs: Run[] = [
     evidence: { summary: 'The cart total ignored line discounts. It now applies them per line and rounds once per line.', verification: 'Ran the cart tests: 12 passed, including a new one that failed before the change.', assumptions: ['Prices are always in cents'], untested: ['Multi-currency carts'], prTitle: 'Apply discounts per line in the cart total' } }),
   run({ id: 'tool', title: 'Fix the null cart crash from Sentry', workspace: '/Users/you/projects/api', status: 'waiting', worktree: '/w', updatedAt: now - 5e5,
     gates: [{ id: 'g', kind: 'tool', payload: { server: 'Sentry', tool: 'update_issue', arguments: { issueId: 'API-41', status: 'resolved' }, reason: 'Can make changes in Sentry' } }] }),
+  run({ id: 'reply', title: '#support: Receipt email shows the wrong total', mode: 'ask', untrusted: true, updatedAt: now - 9e5, source: { kind: 'slack', id: '1', label: '#support', channel: 'C1', ts: '1' },
+    proposals: [{ id: 'p1', kind: 'slack_reply', target: '#support', title: '', state: 'ready', url: '', body: 'Thanks Sam, found it. The email adds up the items before the coupon is taken off, so it shows the full price. The amount we charged is right.\n\nThe fix is small. I will have it out today.' }] }),
   run({ id: 'err', title: 'Summarize this repository', mode: 'ask', status: 'error', costUsd: 0, steps: 0 }),
   run({ id: 'go', title: 'Move the image pipeline to sharp', status: 'running', worktree: '/w', updatedAt: now }),
   run({ id: 'pr', title: 'Retry failed webhooks with backoff', outcome: 'pr', worktree: '/w', filesChanged: 2, additions: 88, deletions: 12,
-    pr: { url: 'https://github.com', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
-  run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com' } }),
+    pr: { url: 'https://github.com/you/storefront/pull/212', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
+  run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com' }, report,
+    proposals: [{ id: 'p2', kind: 'pr_review', target: 'PR #209', title: '', state: 'ready', url: '', body: reviewText }] }),
 ];
 const transcript: Record<string, Message[]> = {
   go: [
@@ -86,10 +110,10 @@ const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: {},
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
-    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {},
+    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
-  runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true, calendar: true }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
@@ -113,14 +137,52 @@ const integrations = [
   server({ id: 's3', name: 'Grafana', preset: 'grafana', url: '', command: 'uvx mcp-grafana', status: 'error', error: 'uvx was not found. Install it first.' }),
 ];
 
-const sim = simulate({ boot, transcript, changes, integrations });
+const at = (h: number, m = 0) => new Date().setHours(h, m, 0, 0);
+const task = (i: Partial<DeskItem>): DeskItem => ({ key: i.title!, kind: 'issue', title: '', detail: '', who: '', url: 'https://example.com', source: { kind: 'linear', id: '', label: '' }, workspace: ws, at: now, checks: '', review: '', isDraft: false, priority: 0, state: '', additions: 0, deletions: 0, dismissed: false, ...i });
+const gh = (n: number) => ({ kind: 'github' as const, id: String(n), label: `#${n}`, url: 'https://github.com' });
+const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday: 0 } : {
+  checkedAt: now, startedToday: 3, errors: [],
+  items: [
+    task({ kind: 'review', title: 'Add saved carts', who: 'maya', source: gh(209), checks: 'pass', additions: 312, deletions: 40, at: now - 3 * 36e5, runId: 'rv' }),
+    task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 18, deletions: 18, at: now - 26 * 36e5 }),
+    task({ kind: 'review', title: 'Rate limit the login endpoint', who: 'lena', source: gh(88), checks: 'pass', additions: 74, deletions: 9, at: now - 5 * 36e5, workspace: '/Users/you/projects/api' }),
+    task({ kind: 'mention', title: 'Can you take a look at why staging deploys take 20 minutes now?', who: 'Lena', source: { kind: 'slack', id: '2', label: '#eng' }, at: now - 42e5 }),
+    task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'APPROVED', additions: 88, deletions: 12, at: now - 8e6 }),
+    task({ kind: 'pr', title: 'Cache product pages at the edge', source: gh(205), checks: 'fail', review: '', additions: 140, deletions: 31, at: now - 9e6 }),
+    task({ kind: 'issue', title: 'Search ignores accents in product names', state: 'Todo', priority: 2, source: { kind: 'linear', id: 'i3', label: 'ENG-112' }, at: now - 36e5 }),
+    task({ kind: 'issue', title: 'Refunds over €500 need a second approval', state: 'Todo', priority: 1, source: { kind: 'linear', id: 'i4', label: 'PAY-31' }, workspace: '', held: 'Choose a project for PAY', at: now - 72e5 }),
+    task({ kind: 'issue', title: 'Capacity model refresh for Q2', state: 'Backlog', priority: 0, source: { kind: 'linear', id: 'i2', label: 'ENG-107' }, at: now - 9e7 }),
+  ],
+};
+const events = [
+  { id: 'e0', title: 'Lena is on holiday', start: at(0), end: at(24), allDay: true, location: '', join: '' },
+  { id: 'e1', title: 'Standup', start: at(9, 30), end: at(9, 45), allDay: false, location: '', join: 'https://meet.google.com/x' },
+  { id: 'e2', title: 'Checkout redesign review', start: now - 12e5, end: now + 15e5, allDay: false, location: 'Room 4', join: 'https://meet.google.com/x' },
+  { id: 'e3', title: '1:1 with Maya', start: now + 75e5, end: now + 93e5, allDay: false, location: '', join: 'https://zoom.us/j/1' },
+].sort((a, b) => a.start - b.start);
+const day = (date: string) => {
+  const today = date === dayKey(now), weekend = [0, 6].includes(new Date(`${date}T12:00`).getDay());
+  if (today) return { date, events, runs: [], moments: [], spentUsd: 1.84 };
+  if (weekend || date > dayKey(now)) return { date, events: weekend ? [] : [events[1]], runs: [], moments: [], spentUsd: 0 };
+  const t = (h: number, m: number) => new Date(`${date}T00:00`).setHours(h, m);
+  return {
+    date, events: [events.find((e) => e.id === 'e1'), events.find((e) => e.id === 'e3')], spentUsd: 3.1, runs: boot.runs.filter((r) => ['pr', 'rv'].includes(r.id)),
+    moments: [
+      { at: t(9, 12), action: 'post_review', detail: 'Review PR #209: Add saved carts', runId: 'rv' },
+      { at: t(10, 40), action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212', runId: 'pr' },
+      { at: t(14, 5), action: 'slack_reply', detail: '#support', runId: null },
+    ],
+  };
+};
+
+const sim = simulate({ boot, transcript, changes, integrations, desk });
 
 mockWindows('main');
 mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
       case 'boot': return structuredClone(boot);
-      case 'save_config': return args.config;
+      case 'save_config': return Object.assign(boot.config, args.config);
       case 'inspect_workspace': {
         // Like the engine: a folder inside a repository opens the repository.
         const path = args.path.replace(/(\/projects\/[^/]+)\/.*/, '$1');
@@ -157,6 +219,9 @@ mockIPC(
           ] },
         };
       }
+      case 'get_desk': return structuredClone(desk);
+      case 'get_day': return day(args.date);
+      case 'slack_people': return [{ id: 'U1', name: 'Lena Fischer' }, { id: 'U2', name: 'Maya Osei' }, { id: 'U3', name: 'Sam Reed' }];
       case 'list_integrations': return fresh ? [] : integrations;
       default:
         if (cmd in sim) return sim[cmd](args);
