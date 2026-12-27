@@ -4,7 +4,7 @@ import { api } from './lib/api';
 import { baseName, isActive, money, needsYou } from './lib/format';
 import { useTota } from './lib/useTota';
 import ActivityView from './components/ActivityView';
-import Composer from './components/Composer';
+import Composer, { useDrafts } from './components/Composer';
 import InboxView from './components/InboxView';
 import IntegrationsView, { type InboxSource } from './components/IntegrationsView';
 import RoutinesView from './components/RoutinesView';
@@ -21,7 +21,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('agent');
   const [source, setSource] = useState<InboxSource | null>(null);
   const [asking, setAsking] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const drafts = useDrafts();
   const scroll = useRef<HTMLDivElement>(null);
   const { config, workspace: ws, runs, paused } = tota;
 
@@ -51,11 +51,14 @@ export default function App() {
     else void pick().then((opened) => opened && setAsking(true));
   };
 
+  // The shortcut is set up once, and must not keep using the first render's version.
+  const latestNewTask = useRef(newTask);
+  latestNewTask.current = newTask;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       const k = e.key.toLowerCase();
-      if (k === 'k' || k === 'n') newTask();
+      if (k === 'k' || k === 'n') latestNewTask.current();
       else if (k === ',') go('settings');
       else if (k === '1') go('today');
       else if (k === '2') go('inbox');
@@ -213,7 +216,7 @@ export default function App() {
           )}
         </div>
         {ws?.exists && (run || view === 'today' || view === 'inbox') && (
-          <Composer tota={tota} run={run} onStarted={setRunId} drafts={drafts} setDrafts={setDrafts} />
+          <Composer tota={tota} run={run} onStarted={setRunId} drafts={drafts} />
         )}
       </main>
 
@@ -223,7 +226,6 @@ export default function App() {
             tota={tota}
             run={null}
             drafts={drafts}
-            setDrafts={setDrafts}
             onStarted={(id) => {
               setAsking(false);
               setRunId(id);
