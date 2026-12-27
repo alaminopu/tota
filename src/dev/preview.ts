@@ -1,7 +1,8 @@
-/** Sample data for viewing the UI in a browser. Never part of a release build. */
+/** Sample data for viewing the UI in a browser and for the website's demo. Never part of the app itself. */
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Boot, Changes, Integration, Message, Run } from '../lib/types';
+import { simulate } from './sim';
 
 const now = Date.now();
 const ws = '/Users/you/projects/storefront';
@@ -36,7 +37,7 @@ new file mode 100644
 +});
 `;
 const changes: Changes = {
-  tree: 'abc', diff, warnings: ['Touches sensitive paths: src/auth/session.ts'],
+  tree: 'abc', diff, warnings: ['Touches sensitive paths: src/cart/total.ts'],
   files: [
     { path: 'src/cart/total.ts', status: 'M', additions: 3, deletions: 1 },
     { path: 'src/cart/total.test.ts', status: 'A', additions: 4, deletions: 0 },
@@ -93,6 +94,12 @@ const boot: Boot = {
 
 const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
+// The website starts calmer, and its tour makes the discount fix itself.
+const site = import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('tour');
+if (site) {
+  boot.runs = runs.filter((r) => ['tool', 'pr', 'rv'].includes(r.id));
+  changes.warnings = [];
+}
 
 const server = (s: Partial<Integration>): Integration => ({ id: 'x', name: '', preset: '', url: 'https://example.com', command: '', enabled: true, status: 'connected', tools: [], hasToken: false, envNames: [], ...s });
 const integrations = [
@@ -105,11 +112,13 @@ const integrations = [
   server({ id: 's3', name: 'Grafana', preset: 'grafana', url: '', command: 'uvx mcp-grafana', status: 'error', error: 'uvx was not found. Install it first.' }),
 ];
 
+const sim = simulate({ boot, transcript, changes, integrations });
+
 mockWindows('main');
 mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
-      case 'boot': return boot;
+      case 'boot': return structuredClone(boot);
       case 'save_config': return args.config;
       case 'inspect_workspace':
         return { path: args.path, name: args.path.split('/').pop(), exists: true, isGit: true, hasCommits: true, branch: 'main', remoteUrl: 'git@github.com:you/storefront.git', changedFiles: 3, agentsMd: '# Storefront\n' };
@@ -126,7 +135,7 @@ mockIPC(
         return { binaryPath: '/usr/local/bin/pi', version: '1.12.0', defaultProvider: 'anthropic', defaultModel: '', recommended: fresh ? {} : { anthropic: 'claude-sonnet', 'openai-codex': 'gpt-codex' }, kinds: fresh ? {} : { anthropic: 'api_key', 'openai-codex': 'oauth' }, defaultThinkingLevel: 'medium', outdated: new URLSearchParams(location.search).has('oldpi'), configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
       case 'fetch_inbox': {
         // ?inbox=none, ?inbox=all, or two connected services by default.
-        const kind = new URLSearchParams(location.search).get('inbox');
+        const kind = site ? 'all' : new URLSearchParams(location.search).get('inbox');
         const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
         const off = { configured: false, account: '', items: [] };
         if (kind === 'none') return { slack: off, linear: off, github: off };
@@ -145,17 +154,12 @@ mockIPC(
         };
       }
       case 'list_integrations': return fresh ? [] : integrations;
-      case 'answer_gate': {
-        const r = boot.runs.find((x) => x.id === args.id)!;
-        void emit('tota:run', { ...r, status: 'running', gates: [] });
-        return;
-      }
-      case 'mark_seen': {
-        for (const r of boot.runs.filter((x) => args.ids.includes(x.id))) void emit('tota:run', Object.assign(r, { seen: true }));
-        return;
-      }
-      default: console.info('preview:', cmd, args);
+      default:
+        if (cmd in sim) return sim[cmd](args);
+        console.info('preview:', cmd, args);
     }
   },
   { shouldMockEvents: true },
 );
+
+if (site) void import('./tour');

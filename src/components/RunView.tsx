@@ -191,7 +191,8 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
     return () => box.removeEventListener('scroll', onScroll);
   }, []);
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: 'end' });
+    const box = end.current?.closest('.scroll');
+    if (stick.current && box) box.scrollTop = box.scrollHeight;
   }, [messages, run.gates.length]);
 
   // Fold runs of tool calls together so the conversation stays readable.

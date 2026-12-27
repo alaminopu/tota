@@ -1,82 +1,38 @@
-# Tota
+<p align="center"><img src="src-tauri/icons/128x128.png" width="88" alt="" /></p>
+<h1 align="center">Tota</h1>
+<p align="center">Hand off coding tasks. Keep the final say.</p>
+<p align="center"><a href="https://alaminopu.github.io/tota/"><b>Try the live demo</b></a> · <a href="docs">Docs</a></p>
 
-> **Status: beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/changes-dark.png" />
+  <img src="docs/images/changes.png" alt="A finished task in Tota: what changed, which checks ran, and the diff, with buttons to apply it or open a pull request" />
+</picture>
 
-Tota is a desktop app for handing coding tasks to an agent and reviewing the result. It runs [`pi`](https://github.com/earendil-works/pi) for you (Tauri v2, Rust, React).
+Tota is a desktop app for macOS, Linux and Windows. It runs [`pi`](https://github.com/earendil-works/pi), an open source coding agent, in its own copy of your project, and shows you the result before it reaches your files.
 
-## How it works
+1. **Describe** a change, or start from a Linear issue, pull request or Slack message.
+2. **Answer** when it needs you: a plan to approve, a question, a risky command.
+3. **Read the diff** and the checks that ran.
+4. **Apply it** to your files, open a pull request, ask for changes, or discard it.
 
-1. Open a git repository and describe a change.
-2. Tota creates a git worktree on its own branch and runs `pi` there. Your files are not touched.
-3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
-4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
+> **Beta.** The core workflow is tested on all three systems. Only macOS has a sandbox. Read [what it does and doesn't protect against](docs/safety.md) first.
 
-If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
+## Get started
 
-You can run tasks in several projects at once; the sidebar lists your projects and what is waiting in each.
-
-**Review** and **Ask** tasks are read-only. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
-
-## Requirements
-
-- [`pi`](https://github.com/earendil-works/pi) 1.12 or later, installed with `npm install -g @earendil-works/pi-coding-agent`, and a ChatGPT or GitHub Copilot plan or a model provider API key (set up under Settings, Agent). Anthropic does not allow other apps to sign in with Claude plans, so Claude needs an API key
-- git
-- [GitHub CLI](https://cli.github.com), signed in, for pull requests
-
-## Integrations
-
-The **Integrations** page connects [MCP](https://modelcontextprotocol.io) servers so tasks can use other services: Sentry, Linear, Slack, GitHub, PostHog, Grafana, Datadog, Notion, Atlassian, Vercel, Supabase, Cloudflare and Stripe, or any server you add by web address or command.
-
-- Most sign in with your browser. Slack and GitHub need a token, because they don't let new apps register themselves.
-- Tools the service marks as read-only run freely. Any other tool asks you first, with its exact input. Tota relies on the service's own marking here.
-- Review and Ask tasks can only use read-only tools. Tasks started by an outside message ask before every use.
-- Tota makes the calls itself, so the agent sees results but not your tokens. A server you add by command runs outside the sandbox with your permissions.
-
-The inbox and routines use separate Slack, Linear and GitHub connections, set up at the bottom of the same page.
-
-## Safety, and its limits
-
-- **Sandbox (macOS):** shell commands, file reads and edits, and git run in a sandbox. They can write only to the task's worktree, temp folders and package caches. They cannot read the keychain, model keys, Tota's tokens or common credential folders. Network access stays open. `pi` itself, and any pi extensions you installed, run outside the sandbox.
-- **Linux and Windows:** there is no sandbox. Commands run with your permissions and can read your credentials, so only work with content you trust.
-- **Project extensions:** pi settings, extensions and MCP servers inside a project are ignored, because they would run outside the sandbox.
-- **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
-- **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.
-- **Limits:** a daily spending limit (from pi's cost estimates), a step limit and a concurrency limit.
-- Tokens are stored in `~/.tota/secrets.json` and `mcp-secrets.json`, unencrypted and readable only by your user account.
-
-## Development
-
-Needs [Bun](https://bun.sh) and [Rust](https://rustup.rs) 1.89 or later.
+You need [Bun](https://bun.sh), [Rust](https://rustup.rs) 1.89 or later, git, and the [GitHub CLI](https://cli.github.com) for pull requests. There is no download yet, so build it:
 
 ```bash
+npm install -g @earendil-works/pi-coding-agent   # 1.12 or later
+git clone https://github.com/alaminopu/tota && cd tota
 bun install
-bun run tauri:dev     # the app
-bun run dev           # only the UI, in a browser, with sample data (?fresh for first launch)
-bun run test          # unit and end-to-end tests; needs pi, uses a scripted local model
-bun run tauri:build   # installable bundle
+bun run tauri:build
 ```
 
-Three tests use real services and only run when asked, from `src-tauri`:
+Then open **Settings, Agent** and sign in with a ChatGPT or GitHub Copilot plan, or add an API key for a model provider.
 
-```bash
-TOTA_LIVE_REPO=/path/to/clone cargo test --test e2e live_github -- --ignored   # opens a draft PR there; close it yourself
-cargo test --test e2e live_slack -- --ignored --nocapture                      # reads with the tokens saved in Tota; never posts
-cargo test --test e2e live_catalog -- --ignored --nocapture                    # checks each integration still offers sign-in
-```
+## Docs
 
-The macOS build is signed ad hoc, not notarized. On another Mac, allow it once under System Settings, Privacy & Security. To distribute it, set `APPLE_SIGNING_IDENTITY` and notarization credentials for a Developer ID ([guide](https://v2.tauri.app/distribute/sign/macos/)).
-
-Set `TOTA_HOME` to keep development data out of `~/.tota`.
-
-| Path | Purpose |
-| --- | --- |
-| `src-tauri/src/engine.rs` | Owns tasks: pi processes, approvals, limits, apply and publish |
-| `src-tauri/src/git.rs` | Worktrees, diffs, commits |
-| `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
-| `src-tauri/src/routines.rs`, `integrations.rs` | Triggers; Slack, Linear and GitHub |
-| `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |
-| `src/lib/useTota.ts` | UI state, mirrored from engine events |
-
-### Demo Slack and Linear data
-
-`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Start the app with `TOTA_EMULATOR=http://127.0.0.1:8000 bun run tauri:dev` to use it. Release builds ignore this.
+- [How it works](docs/how-it-works.md): tasks, reviews, the inbox and routines
+- [Integrations](docs/integrations.md): Sentry, Linear, Slack, Grafana and any MCP server
+- [Safety](docs/safety.md): the sandbox, approvals and their limits
+- [Development](docs/development.md): running, testing and finding your way around the code
