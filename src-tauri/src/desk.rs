@@ -236,8 +236,8 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     if run.is_some_and(Run::active) {
         return false;
     }
-    // It may have read a newer commit than the one it was started for.
-    let read = run.and_then(|r| r.reviewed_sha.as_ref()) == Some(&f.head);
+    // It may have read a newer commit than the one it was started for. That counts once it has reported.
+    let read = run.filter(|r| r.report.is_some()).and_then(|r| r.reviewed_sha.as_ref()) == Some(&f.head);
     let new_commit = !read && before.is_some_and(|b| b.head != f.head);
     match f.item.kind.as_str() {
         "review" => new_commit || (before.is_none() && run.is_none()),
@@ -785,7 +785,9 @@ mod tests {
         // It started for "a", and "b" landed before it read the changes.
         let f = found("review", "pass", "b");
         let started = |head: &str| Some(Started { at: 1, head: head.into() });
-        let run = |read: &str| [task("done", json!({ "deskKey": f.item.key, "reviewedSha": read }))];
+        let run = |read: &str| [task("done", json!({ "deskKey": f.item.key, "reviewedSha": read, "report": { "verdict": "approve" } }))];
+        let stopped = [task("done", json!({ "deskKey": f.item.key, "reviewedSha": "b" }))];
+        assert!(is_due(&f, &stopped, started("a").as_ref()), "it was stopped before it said anything about b");
         assert!(!is_due(&f, &run("b"), started("a").as_ref()));
         assert!(is_due(&f, &run("a"), started("a").as_ref()));
         // GitHub's answers can lag behind each other, which must not start it over and over.
