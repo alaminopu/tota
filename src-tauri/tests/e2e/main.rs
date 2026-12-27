@@ -204,6 +204,21 @@ fn script(messages: &[Value]) -> Value {
         "SLEEP" => vec![call("bash", json!({ "command": prompt.to_lowercase() })), say("Woke up.")],
         "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
         "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
+        "BASH_MORE" => vec![call("bash", json!({ "command": "echo one" })), call("bash", json!({ "command": "echo two" })), call("bash", json!({ "command": "sudo true" })), say("Ran them.")],
+        "NO_ASK_LATE" => vec![
+            call("write", json!({ "path": ".env", "content": "A=1" })),
+            call("bash", json!({ "command": "sleep 2" })),
+            call("write", json!({ "path": ".env.local", "content": "A=1" })),
+            call("bash", json!({ "command": "sudo true" })),
+            say("Tried."),
+        ],
+        "NO_ASK" => vec![
+            call("write", json!({ "path": ".env", "content": "A=1" })),
+            call("bash", json!({ "command": "echo B=2 >> .env" })),
+            call("bash", json!({ "command": "mkdir -p build && rm -rf build" })),
+            call("bash", json!({ "command": "rm -rf build; sudo true" })),
+            say("Tried."),
+        ],
         "BASH" => vec![call("bash", json!({ "command": "echo hi" })), say("Ran it.")],
         "LOOP_ASK" => (0..5).map(|i| call("read", json!({ "path": format!("f{i}") }))).chain([call("read", json!({ "path": "a" })), call("ask_user", json!({ "question": "Tabs?" })), say("Ok.")]).collect(),
         "LOOP" => (0..20).map(|i| call("read", json!({ "path": format!("f{i}") }))).collect(),
@@ -501,6 +516,83 @@ async fn plan_gate_blocks_edits_until_approved() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_running_task_can_be_told_to_stop_asking() {
+    let Some(t) = setup("no-ask") else { return };
+    let id = t.start("NO_ASK", "code").await;
+    let r = t.until(&id, "path", |r| !r.gates.is_empty()).await;
+    assert!(r.gates[0].kind == "path" && r.gates[0].payload["auto"] == true, "{r:#?}");
+    // It answers what the task waits for, and what comes after.
+    t.engine.set_access(&id, false, true).await.unwrap();
+    if !cfg!(target_os = "macos") {
+        // Without a sandbox nothing keeps a deletion inside the copy.
+        t.gate(&id, "command", json!({ "approved": true })).await;
+    }
+    // One harmless part does not excuse the other.
+    let r = t.until(&id, "sudo", |r| r.gates.iter().any(|g| g.payload["command"] == "rm -rf build; sudo true")).await;
+    assert_eq!((&r.gates[0].payload["auto"], &r.gates[0].payload["reason"]), (&json!(false), &json!("Runs with administrator rights")));
+    t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
+    let r = t.done(&id).await;
+    assert_eq!(std::fs::read_to_string(Path::new(r.worktree.as_ref().unwrap()).join(".env")).unwrap().replace("\r\n", "\n").replace('\n', ""), "A=1B=2");
+    // And the next message keeps to it, until it is turned off again.
+    t.engine.send(&id, "NO_ASK").unwrap();
+    let r = t.until(&id, "a command", |r| !r.gates.is_empty()).await;
+    assert_eq!(r.gates[0].kind, "command", "{r:#?}");
+    t.engine.stop(&id);
+    t.done(&id).await;
+    t.engine.set_access(&id, false, false).await.unwrap();
+    t.engine.send(&id, "NO_ASK").unwrap();
+    let r = t.until(&id, "path", |r| !r.gates.is_empty()).await;
+    assert_eq!(r.gates[0].kind, "path");
+    t.engine.stop(&id);
+    t.done(&id).await;
+
+    // From Autopilot back to Edit, it asks at once: nothing of Autopilot stays behind.
+    let id = t.start_with("NO_ASK_LATE", "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
+    t.until(&id, "the first write", |r| tool(r, "write").iter().any(|m| m.output.is_some())).await;
+    t.engine.set_access(&id, false, false).await.unwrap();
+    let r = t.until(&id, "a sensitive file", |r| !r.gates.is_empty()).await;
+    assert_eq!((r.gates[0].kind.as_str(), &r.gates[0].payload["path"]), ("path", &json!(".env.local")), "{r:#?}");
+    t.gate(&id, "path", json!({ "approved": false })).await;
+    let r = t.until(&id, "sudo", |r| !r.gates.is_empty()).await;
+    assert_eq!(r.gates[0].payload["command"], "sudo true");
+    t.gate(&id, "command", json!({ "approved": false })).await;
+    t.done(&id).await;
+
+    // Autopilot halfway approves the plan it waits for too.
+    let id = t.start_with("PLAN it", "code", |r| r.plan_first = true).await;
+    t.until(&id, "plan", |r| !r.gates.is_empty()).await;
+    t.engine.set_access(&id, true, true).await.unwrap();
+    let r = t.done(&id).await;
+    assert!(Path::new(r.worktree.as_ref().unwrap()).join("late.txt").exists(), "{r:#?}");
+
+    // A task that only reads has nothing to choose.
+    let id = t.start("LOOP_ASK", "ask").await;
+    assert!(t.engine.set_access(&id, false, true).await.unwrap_err().contains("read-only"));
+    t.engine.stop(&id);
+    t.done(&id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn allowing_a_kind_of_command_lasts_for_the_whole_task() {
+    let Some(t) = setup("allow-kind") else { return };
+    let id = t.start_with("BASH_MORE", "code", |r| r.untrusted = true).await;
+    let yes = json!({ "approved": true, "remember": true });
+    for turn in 0..2 {
+        if turn == 0 {
+            t.gate(&id, "command", yes.clone()).await;
+        }
+        // The other ordinary commands don't ask, and the risky one still does.
+        let r = t.until(&id, "sudo", |r| !r.gates.is_empty()).await;
+        assert_eq!((&r.gates[0].payload["command"], &r.gates[0].payload["kinds"]), (&json!("sudo true"), &json!(["cmd:sudo true"])), "{r:#?}");
+        t.gate(&id, "command", json!({ "approved": false })).await;
+        t.done(&id).await;
+        if turn == 0 {
+            t.engine.send(&id, "BASH_MORE").unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn risky_actions_need_approval_and_publishing_is_blocked() {
     let Some(t) = setup("risk") else { return };
     let id = t.start("RISK it", "code").await;
@@ -619,12 +711,12 @@ async fn autopilot_carries_a_task_to_merge() {
         c.daily_cap_usd = usd;
         t.engine.save_config(c).unwrap();
     };
-    t.engine.set_autopilot(&id, true).await.unwrap();
+    t.engine.set_access(&id, true, false).await.unwrap();
     cap(0.01);
     let r = poll(&id, &|r| !r.autopilot).await;
     assert!(r.messages.last().unwrap().text.contains("spending limit"), "{r:#?}");
     cap(0.0);
-    t.engine.set_autopilot(&id, true).await.unwrap();
+    t.engine.set_access(&id, true, false).await.unwrap();
     poll(&id, &|r| r.auto_rounds == 1).await;
     let sha = settled(&id, Some(sha)).await.published_sha.unwrap();
 
@@ -649,7 +741,7 @@ async fn autopilot_carries_a_task_to_merge() {
     t.until(&id, "plan", |r| !r.gates.is_empty()).await;
     t.engine.stop(&id);
     t.done(&id).await;
-    t.engine.set_autopilot(&id, true).await.unwrap();
+    t.engine.set_access(&id, true, false).await.unwrap();
     assert!(!t.engine.get_run(&id).unwrap().plan_first);
 
     // At the step limit it hands back, with the choice to go on.
@@ -662,9 +754,10 @@ async fn autopilot_carries_a_task_to_merge() {
     t.engine.stop(&id);
     t.done(&id).await;
 
-    // Once you let it go on you are there, so it asks you again.
-    let id = t.start_with("LOOP_ASK", "code", auto).await;
+    // Once you let it go on you are there, so it asks you again, also when it was told not to.
+    let id = t.start_with("LOOP_ASK", "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
     t.gate(&id, "steps", json!({ "approved": true })).await;
+    assert!(!t.engine.get_run(&id).unwrap().no_ask);
     t.gate(&id, "question", json!({ "answer": "Yes" })).await;
     t.done(&id).await;
 }

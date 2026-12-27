@@ -58,6 +58,8 @@ pub struct StartRequest {
     pub can_edit: Option<bool>,
     /// Work without stopping for approvals, then open and look after the pull request.
     pub autopilot: bool,
+    /// Don't ask about what stays inside its copy.
+    pub no_ask: bool,
     pub source: Option<Source>,
     #[serde(skip)]
     pub untrusted: bool,
@@ -384,6 +386,8 @@ impl Engine {
             model,
             plan_first: req.plan_first && edits && !req.autopilot,
             autopilot: req.autopilot && edits,
+            no_ask: req.no_ask && edits,
+            allowed: vec![],
             auto_rounds: 0,
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
@@ -498,20 +502,29 @@ impl Engine {
         Ok(())
     }
 
-    /// Turn Autopilot on or off for a task that already edits. It applies from the next message on.
-    pub async fn set_autopilot(&self, id: &str, on: bool) -> Result<(), String> {
-        let _held = self.reserve_soon(id).await?;
+    /// How far a task that already edits goes by itself, also while it works. What it waits
+    /// for now is answered the same way.
+    pub async fn set_access(&self, id: &str, autopilot: bool, no_ask: bool) -> Result<(), String> {
+        let _held = if self.get_run(id)?.active() { None } else { Some(self.reserve_soon(id).await?) };
         if !self.get_run(id)?.edits() {
             return Err("This task is read-only.".into());
         }
         self.update(id, |r| {
-            r.autopilot = on;
-            r.auto_rounds = 0;
-            r.auto_sha = None;
-            if on {
-                r.plan_first = false;
+            if r.autopilot != autopilot {
+                r.auto_rounds = 0;
+                r.auto_sha = None;
             }
+            r.autopilot = autopilot;
+            r.no_ask = no_ask;
+            r.plan_first &= !autopilot;
         });
+        let r = self.get_run(id)?;
+        for g in &r.gates {
+            if let Some(answer) = settled(&r, g) {
+                // The task may have moved on by itself.
+                let _ = self.answer(id, &g.id, answer);
+            }
+        }
         Ok(())
     }
 
@@ -940,7 +953,7 @@ impl Engine {
                 "sensitive": cfg.sensitive_paths,
                 "gateSensitive": cfg.plan_gate_sensitive,
                 "planFirst": r.plan_first,
-                "autopilot": r.autopilot || r.sets_up,
+                "allowed": r.allowed,
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
                 "credentials": credentials(&self.paths),
@@ -1262,6 +1275,11 @@ impl Engine {
             if gate.kind == "plan" && response["approved"] == true {
                 r.plan_first = false;
             }
+            if response["approved"] == true && response["remember"] == true {
+                // Its next message starts a new worker, which has to know too.
+                let kinds = gate.payload["kinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from));
+                r.allowed.extend(kinds);
+            }
             if r.gates.is_empty() && r.status == Status::Waiting {
                 r.status = Status::Queued;
             }
@@ -1551,7 +1569,8 @@ impl Engine {
     /// Autopilot stops here and the user takes over.
     fn hand_back(&self, id: &str, why: &str) {
         self.audit("autopilot_stopped", why, Some(id));
-        self.update(id, |r| r.autopilot = false);
+        // The user is here now, so everything is asked again.
+        self.update(id, |r| (r.autopilot, r.no_ask) = (false, false));
         self.say(id, "info", format!("Autopilot is off for this task. {why}"));
         self.notify(id, "Needs you");
     }
@@ -1931,6 +1950,18 @@ impl Worker<'_> {
             let no = json!({ "approved": false, "feedback": "Nobody is watching. Find another way, or leave it out and say so." });
             return Flow::Reply(json!({ "type": "extension_ui_response", "id": gate.id, "value": no.to_string() }));
         }
+        if let Some((r, answer)) = self.engine.get_run(self.id).ok().and_then(|r| settled(&r, &gate).map(|a| (r, a))) {
+            let action = match gate.kind.as_str() {
+                "command" => Some(("command", &gate.payload["command"])),
+                "path" => Some(("sensitive_path", &gate.payload["path"])),
+                _ => None,
+            };
+            if let Some((action, what)) = action {
+                let word = if answer["approved"] == true { "Allowed" } else { "Refused" };
+                self.engine.audit(action, &format!("{word} without asking: {}", what.as_str().unwrap_or("")), Some(&r.id));
+            }
+            return Flow::Reply(json!({ "type": "extension_ui_response", "id": gate.id, "value": answer.to_string() }));
+        }
         let title = match gate.kind.as_str() {
             "plan" => "Plan ready for approval",
             "question" => "Tota has a question",
@@ -1948,6 +1979,30 @@ impl Worker<'_> {
             self.engine.notify(self.id, title);
         }
         Flow::Continue
+    }
+}
+
+/// The answer to a request that the user, by the access the task has now, does not want to see.
+fn settled(r: &Run, gate: &Gate) -> Option<Value> {
+    let p = &gate.payload;
+    if p["native"] == true {
+        return None;
+    }
+    let alone = r.autopilot || r.sets_up;
+    let yes = || Some(json!({ "approved": true }));
+    match gate.kind.as_str() {
+        "command" | "path" if r.no_ask && p["auto"] == true => yes(),
+        _ if !alone => None,
+        "command" if p["risky"] == true => {
+            let why = p["reason"].as_str().unwrap_or("").to_lowercase();
+            Some(json!({ "approved": false, "refused": format!("Not allowed while nobody is watching: {why}. Find another way, or leave it out and say so.") }))
+        }
+        // Others wrote some of what this task goes by.
+        "command" if p["outside"] == true => None,
+        // The edit stays in the copy, and Tota stops before publishing it.
+        "command" | "path" | "plan" => yes(),
+        "question" => Some(json!({})),
+        _ => None,
     }
 }
 

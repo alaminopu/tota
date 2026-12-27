@@ -3,6 +3,7 @@ import { Check, CheckCheck, CircleHelp, ClipboardList, FileWarning, Gauge, Penci
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { canEdit } from '../lib/format';
 import { languageOf } from '../lib/highlight';
 import { Code } from './Code';
 import Logo from './Logo';
@@ -23,6 +24,19 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
 
   const noteField = (placeholder: string) => (
     <input className="field" placeholder={placeholder} value={note} onChange={(e) => setNote(e.target.value)} />
+  );
+  /** What this task may do without asking from now on. */
+  const kinds: string[] = Array.isArray(p.kinds) ? p.kinds : [];
+  const always = p.auto && canEdit(run) ? (
+    <button className="btn" disabled={busy} title="Edits and runs commands without asking. It still asks before anything reaches beyond its copy." onClick={() => void tota.attempt(() => api.setAccess(run.id, run.autopilot ? 'auto' : 'free'))}>
+      <CheckCheck size={14} className="ink-sage" />
+      Don’t ask again
+    </button>
+  ) : (
+    <button className="btn" disabled={busy} title={kinds.length ? `Won’t ask again in this task: ${kinds.map((k) => k.replace(/^(cmd|path|look):/, '')).join(', ')}` : undefined} onClick={() => void answer({ approved: true, remember: true })}>
+      <CheckCheck size={14} className="ink-sage" />
+      {kinds.some((k) => /^(cmd|look):/.test(k)) ? 'Allow for this task' : 'Allow all like this'}
+    </button>
   );
   const buttons = (yes: string, no: string, extra?: React.ReactNode) => (
     <div className="gate-actions">
@@ -115,10 +129,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
         {buttons(
           'Allow once',
           'Decline',
-          <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
-            <CheckCheck size={14} className="ink-sage" />
-            Allow for this task
-          </button>,
+          always,
         )}
       </Shell>
     );
@@ -152,10 +163,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
         {buttons(
           'Allow once',
           'Decline',
-          <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
-            <CheckCheck size={14} className="ink-sage" />
-            Allow for this file
-          </button>,
+          always,
         )}
       </Shell>
     );

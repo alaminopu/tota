@@ -17,7 +17,7 @@ export const api = {
   saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
-  send: (id: string, text: string, edits?: { allowEdits: boolean; planFirst: boolean; autopilot: boolean; includeUncommitted: boolean }) => invoke<void>('send_message', { id, text, ...edits }),
+  send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }) => invoke<void>('send_message', { id, text, edits }),
   stop: (id: string) => invoke<void>('stop_run', { id }),
   answer: (id: string, gate: string, response: unknown) =>
     invoke<void>('answer_gate', { id, gate, response }),
@@ -43,7 +43,8 @@ export const api = {
   markSeen: (ids: string[]) => invoke<void>('mark_seen', { ids }),
   archive: (ids: string[], on: boolean) => invoke<void>('archive_runs', { ids, on }),
   remove: (id: string) => invoke<void>('delete_run', { id }),
-  setAutopilot: (id: string, on: boolean) => invoke<void>('set_autopilot', { id, on }),
+  /** How far a task that edits goes by itself. It may be working. */
+  setAccess: (id: string, access: 'edit' | 'free' | 'auto') => invoke<void>('set_access', { id, autopilot: access === 'auto', noAsk: access !== 'edit' }),
   refreshPrs: () => invoke<void>('refresh_prs'),
   open: (id: string, target: 'editor' | 'terminal' | 'folder', path?: string, line?: number | null) =>
     invoke<void>('open_run', { id, target, path, line }),

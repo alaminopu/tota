@@ -527,6 +527,12 @@ pub struct Run {
     /// Works without approvals, then opens and looks after the pull request.
     #[serde(default)]
     pub autopilot: bool,
+    /// The user does not want to be asked about what stays inside its copy.
+    #[serde(default)]
+    pub no_ask: bool,
+    /// What the user allowed for the whole task, by the kinds the extension gave.
+    #[serde(default)]
+    pub allowed: Vec<String>,
     /// Attempts to fix failing checks since the user's last message, and the
     /// commit the last one was for.
     #[serde(default)]

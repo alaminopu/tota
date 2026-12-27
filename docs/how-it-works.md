@@ -9,7 +9,7 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 You can run tasks in several projects at once. The sidebar lists your projects and what is waiting in each.
 
-Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit** or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits always works in its own copy.
+Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. A task that edits always works in its own copy.
 
 ## Projects
 
@@ -74,7 +74,7 @@ It stops and hands the task back when:
 - the task reaches its step limit or your daily spending limit
 - someone else pushed a commit to the pull request and its checks fail
 
-Risky commands, such as `sudo` or sending data to another server, are refused. Changes in connected services still ask you. Tasks a routine starts from a Slack message, issue or pull request still ask before each command, because other people wrote that text.
+Risky commands, such as `sudo` or sending data to another server, are refused. Changes in connected services still ask you. Tasks a routine starts from a Slack message, issue or pull request still ask before each command, because other people wrote that text, unless you choose **Don't ask** or Autopilot in the task itself.
 
 On your own failing pull requests, Tota starts from the newest commit of the branch and adds one commit with the fix. It never overwrites: if someone pushed meanwhile, its fix is not pushed. Then it watches the checks as above. It does not merge a pull request you opened. If the branch is in a fork, it explains the failure instead.
 
