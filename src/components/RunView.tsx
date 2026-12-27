@@ -9,7 +9,7 @@ import { api, errorText } from '../lib/api';
 import { baseName, isActive, modeName, money, plural } from '../lib/format';
 import Diff from './Diff';
 import GateCard from './GateCard';
-import { Empty, Md, Menu, openLink, StatusTag, type MenuItem } from './ui';
+import { Elapsed, Empty, Md, Menu, openLink, StatusTag, useMarker, type MenuItem } from './ui';
 
 type Tab = 'chat' | 'changes';
 
@@ -27,6 +27,7 @@ export default function RunView({
   onSettings: () => void;
 }) {
   const messages = useMessages(run.id);
+  const tabs = useMarker<HTMLDivElement>();
   const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : 'chat');
   const active = isActive(run.status);
   const hasTree = run.mode === 'code' && !!run.worktree;
@@ -105,7 +106,7 @@ export default function RunView({
       </header>
 
       {run.mode === 'code' && (
-        <div className="tabs" role="tablist">
+        <div className="tabs" role="tablist" ref={tabs}>
           <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
             Conversation
           </button>
@@ -118,6 +119,7 @@ export default function RunView({
 
       {run.pr && <PrBar run={run} tota={tota} />}
 
+      <div key={tab} className="tab-body">
       {tab === 'changes' && run.mode === 'code' ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} />
       ) : (
@@ -141,6 +143,7 @@ export default function RunView({
           )}
         </>
       )}
+      </div>
     </section>
   );
 }
@@ -203,6 +206,9 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
     return out;
   }, [messages]);
 
+  // Counted from your last message or decision, not from any earlier turn.
+  const since = [...messages].reverse().find((m) => m.role === 'user' || DECISION.test(m.text))?.at ?? run.createdAt;
+
   return (
     <div className="transcript">
       {blocks.map((b, i) =>
@@ -214,8 +220,17 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
       )}
       {(run.status === 'running' || run.status === 'queued') && (
         <div className="working">
-          <span className="spinner" />
-          {run.status === 'queued' ? 'Waiting for another task to finish' : 'Working'}
+          <span className="pulse" />
+          {run.status === 'queued' ? (
+            'Waiting for another task to finish'
+          ) : (
+            <>
+              <span className="shimmer">Working</span>
+              <span className="elapsed">
+                <Elapsed from={since} />
+              </span>
+            </>
+          )}
         </div>
       )}
       <div ref={end} className="transcript-end" />
@@ -223,10 +238,27 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
   );
 }
 
+/** Notes the engine writes when you answer something. */
+const DECISION = /^(Approved|Declined)\b|^You (approved|asked for|answered|let|stopped)\b/;
+
+function Note({ text }: { text: string }) {
+  const hit = DECISION.exec(text);
+  if (!hit) return <div className="info">{text}</div>;
+  const no = /Declined|asked for|stopped/.test(hit[0]);
+  const [first, ...rest] = text.split('\n');
+  return (
+    <div className="decided">
+      <span className={no ? 'decided-mark no' : 'decided-mark'}>{no ? <X size={11} /> : <Check size={11} />}</span>
+      <span className="decided-text" title={first}>{first}</span>
+      {rest.length > 0 && <div className="decided-note">{rest.join('\n')}</div>}
+    </div>
+  );
+}
+
 const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSettings: () => void }) {
   if (m.role === 'user') return <div className="bubble-user">{m.text}</div>;
   if (m.role === 'assistant') return <Md text={m.text} />;
-  if (m.role === 'info') return <div className="info">{m.text}</div>;
+  if (m.role === 'info') return <Note text={m.text} />;
   const setup = /api key|auth|credential|not installed|401|403|model|spending limit/i.test(m.text);
   return (
     <div className="error-box">
@@ -246,6 +278,11 @@ const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSet
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
   git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes',
+};
+
+const DOING: Record<string, string> = {
+  read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
+  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes',
 };
 
 function Tools({ tools, live }: { tools: Message[]; live: boolean }) {
@@ -275,9 +312,9 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
     <div className="tool">
       <button className="tool-line" disabled={!canOpen} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={`tool-dot ${t.ok === undefined ? 'live' : t.ok ? 'ok' : 'bad'}`}>
-          {t.ok === undefined ? <span className="spinner" /> : t.ok ? <Check size={12} /> : <X size={12} />}
+          {t.ok === undefined ? <span className="pulse" /> : t.ok ? <Check size={11} /> : <X size={11} />}
         </span>
-        <span>{VERBS[t.tool ?? ''] ?? t.tool}</span>
+        <span className={t.ok === undefined ? 'shimmer' : undefined}>{(t.ok === undefined ? DOING : VERBS)[t.tool ?? ''] ?? t.tool}</span>
         <span className="tool-arg">{t.text.split('\n')[0]}</span>
       </button>
       {open && <pre className="tool-out">{[t.text.includes('\n') || t.text.length > 90 ? t.text : '', t.output].filter(Boolean).join('\n\n')}</pre>}
@@ -546,7 +583,10 @@ function ReviewActions({
   if (editing !== null) {
     return (
       <div className="gate">
-        <div className="gate-title">Post to {pr!.label} as a comment review</div>
+        <div className="gate-head">
+          <div className="gate-title">Post to {pr!.label} as a comment review</div>
+        </div>
+        <div className="gate-body">
         <textarea className="field" rows={12} value={editing} onChange={(e) => setEditing(e.target.value)} />
         <div className="gate-actions">
           <button className="btn" onClick={() => setEditing(null)}>
@@ -563,6 +603,7 @@ function ReviewActions({
           >
             Post review
           </button>
+        </div>
         </div>
       </div>
     );

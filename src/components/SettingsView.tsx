@@ -3,7 +3,7 @@ import { Check, X } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, money } from '../lib/format';
-import { openLink, SavedInput, Setting, Toggle } from './ui';
+import { openLink, SavedInput, Setting, Toggle, useMarker } from './ui';
 
 export type SettingsTab = 'agent' | 'workspace' | 'limits' | 'slack' | 'linear' | 'github';
 const TABS: [SettingsTab, string][] = [
@@ -16,12 +16,13 @@ const TABS: [SettingsTab, string][] = [
 ];
 
 export default function SettingsView({ tota, tab, onTab }: { tota: Tota; tab: SettingsTab; onTab: (t: SettingsTab) => void }) {
+  const tabs = useMarker<HTMLDivElement>();
   return (
     <section className="settings">
       <header className="page-head">
         <h1>Settings</h1>
       </header>
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" ref={tabs}>
         {TABS.map(([id, name]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
             {name}

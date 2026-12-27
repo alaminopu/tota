@@ -3,6 +3,7 @@ import type { Activity } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { money, plural } from '../lib/format';
+import SpendChart from './SpendChart';
 import { RunRow } from './Today';
 import { Empty } from './ui';
 
@@ -41,6 +42,7 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
         </div>
         <input className="field search" type="search" placeholder="Search tasks" aria-label="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} />
       </header>
+      {data && !q && <SpendChart spend={data.spend} />}
       <div className="group">
         <h2>All tasks</h2>
         {found.length === 0 && <Empty title={runs.length ? 'No tasks match' : 'No tasks yet'} />}

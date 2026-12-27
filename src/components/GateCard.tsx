@@ -34,8 +34,9 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   );
 
   if (gate.kind === 'plan') {
+    const steps = String(p.plan ?? '').match(/^\d+[.)] /gm)?.length ?? 0;
     return (
-      <Shell icon={<ClipboardList size={16} />} title="Approve this plan?">
+      <Shell icon={<ClipboardList size={16} />} title="Approve this plan?" sub={steps > 1 ? `${steps} steps` : undefined}>
         <div className="gate-doc">
           <Md text={String(p.plan ?? '')} />
         </div>
@@ -200,13 +201,11 @@ function Shell({
   return (
     <div className="gate">
       <div className="gate-head">
-        {icon}
-        <div>
-          <div className="gate-title">{title}</div>
-          {sub && <div className="gate-sub">{sub}</div>}
-        </div>
+        <span className="gate-icon">{icon}</span>
+        <div className="gate-title">{title}</div>
+        {sub && <div className="gate-sub">{sub}</div>}
       </div>
-      {children}
+      <div className="gate-body">{children}</div>
     </div>
   );
 }

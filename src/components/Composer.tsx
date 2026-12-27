@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, Folder, GitBranch } from 'lucide-react';
 import type { Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { isActive, plural } from '../lib/format';
+import { baseName, isActive, plural } from '../lib/format';
+import { useMarker } from './ui';
 
 const HINTS: Record<Mode, string> = {
   code: 'Describe a change to make…',
@@ -34,6 +35,8 @@ export default function Composer({
   const setText = (v: string) => setDrafts((d) => ({ ...d, [key]: v }));
   const ws = tota.workspace;
   const closed = run?.outcome === 'discarded';
+  const modes = useMarker<HTMLDivElement>();
+  const branch = run ? run.branch : ws?.isGit && ws.branch;
 
   useEffect(() => {
     const el = inputRef.current;
@@ -68,55 +71,65 @@ export default function Composer({
 
   if (closed) return null;
   return (
-    <div className="composer">
-      <textarea
-        ref={inputRef}
-        rows={1}
-        value={text}
-        disabled={!ws?.exists}
-        aria-label={run ? 'Reply to this task' : 'New task'}
-        placeholder={
-          run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : HINTS[mode]
-        }
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
-      />
-      <div className="composer-bar">
-        {!run && (
-          <>
-            <div className="segmented" role="radiogroup" aria-label="Task type">
-              {(['code', 'review', 'ask'] as Mode[]).map((m) => (
-                <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}>
-                  {m[0].toUpperCase() + m.slice(1)}
-                </button>
-              ))}
-            </div>
-            {mode === 'code' ? (
-              <>
+    <div className="shelf">
+      <div className="composer">
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={text}
+          disabled={!ws?.exists}
+          aria-label={run ? 'Reply to this task' : 'New task'}
+          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : HINTS[mode]}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        />
+        <div className="composer-bar">
+          {!run && (
+            <>
+              <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes}>
+                {(['code', 'review', 'ask'] as Mode[]).map((m) => (
+                  <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}>
+                    {m[0].toUpperCase() + m.slice(1)}
+                  </button>
+                ))}
+              </div>
+              {mode === 'code' ? (
                 <label className="check" title="The agent investigates, then waits for you to approve its plan">
                   <input type="checkbox" checked={planFirst} onChange={(e) => setPlanFirst(e.target.checked)} />
                   Plan first
                 </label>
-                {!!ws?.changedFiles && (
-                  <label className="check" title="Otherwise the task starts from your last commit">
-                    <input type="checkbox" checked={withLocal} onChange={(e) => setWithLocal(e.target.checked)} />
-                    Include {plural(ws.changedFiles, 'uncommitted file')}
-                  </label>
-                )}
-              </>
-            ) : (
-              <span className="composer-note">Read-only</span>
-            )}
-          </>
+              ) : (
+                <span className="composer-note">Read-only</span>
+              )}
+            </>
+          )}
+          <button className="send" aria-label="Send" disabled={!text.trim() || busy || !ws?.exists} onClick={() => void submit()}>
+            <ArrowUp size={16} strokeWidth={2.4} />
+          </button>
+        </div>
+      </div>
+      <div className="shelf-foot">
+        <span className="shelf-item">
+          <Folder size={12} />
+          {run ? baseName(run.workspace) : ws?.name}
+        </span>
+        {branch && (
+          <span className="shelf-item shelf-branch">
+            <GitBranch size={12} />
+            {!run && mode === 'code' ? `new branch from ${branch}` : branch}
+          </span>
         )}
-        <button className="send" aria-label="Send" disabled={!text.trim() || busy || !ws?.exists} onClick={() => void submit()}>
-          <ArrowUp size={16} strokeWidth={2.4} />
-        </button>
+        {!run && mode === 'code' && !!ws?.changedFiles && (
+          <label className="check" title="Otherwise the task starts from your last commit">
+            <input type="checkbox" checked={withLocal} onChange={(e) => setWithLocal(e.target.checked)} />
+            Include {plural(ws.changedFiles, 'uncommitted file')}
+          </label>
+        )}
       </div>
     </div>
   );
