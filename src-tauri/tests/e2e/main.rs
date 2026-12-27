@@ -285,6 +285,8 @@ async fn serve(mut s: tokio::net::TcpStream) {
         r
     } else if let Some(v) = proposals::service(&path, &body) {
         (200, "application/json", v.to_string())
+    } else if let Some(r) = day::calendar(&path) {
+        r
     } else if path.contains("/slack/api/") {
         let v = if path.contains("conversations.list") {
             json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })

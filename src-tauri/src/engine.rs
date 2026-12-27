@@ -98,6 +98,7 @@ pub struct Engine {
     io: Mutex<()>,
     pub slack_names: Mutex<HashMap<String, String>>,
     pub(crate) desk: crate::desk::State,
+    pub calendar: crate::day::Calendar,
 }
 
 enum Owner {
@@ -155,6 +156,7 @@ impl Engine {
             io: Mutex::new(()),
             slack_names: Default::default(),
             desk: crate::desk::State::load(&paths),
+            calendar: Default::default(),
             emit,
             paths,
         })
@@ -259,7 +261,14 @@ impl Engine {
     }
 
     pub fn list_runs(&self) -> Vec<Run> {
-        let mut v: Vec<Run> = self.runs.lock().unwrap().values_mut().map(Run::summary).collect();
+        self.runs_where(|_| true)
+    }
+
+    /// Like `list_runs`, for the ones that fit. The test sees each run with its messages.
+    pub fn runs_where(&self, fits: impl Fn(&Run) -> bool) -> Vec<Run> {
+        let mut runs = self.runs.lock().unwrap();
+        let mut v: Vec<Run> = runs.values_mut().filter(|r| fits(r)).map(Run::summary).collect();
+        drop(runs);
         v.sort_by_key(|r| std::cmp::Reverse(r.created_at));
         v
     }

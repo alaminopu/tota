@@ -46,6 +46,7 @@ export default function Schedule({
         </div>
       ) : (
         <>
+          {!events && <p className="schedule-none schedule-wait">Loading…</p>}
           {allDay.map((e) => (
             <div key={e.id} className="all-day" title={e.title}>{e.title}</div>
           ))}
