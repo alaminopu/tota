@@ -2,6 +2,7 @@ pub mod day;
 pub mod desk;
 pub mod engine;
 pub mod git;
+pub mod howto;
 pub mod integrations;
 #[cfg(windows)]
 mod job;
@@ -31,6 +32,7 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
     Ok(json!({
         "config": e.config(),
         "routines": e.routines(),
+        "howto": howto::all(&e),
         "runs": e.list_runs(),
         "paused": e.paused(),
         "spentToday": e.spent_today(),
@@ -50,6 +52,11 @@ fn secret_state(e: &Engine) -> Value {
 async fn save_config(e: Eng<'_>, config: Config) -> Res<Config> {
     e.save_config(config)?;
     Ok(e.config())
+}
+
+#[tauri::command]
+async fn save_howto(e: Eng<'_>, workspace: String, howto: howto::HowTo) -> Res<()> {
+    howto::set(&e, &workspace, howto)
 }
 
 #[tauri::command]
@@ -476,7 +483,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, save_config, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            boot, save_config, save_howto, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
             discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,

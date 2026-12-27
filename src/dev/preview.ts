@@ -130,6 +130,7 @@ const boot: Boot = {
     maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
+  howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
   runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
@@ -199,6 +200,7 @@ mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
       case 'boot': return structuredClone(boot);
+      case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...args.howto, runId: null, at: Date.now() }) });
       case 'save_config': return structuredClone(Object.assign(boot.config, args.config));
       case 'inspect_workspace': {
         // Like the engine: a folder inside a repository opens the repository.

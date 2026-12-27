@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Cpu } from 'lucide-react';
-import type { Access, ProjectConfig, Workspace } from '../lib/types';
+import { Cpu, Search } from 'lucide-react';
+import type { Access, HowTo, ProjectConfig, Workspace } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVELS } from '../lib/desk';
+import { isActive, timeAgo } from '../lib/format';
 import { retie, tied, type Tie } from '../lib/projects';
 import { Levels, ROWS } from './Automation';
 import { ACCESS } from './Composer';
@@ -11,7 +12,7 @@ import Picker from './Picker';
 import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
 
 /** What is true for this project only. Anything not chosen here follows the general settings. */
-export default function ProjectSettings({ tota, ws, onAutomation, onRemove }: { tota: Tota; ws: Workspace; onAutomation: () => void; onRemove: () => void }) {
+export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemove }: { tota: Tota; ws: Workspace; onOpen: (run: string) => void; onAutomation: () => void; onRemove: () => void }) {
   const c = tota.config!;
   const own: ProjectConfig = c.workspaces[ws.path] ?? { setupCommand: '' };
   const set = (change: Partial<ProjectConfig>) =>
@@ -117,6 +118,8 @@ export default function ProjectSettings({ tota, ws, onAutomation, onRemove }: { 
         </Setting>
       </div>
 
+      <Running tota={tota} ws={ws} setup={own.setupCommand} onSetup={(setupCommand) => void set({ setupCommand })} onOpen={onOpen} />
+
       <h2>Rules for tasks here</h2>
       <Rules tota={tota} workspace={ws.path} />
       <AgentsMd key={ws.path} tota={tota} ws={ws} />
@@ -130,6 +133,73 @@ export default function ProjectSettings({ tota, ws, onAutomation, onRemove }: { 
         </Setting>
       </div>
     </div>
+  );
+}
+
+const FIELDS: { key: 'setup' | 'check' | 'run' | 'url' | 'notes'; title: string; help?: string; hint: string }[] = [
+  { key: 'setup', title: 'Install', hint: 'bun install' },
+  { key: 'check', title: 'Check', help: 'Tests or a build, to see that a change works.', hint: 'bun run test' },
+  { key: 'run', title: 'Start the app', help: '$PORT is a free port, so it never clashes with your own copy.', hint: 'bun run dev --port $PORT' },
+  { key: 'url', title: 'Address', help: 'Where the app answers, if it is more than its port.', hint: 'http://localhost:$PORT/admin' },
+  { key: 'notes', title: 'Good to know', hint: 'What a newcomer would trip over' },
+];
+const NOTHING: HowTo = { setup: '', check: '', run: '', url: '', notes: '', at: 0 };
+const FIND_OUT = {
+  title: 'Find out how to run this project',
+  prompt: `Find out how this project is installed, checked and run, so that later tasks can do it right away.
+
+Read its documentation and scripts, then really do it here: install it, run the quickest check that means something, and if it has an app or server, start that with serve and see that it answers. Then call save_project_notes with the commands that worked, and note what a newcomer would trip over.
+
+Don't change any files of the project. If something can't work here, for example because it needs a password or a service, say what is missing.`,
+};
+
+/** What tasks know about running this project. */
+function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspace; setup: string; onSetup: (command: string) => void; onOpen: (run: string) => void }) {
+  const h = tota.howto[ws.path] ?? NOTHING;
+  const known = FIELDS.some((f) => h[f.key]);
+  const busy = tota.runs.find((r) => r.workspace === ws.path && r.title === FIND_OUT.title && isActive(r.status));
+  const by = tota.runs.find((r) => r.id === h.runId);
+  const save = (change: Partial<HowTo>) => void tota.attempt(() => api.saveHowto(ws.path, { ...h, ...change }));
+  return (
+    <>
+      <h2>How to run it</h2>
+      <div className="panel how-to">
+        <Setting
+          title={known ? (h.runId ? 'Found out by Tota' : 'Written by you') : 'Not known yet'}
+          help={known ? 'Every task here starts with this, and corrects it when something changed.' : 'Tasks note what works as they go. Or let Tota install, check and start the project now, in a separate copy.'}
+        >
+          <span className="btns">
+            {by && !busy && (
+              <button className="link-btn" onClick={() => onOpen(by.id)}>
+                {timeAgo(h.at)}
+              </button>
+            )}
+            {busy ? (
+              <button className="btn" onClick={() => onOpen(busy.id)}>
+                Finding out…
+              </button>
+            ) : (
+              <button className={`btn ${known ? '' : 'primary'}`} disabled={!ws.isGit} onClick={() => void tota.attempt(async () => onOpen((await api.start({ ...FIND_OUT, mode: 'code', workspace: ws.path })).id))}>
+                <Search size={13} />
+                {known ? 'Check again' : 'Find out'}
+              </button>
+            )}
+          </span>
+        </Setting>
+        {FIELDS.map((f) => (
+          <Setting key={f.key} title={f.title} help={f.help}>
+            <SavedInput long={f.key === 'notes'} className={f.key === 'notes' ? '' : 'mono'} aria-label={f.title} placeholder={known ? '' : f.hint} value={h[f.key]} onSave={(text) => save({ [f.key]: text })} />
+          </Setting>
+        ))}
+        {h.setup && h.setup !== setup && (
+          <Setting title="Install in every new copy" help={setup ? `Replaces your setup command, ${setup}` : 'Tasks then start with everything installed, instead of doing it themselves.'}>
+            <button className="btn" onClick={() => onSetup(h.setup)}>
+              Use as setup command
+            </button>
+          </Setting>
+        )}
+      </div>
+    </>
   );
 }
 

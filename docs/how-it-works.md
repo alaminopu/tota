@@ -20,9 +20,12 @@ Each project has its own **Settings**. What you don't set there follows the gene
 - **Automation**: how far Tota goes by itself in this project, for each kind of work, and whether Autopilot may merge.
 - **Work that belongs here**: its Linear teams and Slack channels. Work that no project has claimed shows in the inbox of each.
 - **New tasks**: the access level Code tasks start with, the model, and a setup command for fresh copies.
+- **How to run it**: how the project is installed, checked and started. Tasks write down what really worked, so the next one doesn't have to search, and you can edit it. **Find out** lets Tota do it right away.
 - **Rules** for the agent, and the project's AGENTS.md. Rules for all projects are in the general settings.
 
-Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay.
+A task that edits can also start the project's app in its own copy, on a free port, and try the change for real. The app stops when the task does.
+
+Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams and Slack channels waits on Today until you choose another project for it.
 
 **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
 

@@ -1,0 +1,175 @@
+//! What tasks found out about running each project, for the tasks after them.
+
+use crate::engine::Engine;
+use crate::store::{Run, load, save};
+use crate::util::now_ms;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+const MAX_LINE: usize = 500;
+const MAX_NOTES: usize = 2000;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HowTo {
+    /// Installs what a fresh copy needs.
+    pub setup: String,
+    /// The tests or build that show a change works.
+    pub check: String,
+    /// Starts the app.
+    pub run: String,
+    /// Where the running app answers.
+    pub url: String,
+    pub notes: String,
+    pub at: u64,
+    /// The task that wrote it. None once the user has edited it.
+    pub run_id: Option<String>,
+}
+
+impl HowTo {
+    fn fields(&mut self) -> [(&'static str, &mut String); 5] {
+        [("setup", &mut self.setup), ("check", &mut self.check), ("run", &mut self.run), ("url", &mut self.url), ("notes", &mut self.notes)]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        [&self.setup, &self.check, &self.run, &self.url, &self.notes].iter().all(|s| s.is_empty())
+    }
+
+    fn tidy(&mut self) -> Result<(), String> {
+        for (name, text) in self.fields() {
+            *text = text.trim().to_string();
+            let max = if name == "notes" { MAX_NOTES } else { MAX_LINE };
+            if text.chars().count() > max {
+                return Err(format!("{name} is too long. Keep it under {max} characters."));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// By project folder.
+#[derive(Default)]
+pub struct Notes(Mutex<BTreeMap<String, HowTo>>);
+
+impl Notes {
+    pub fn load(file: &Path) -> Self {
+        Notes(Mutex::new(load(file).unwrap_or_default()))
+    }
+}
+
+pub fn all(e: &Engine) -> BTreeMap<String, HowTo> {
+    e.howto.0.lock().unwrap().clone()
+}
+
+pub fn of(e: &Engine, workspace: &str) -> HowTo {
+    e.howto.0.lock().unwrap().get(workspace).cloned().unwrap_or_default()
+}
+
+/// Saved by the user, or cleared when everything is empty.
+pub fn set(e: &Engine, workspace: &str, mut new: HowTo) -> Result<(), String> {
+    new.tidy()?;
+    (new.at, new.run_id) = (now_ms(), None);
+    put(e, |all| drop(all.insert(workspace.into(), new)))
+}
+
+fn put(e: &Engine, change: impl FnOnce(&mut BTreeMap<String, HowTo>)) -> Result<(), String> {
+    let now = {
+        let mut all = e.howto.0.lock().unwrap();
+        let mut next = all.clone();
+        change(&mut next);
+        next.retain(|_, h| !h.is_empty());
+        save(&e.paths.howto(), &next, true)?;
+        *all = next.clone();
+        next
+    };
+    e.emit("tota:howto", serde_json::to_value(now).unwrap_or_default());
+    Ok(())
+}
+
+/// A task that follows someone else's words must not leave notes for later ones.
+pub fn may_write(r: &Run) -> bool {
+    r.edits() && !r.untrusted
+}
+
+/// From a task. What it leaves out stays as it was.
+pub fn learn(e: &Engine, run: &str, args: &Value) -> Result<String, String> {
+    let r = e.get_run(run)?;
+    if !may_write(&r) {
+        return Err("This task can't save notes.".into());
+    }
+    let mut new = HowTo::default();
+    let mut given = 0;
+    for (name, text) in new.fields() {
+        if let Some(s) = args[name].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            *text = s.into();
+            given += 1;
+        }
+    }
+    if given == 0 {
+        return Err("Give at least one of setup, check, run, url or notes.".into());
+    }
+    new.tidy()?;
+    if new.fields().iter().any(|(_, text)| crate::proposals::secret(e, text)) {
+        return Err("This looks like it contains a password or key. Leave it out.".into());
+    }
+    put(e, |all| {
+        let old = all.entry(r.workspace.clone()).or_default();
+        for ((_, was), (_, now)) in old.fields().into_iter().zip(new.fields()) {
+            if !now.is_empty() {
+                *was = std::mem::take(now);
+            }
+        }
+        (old.at, old.run_id) = (now_ms(), Some(run.into()));
+    })?;
+    e.audit("project_notes", &r.workspace, Some(run));
+    Ok("Saved for later tasks in this project.".into())
+}
+
+/// For the instructions of a task that may change files.
+pub fn guidance(r: &Run, h: &HowTo) -> String {
+    let mut p = String::new();
+    let known: Vec<String> = [("Install", &h.setup), ("Check", &h.check), ("Start the app", &h.run), ("It answers at", &h.url), ("Good to know", &h.notes)]
+        .iter()
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(name, text)| format!("- {name}: {text}\n"))
+        .collect();
+    if !known.is_empty() {
+        p += "\nHow this project runs, as earlier tasks found out. It can be out of date, so trust what you see:\n";
+        p += &known.concat();
+    }
+    if r.edits() {
+        p += "When a change shows in a running app or server, start it with the serve tool and try the change for real, for example with curl. \
+It is stopped when you finish. Never start something that keeps running with bash.\n";
+    }
+    if may_write(r) {
+        p += if known.is_empty() {
+            "Nobody has written down how this project runs. Once you have installed, checked or started it yourself, call save_project_notes with the commands that really worked, so later tasks don't have to search.\n"
+        } else {
+            "If one of these turned out wrong or missing, call save_project_notes with what really worked.\n"
+        };
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn later_tasks_are_told_what_is_known() {
+        let r = |mode: &str, untrusted: bool| serde_json::from_value::<Run>(json!({ "id": "r", "title": "", "workspace": "", "status": "done", "createdAt": 0, "updatedAt": 0, "mode": mode, "canEdit": mode == "code", "untrusted": untrusted })).unwrap();
+        let h = HowTo { check: "bun test".into(), url: "http://localhost:3000/admin".into(), ..Default::default() };
+        let p = guidance(&r("code", false), &h);
+        assert!(p.contains("- Check: bun test\n- It answers at: http://localhost:3000/admin\n") && p.contains("wrong or missing") && !p.contains("Install:"), "{p}");
+        assert!(guidance(&r("code", false), &HowTo::default()).contains("Nobody has written down"));
+        let p = guidance(&r("code", true), &h);
+        assert!(p.contains("bun test") && !p.contains("save_project_notes"), "{p}");
+        let p = guidance(&r("ask", false), &h);
+        assert!(p.contains("bun test") && !p.contains("serve tool"), "{p}");
+        assert!(guidance(&r("ask", false), &HowTo::default()).is_empty());
+    }
+}
