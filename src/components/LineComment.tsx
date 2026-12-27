@@ -87,12 +87,15 @@ export default function LineComment({ draft: d, comments, onAsk }: { draft: Draf
 }
 
 /** Posts every comment as one review, with a few words about the whole change if you like. */
-export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comments: Comments; proposal?: Proposal; label: string; /** `draft` is the proposal that `body` started from. */ onPost: (body: string, draft?: string) => Promise<boolean>; onShow: (d: Draft) => void }) {
+export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comments: Comments; proposal?: Proposal; label: string; /** `draft` is the proposal that `body` started from, `aside` one that is not wanted any more. */ onPost: (body: string, draft?: string, aside?: string) => Promise<boolean>; onShow: (d: Draft) => void }) {
   const [form, setForm] = useState(false);
   const [busy, setBusy] = useState(false);
   // Until you change it, the text is the agent's, which may still be on its way.
   const [mine, setMine] = useState<{ body: string; draft?: string } | null>(null);
   const body = mine?.body ?? proposal?.body ?? '';
+  const draft = mine ? mine.draft : proposal?.id;
+  // It was written while you were writing yours. Only one of them should go out.
+  const late = proposal && draft !== proposal.id ? proposal : undefined;
   const n = comments.ready.length;
   if (n === 0) return null;
   return (
@@ -103,14 +106,22 @@ export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comme
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
-            if (await onPost(body, mine ? mine.draft : proposal?.id)) {
+            if (await onPost(body, draft, late?.id)) {
               setForm(false);
               setMine(null);
             }
             setBusy(false);
           }}
         >
-          <Grow rows={3} aria-label="About the whole change" placeholder="Something about the whole change (optional)" value={body} disabled={busy} onChange={(text) => setMine({ body: text, draft: mine ? mine.draft : proposal?.id })} />
+          <Grow rows={3} aria-label="About the whole change" placeholder="Something about the whole change (optional)" value={body} disabled={busy} onChange={(text) => setMine({ body: text, draft })} />
+          {late && (
+            <div className="dim">
+              Tota has written a review too. Posting yours dismisses it.{' '}
+              <button type="button" className="link-btn" disabled={busy} onClick={() => setMine({ body: [body.trim(), late.body].filter(Boolean).join('\n\n'), draft: late.id })}>
+                Add its text to yours
+              </button>
+            </div>
+          )}
           <div className="pr-form-foot">
             <span className="dim">Goes to {label} from your GitHub account, as a comment. It does not approve anything.</span>
             <span className="btns">
