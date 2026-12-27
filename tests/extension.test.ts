@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 // The extension only loads inside pi, so its pure parts are taken from the source.
-const source = await Bun.file(new URL('../src-tauri/resources/tota-extension.ts', import.meta.url)).text();
+const source = await Bun.file(new URL('../src-tauri/resources/tota-extension.ts', import.meta.url)).text().then((t) => t.replaceAll('\r\n', '\n'));
 const body = source.match(/function staysHere[\s\S]*?\n}\n/)![0];
 const staysHere = new Function(`${new Bun.Transpiler({ loader: 'ts' }).transformSync(body)}; return staysHere;`)() as (command: string) => boolean;
 
