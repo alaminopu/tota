@@ -16,14 +16,16 @@ const DONE = `The cart total now applies each line's discount.
 
 export function simulate({ boot, transcript, changes, integrations }: { boot: Boot; transcript: Record<string, Message[]>; changes: Changes; integrations: Integration[] }) {
   const answers = new Map<string, (a: any) => void>();
+  // Never the same as an id in the sample data.
   let ids = 0;
+  const newId = () => `sim-${++ids}`;
   const find = (id: string) => boot.runs.find((r) => r.id === id)!;
   const show = (r: Run, change: Partial<Run> = {}) => {
     Object.assign(r, change, { updatedAt: Date.now() });
     if (boot.runs.includes(r)) void emit('tota:run', structuredClone(r));
   };
   const say = (r: Run, m: Omit<Message, 'id' | 'at'> & { id?: string }) => {
-    const message = { id: `d${++ids}`, at: Date.now(), ...m };
+    const message = { id: newId(), at: Date.now(), ...m };
     const all = (transcript[r.id] ??= []);
     const i = all.findIndex((x) => x.id === message.id);
     if (i < 0) all.push(message);
@@ -41,7 +43,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     await wait(250);
   };
   const ask = (r: Run, kind: string, payload: Record<string, unknown>) => {
-    const id = `g${++ids}`;
+    const id = newId();
     show(r, { status: 'waiting', gates: [{ id, kind, payload }] });
     return new Promise<any>((done) => answers.set(id, done));
   };
@@ -94,7 +96,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
   const start = (req: StartRequest) => {
     const now = Date.now();
     const r: Run = {
-      id: `n${++ids}`, title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
+      id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
       untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: 'tota/cart-discounts',
       model: 'anthropic/claude-sonnet', source: req.source, worktree: req.mode === 'code' ? '/w' : undefined,
     };
@@ -112,9 +114,13 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     void emit('tota:integrations', structuredClone(integrations));
   };
   const connect = async ({ id }: { id: string }) => {
-    const s = integrations.find((x) => x.id === id)!;
-    server({ ...s, status: 'connecting', error: null });
+    const now = () => integrations.find((x) => x.id === id);
+    if (!now()) return;
+    server({ ...now()!, status: 'connecting', error: null });
     await wait(1200);
+    // It may have been removed or changed in the meantime.
+    const s = now();
+    if (!s) return;
     server({ ...s, status: 'connected', error: null, tools: [{ name: 'search', description: `Search ${s.name}`, readOnly: true }, { name: 'create', description: `Create something in ${s.name}`, readOnly: false }] });
   };
   const routines = (list: Routine[]) => {
@@ -128,7 +134,10 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
       const r = find(id);
       say(r, { role: 'user', text });
       if (r.status === 'running') return;
-      show(r, { status: 'running' });
+      // A message to a task that is waiting for you is your answer to it.
+      const gate = r.gates[0]?.id;
+      if (answers.has(gate)) return commands.answer_gate({ id, gate, response: { approved: false, feedback: text } });
+      show(r, { status: 'running', gates: [] });
       void wait(1500).then(() => {
         if (!live(r)) return;
         say(r, { role: 'assistant', text: 'This demo has no real agent behind it. In the app, your message steers the same task and the changes update.' });
@@ -171,7 +180,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     },
     mark_seen: ({ ids: seen }) => boot.runs.filter((r) => seen.includes(r.id)).forEach((r) => show(r, { seen: true })),
     save_routine: ({ routine }) => {
-      const r = routine.id ? routine : { ...routine, id: `r${++ids}`, createdAt: Date.now() };
+      const r = routine.id ? routine : { ...routine, id: newId(), createdAt: Date.now() };
       routines(boot.routines.some((x) => x.id === r.id) ? boot.routines.map((x) => (x.id === r.id ? r : x)) : [...boot.routines, r]);
     },
     delete_routine: ({ id }) => routines(boot.routines.filter((r) => r.id !== id)),
@@ -182,7 +191,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     },
     save_integration: ({ server: s }) => {
       const old = integrations.find((x) => x.id === s.id);
-      const next: Integration = { status: 'off', tools: [], hasToken: false, envNames: [], ...old, ...s, id: s.id || `s${++ids}` };
+      const next: Integration = { status: 'off', tools: [], hasToken: false, envNames: [], ...old, ...s, id: s.id || newId() };
       server(next);
       return structuredClone(next);
     },
