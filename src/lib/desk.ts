@@ -44,11 +44,14 @@ export const KINDS: { kind: DeskItem['kind']; name: string; action: string; leve
   { kind: 'issue', name: 'Your issues', action: 'Plan it', level: 'issues' },
 ];
 
+/** The task for an item: the one started for it, or the one that made the pull request. */
+export const taskOf = (i: DeskItem, runs: Run[]) => runs.find((r) => r.id === i.runId) ?? (i.kind === 'pr' ? runs.find((r) => r.pr?.url === i.url) : undefined);
+
 const FAR = 9;
 /** Items that belong on the list: not put away, and not already shown under a task that is busy or waiting for the user. */
 export function deskGroups(items: DeskItem[], runs: Run[], hidden: Set<string> = new Set()) {
   const shown = items.filter((i) => {
-    const run = runs.find((r) => r.id === i.runId);
+    const run = taskOf(i, runs);
     return !i.dismissed && !hidden.has(i.key) && !(run && (isActive(run.status) || needsYou(run)));
   });
   return KINDS.map((k) => ({

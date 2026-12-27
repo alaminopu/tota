@@ -4,7 +4,7 @@ import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, isActive, modeName, money, needsYou, plural, timeAgo } from '../lib/format';
-import { brief, dayKey, deskGroups, fromKey, greeting, readyProposals, sortNeeds } from '../lib/desk';
+import { brief, dayKey, deskGroups, fromKey, greeting, readyProposals, sortNeeds, taskOf } from '../lib/desk';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
 import DayStrip from './DayStrip';
@@ -67,7 +67,7 @@ export default function Today({
   failed.forEach((id) => kept.add(id));
   const needs = sortNeeds(runs.filter((r) => needsYou(r) || (r.status === 'error' && kept.has(r.id))));
   const working = runs.filter((r) => isActive(r.status) && r.status !== 'waiting');
-  const onDesk = new Set(desk ? deskGroups(desk.items, runs).flatMap((g) => g.items.map((i) => i.runId)) : []);
+  const onDesk = new Set(desk ? deskGroups(desk.items, runs).flatMap((g) => g.items.map((i) => taskOf(i, runs)?.id)) : []);
   const finished = runs.filter((r) => !needs.includes(r) && !onDesk.has(r.id) && !isActive(r.status) && dayKey(r.updatedAt) === today);
   const multi = new Set(runs.map((r) => r.workspace)).size > 1;
   const meetings = (data.day?.events ?? []).filter((e) => !e.allDay && e.start > now).length;

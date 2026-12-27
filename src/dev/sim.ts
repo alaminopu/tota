@@ -148,7 +148,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       void emit('tota:desk', structuredClone(desk));
     },
     refresh_desk: () => {
-      for (const i of desk.items) if (!i.workspace) i.workspace = boot.config.desk.projects[i.source.label.split('-')[0]] ?? '';
+      for (const i of desk.items) if (!i.workspace && (i.workspace = boot.config.desk.projects[i.source.label.split('-')[0]] ?? '')) i.held = null;
       void emit('tota:desk', structuredClone(desk));
     },
     send_proposal: async ({ id, proposal, body }) => {

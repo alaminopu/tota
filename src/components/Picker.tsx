@@ -16,6 +16,7 @@ export default function Picker<T extends string>({
   onChange,
   disabled,
   below,
+  empty,
   className = '',
 }: {
   label: string;
@@ -24,17 +25,19 @@ export default function Picker<T extends string>({
   onChange: (v: T) => void;
   disabled?: boolean;
   below?: boolean;
+  /** Shown on the button while nothing is chosen. */
+  empty?: Omit<Option<T>, 'value'>;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const now = options.find((o) => o.value === value);
+  const now = options.find((o) => o.value === value) ?? empty;
 
   useEffect(() => {
     if (!open) return;
-    list.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    (list.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? (list.current?.firstElementChild as HTMLElement))?.focus();
     const away = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
     window.addEventListener('mousedown', away);
     return () => window.removeEventListener('mousedown', away);

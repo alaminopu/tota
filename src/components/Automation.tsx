@@ -131,10 +131,8 @@ export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string;
       below
       label={label}
       value={value}
-      options={[
-        ...(value ? [] : [{ value: '', label: 'Choose a project', icon: <Folder size={14} /> }]),
-        ...c.recentWorkspaces.map((p) => ({ value: p, label: baseName(p), icon: <Folder size={14} />, note: p })),
-      ]}
+      empty={{ label: 'Choose a project', icon: <Folder size={14} /> }}
+      options={c.recentWorkspaces.map((p) => ({ value: p, label: baseName(p), icon: <Folder size={14} />, note: p }))}
       onChange={(p) =>
         void tota.updateConfig((now) => ({ desk: { ...now.desk, projects: { ...now.desk.projects, [home]: p } } })).then((ok) => void (ok && api.refreshDesk().catch(() => {})))
       }

@@ -3,7 +3,7 @@ import { AtSign, CircleDot, ExternalLink, GitPullRequest, SearchCheck, X } from 
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { deskGroups, itemState, KINDS } from '../lib/desk';
+import { deskGroups, itemState, KINDS, taskOf } from '../lib/desk';
 import { baseName, timeAgo } from '../lib/format';
 import { homeOf, ProjectPicker } from './Automation';
 import Logo from './Logo';
@@ -53,7 +53,7 @@ export default function DeskList({ tota, desk, onOpen }: { tota: Tota; desk: Des
 function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: Tota; onOpen: (id: string) => void; showRepo: boolean }) {
   const [busy, setBusy] = useState(false);
   const row = useRef<HTMLDivElement>(null);
-  const run = tota.runs.find((r) => r.id === i.runId);
+  const run = taskOf(i, tota.runs);
   const state = itemState(i);
   const homeless = !i.workspace && tota.config!.recentWorkspaces.length > 0;
   const meta = [
@@ -81,8 +81,8 @@ function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: To
         <span className="run-meta">{meta.join(' · ')}</span>
         {i.held && !run && !homeless && <span className="desk-held">{i.held}</span>}
       </button>
-      {state && !run && <span className={`tag ${state.tone}`}><span>{state.text}</span></span>}
-      {run ? (
+      {state && (!run || i.kind === 'pr') && <span className={`tag ${state.tone}`}><span>{state.text}</span></span>}
+      {run && i.kind === 'pr' && run.id !== i.runId ? null : run ? (
         <button onClick={() => onOpen(run.id)}>
           <StatusTag run={run} />
         </button>
