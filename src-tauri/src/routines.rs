@@ -181,15 +181,18 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                 })
                 .collect())
         }
-        "github" => Ok(api::pull_requests(&r.workspace)
+        "github" => Ok(api::pull_requests(engine, &r.workspace)
             .await?
             .into_iter()
             .filter(|p| !p.is_draft && !p.branch.starts_with("tota/"))
-            .map(|p| Event {
-                key: p.url.clone(),
-                title: format!("PR #{} {}", p.number, p.title),
-                context: untrusted_block(&format!("GitHub pull request #{} by {}", p.number, p.author), &p.title),
-                source: Some(Source { kind: "github".into(), id: p.number.to_string(), label: format!("PR #{}", p.number), url: p.url, ..Default::default() }),
+            .map(|p| {
+                let source = Source::pull(p.url.clone(), p.number);
+                Event {
+                    key: p.url,
+                    title: format!("{} {}", source.label, p.title),
+                    context: untrusted_block(&format!("{} by {}", source.pull_name(), p.author), &p.title),
+                    source: Some(source),
+                }
             })
             .collect()),
         other => Err(format!("Unknown trigger: {other}")),

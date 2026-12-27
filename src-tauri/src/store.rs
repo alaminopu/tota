@@ -117,7 +117,7 @@ impl Default for DeskConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct Proposal {
     pub id: String,
-    /// slack_reply | linear_issue | linear_comment | jira_issue | jira_comment | github_issue | pr_review
+    /// slack_reply | linear_issue | linear_comment | jira_issue | jira_comment | gitlab_issue | github_issue | pr_review
     pub kind: String,
     /// Where it goes, in words: `#eng`, `ENG-103`, `PR #12`.
     pub target: String,
@@ -296,7 +296,7 @@ pub struct MemoryRule {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Trigger {
-    /// slack | linear | jira | github | schedule
+    /// slack | linear | jira | github (pull requests, GitLab's too) | schedule
     pub kind: String,
     pub channel: String,
     pub keyword: String,
@@ -332,6 +332,7 @@ pub struct Secrets {
     pub slack_token: String,
     pub linear_api_key: String,
     pub jira: JiraLogin,
+    pub gitlab: GitlabLogin,
     /// A private calendar link (ICS), which works like a password.
     pub calendar_url: String,
 }
@@ -345,6 +346,15 @@ pub struct JiraLogin {
     pub token: String,
     /// Set when the token only works through Atlassian's shared address.
     pub cloud_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GitlabLogin {
+    /// gitlab.com, or a server of one's own, with its port if it has one.
+    pub host: String,
+    pub token: String,
+    pub user: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -382,13 +392,30 @@ pub struct Message {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Source {
-    /// linear | jira | slack | github
+    /// linear | jira | slack | github | gitlab
     pub kind: String,
     pub id: String,
     pub label: String,
     pub url: String,
     pub channel: String,
     pub ts: String,
+}
+
+impl Source {
+    /// A pull request, wherever it lives.
+    pub fn pull(url: String, number: u64) -> Self {
+        let (kind, label) = if crate::gitlab::is_mr(&url) { ("gitlab", format!("MR !{number}")) } else { ("github", format!("PR #{number}")) };
+        Source { kind: kind.into(), id: number.to_string(), label, url, ..Default::default() }
+    }
+
+    pub fn is_pull(&self) -> bool {
+        matches!(self.kind.as_str(), "github" | "gitlab")
+    }
+
+    /// For the agent: `GitHub pull request #4`.
+    pub fn pull_name(&self) -> String {
+        if self.kind == "gitlab" { format!("GitLab merge request !{}", self.id) } else { format!("GitHub pull request #{}", self.id) }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

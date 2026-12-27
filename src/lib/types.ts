@@ -14,7 +14,7 @@ export interface Message {
 }
 
 export interface Source {
-  kind: 'linear' | 'jira' | 'slack' | 'github';
+  kind: 'linear' | 'jira' | 'slack' | 'github' | 'gitlab';
   id: string;
   label: string;
   url?: string;
@@ -48,8 +48,8 @@ export interface Evidence {
 /** Something ready to leave Tota. Only you, or a setting you chose, sends it. */
 export interface Proposal {
   id: string;
-  kind: 'slack_reply' | 'linear_issue' | 'linear_comment' | 'jira_issue' | 'jira_comment' | 'github_issue' | 'pr_review';
-  /** Where it goes: `#eng`, `ENG-103`, `PR #12`. */
+  kind: 'slack_reply' | 'linear_issue' | 'linear_comment' | 'jira_issue' | 'jira_comment' | 'github_issue' | 'gitlab_issue' | 'pr_review';
+  /** Where it goes: `#eng`, `ENG-103`, `PR #12`, `MR !12`. */
   target: string;
   title: string;
   body: string;
@@ -120,7 +120,7 @@ export interface DeskItem {
 export interface Desk {
   checkedAt: number;
   items: DeskItem[];
-  errors: { source: 'github' | 'linear' | 'jira' | 'slack'; message: string }[];
+  errors: { source: 'github' | 'gitlab' | 'linear' | 'jira' | 'slack'; message: string }[];
   startedToday: number;
 }
 
@@ -201,7 +201,7 @@ export interface Changes {
   warnings: string[];
 }
 
-/** A pull request as GitHub has it. */
+/** A pull request as GitHub or GitLab has it. */
 export interface PrView {
   url: string;
   number: number;
@@ -352,6 +352,7 @@ export interface Inbox {
   linear: Feed<Issue>;
   jira: Feed<Issue>;
   github: Feed<Pr>;
+  gitlab: Feed<Pr>;
 }
 
 export interface PiConfig {
@@ -390,7 +391,7 @@ export interface Boot {
   spentToday: number;
   /** By project folder. */
   howto: Record<string, HowTo>;
-  secrets: { slack: boolean; linear: boolean; jira: boolean; calendar: boolean };
+  secrets: { slack: boolean; linear: boolean; jira: boolean; gitlab: boolean; calendar: boolean };
   platform: string;
   home: string;
 }

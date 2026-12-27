@@ -178,7 +178,7 @@ function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
-  const missing = t.kind !== 'schedule' && inbox && !inbox[t.kind].configured && { linear: 'Linear', jira: 'Jira', github: 'GitHub', slack: 'Slack' }[t.kind];
+  const missing = t.kind !== 'schedule' && inbox && !inbox[t.kind].configured && !(t.kind === 'github' && inbox.gitlab.configured) && { linear: 'Linear', jira: 'Jira', github: 'GitHub or GitLab', slack: 'Slack' }[t.kind];
   const trig = (change: Partial<Trigger>) => setR({ ...r, trigger: { ...t, ...change } });
   return (
     <form

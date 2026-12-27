@@ -4,6 +4,7 @@
 
 mod day;
 mod desk;
+mod gitlab;
 mod howto;
 mod jira;
 mod proposals;
@@ -290,6 +291,8 @@ async fn serve(mut s: tokio::net::TcpStream) {
     let (code, kind, out) = if let Some(r) = service(&path, &head, &body) {
         r
     } else if let Some(r) = jira::service(&path, &head, &body) {
+        r
+    } else if let Some(r) = gitlab::service(&path, &head, &body) {
         r
     } else if let Some(v) = proposals::service(&path, &body) {
         (200, "application/json", v.to_string())

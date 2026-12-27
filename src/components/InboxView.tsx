@@ -4,15 +4,15 @@ import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { listed, plural, timeAgo } from '../lib/format';
-import { dismissItems, findTask, inboxOf, restoreItem, type Item } from '../lib/inbox';
+import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Item } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
-const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', github: 'GitHub', slack: 'Slack' };
-const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', github: 'pull requests', slack: 'channel messages' };
+const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
+const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', github: 'pull requests', gitlab: 'merge requests', slack: 'channel messages' };
 const SOURCES = Object.keys(NAMES) as InboxSource[];
 const PAGE = 20;
 
@@ -229,7 +229,7 @@ function Row({
               </button>
             </>
           )}
-          {task && i.source === 'github' && (
+          {task && isPull(i.source) && (
             <button className="btn" onClick={onStart}>
               Review again
             </button>

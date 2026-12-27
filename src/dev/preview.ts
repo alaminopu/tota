@@ -134,7 +134,7 @@ const boot: Boot = {
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
-  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, jira: new URLSearchParams(location.search).get('inbox') === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, jira: new URLSearchParams(location.search).get('inbox') === 'all', gitlab: new URLSearchParams(location.search).get('inbox') === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
@@ -241,7 +241,7 @@ mockIPC(
         const kind = site ? 'all' : new URLSearchParams(location.search).get('inbox');
         const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
         const off = { configured: false, account: '', items: [] };
-        if (kind === 'none') return { slack: off, linear: off, jira: off, github: off };
+        if (kind === 'none') return { slack: off, linear: off, jira: off, github: off, gitlab: off };
         return {
           slack: kind !== 'all' ? off : { configured: true, account: 'Acme', items: [
             { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: 'A customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false },
@@ -249,6 +249,7 @@ mockIPC(
           jira: kind !== 'all' ? off : { configured: true, account: 'acme.atlassian.net', items: [
             { id: '10031', identifier: 'PAY-31', title: 'Refunds over €500 need a second approval', description: '', url: 'https://acme.atlassian.net/browse/PAY-31', priority: 1, state: 'Todo', labels: ['refunds'], assignee: 'You', updatedAt: ago(2) },
           ] },
+          gitlab: kind !== 'all' ? off : { configured: true, account: 'you', items: [] },
           linear: { configured: true, account: 'You', items: [
             { id: 'i2', identifier: 'ENG-107', title: 'Capacity model refresh for Q2', description: '', url: 'https://linear.app', priority: 2, state: 'Backlog', labels: ['infra'], assignee: 'Raj', updatedAt: ago(5) },
             { id: 'i3', identifier: 'ENG-112', title: 'Search ignores accents in product names', description: '', url: 'https://linear.app', priority: 2, state: 'Todo', labels: ['bug'], assignee: '', updatedAt: ago(1) },
