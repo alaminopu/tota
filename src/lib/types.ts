@@ -149,6 +149,8 @@ export interface Run {
   /** Attempts to fix failing checks since your last message. */
   autoRounds?: number;
   deskKey?: string | null;
+  /** The pull request's commit when its review started. */
+  reviewedSha?: string | null;
   proposals?: Proposal[];
   report?: Report | null;
   workspace: string;
@@ -193,6 +195,23 @@ export interface Changes {
   files: FileChange[];
   diff: string;
   warnings: string[];
+}
+
+/** A pull request as GitHub has it. */
+export interface PrView {
+  url: string;
+  number: number;
+  title: string;
+  body: string;
+  author: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  isDraft: boolean;
+  base: string;
+  branch: string;
+  /** The commit the changes belong to. */
+  head: string;
+  files: FileChange[];
+  diff: string;
 }
 
 export interface Workspace {

@@ -11,6 +11,7 @@ import DayStrip from './DayStrip';
 import DeskList, { todoCount } from './DeskList';
 import GateCard from './GateCard';
 import PastDay, { pastBrief } from './PastDay';
+import type { PrPageOf } from './PullRequest';
 import ProposalCard from './ProposalCard';
 import { ReportSummary } from './Report';
 import Schedule, { useNow } from './Schedule';
@@ -46,12 +47,14 @@ export default function Today({
   onStarted,
   onSettings,
   onCalendar,
+  onPr,
 }: {
   tota: Tota;
   onOpen: (id: string) => void;
   onStarted: (id: string) => void;
   onSettings: () => void;
   onCalendar: () => void;
+  onPr: (pr: PrPageOf) => void;
 }) {
   const { runs, workspace: ws, pi, desk } = tota;
   const now = useNow();
@@ -120,7 +123,7 @@ export default function Today({
         </div>
       )}
 
-      {desk && <DeskList tota={tota} desk={desk} onOpen={onOpen} />}
+      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} onOpen={onOpen} />}
 
       {finished.length > 0 && (
         <div className="group">

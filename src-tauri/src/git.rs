@@ -44,6 +44,14 @@ async fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     run("git", args, cwd).await.map(|s| s.trim_end().to_string())
 }
 
+/// A file as it is in a commit or tree.
+pub async fn show(repo: &Path, tree: &str, path: &str) -> Result<String, String> {
+    if tree.len() < 40 || !tree.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Those changes are no longer there. Look at them again.".into());
+    }
+    run("git", &["cat-file", "blob", &format!("{tree}:{path}")], repo).await.map_err(|_| "This file could not be read.".into())
+}
+
 pub async fn inspect(path: &str) -> Workspace {
     let p = PathBuf::from(path);
     if path.is_empty() || !p.is_dir() {

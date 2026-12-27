@@ -3,6 +3,7 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Boot, Changes, Desk, DeskItem, Integration, Message, Report, Run } from '../lib/types';
 import { dayKey } from '../lib/desk';
+import { HEAD, prFile, prView } from './pr';
 import { simulate } from './sim';
 
 const now = Date.now();
@@ -36,6 +37,22 @@ new file mode 100644
 +test('applies a discount per line', () => {
 +  expect(total([{ price: 999, qty: 3, discount: 0.1 }])).toBe(2697);
 +});
+`;
+const totalFile = `import type { Item } from './types';
+
+/** What a cart costs, in cents. */
+export const EMPTY = 0;
+
+// Used by the cart page and at checkout.
+export function total(items: Item[]) {
+  let sum = 0;
+  for (const item of items) {
+    // Prices are in cents, so round once per line, not at the end.
+    const line = Math.round(item.price * item.qty * (1 - item.discount));
+    sum += line;
+  }
+  return sum;
+}
 `;
 const changes: Changes = {
   tree: 'abc', diff, warnings: ['Touches sensitive paths: src/cart/total.ts'],
@@ -81,7 +98,7 @@ const runs: Run[] = [
   run({ id: 'go', title: 'Move the image pipeline to sharp', status: 'running', worktree: '/w', updatedAt: now }),
   run({ id: 'pr', title: 'Retry failed webhooks with backoff', outcome: 'pr', worktree: '/w', filesChanged: 2, additions: 88, deletions: 12,
     pr: { url: 'https://github.com/you/storefront/pull/212', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
-  run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com' }, report,
+  run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' }, reviewedSha: HEAD, report,
     proposals: [{ id: 'p2', kind: 'pr_review', target: 'PR #209', title: '', state: 'ready', url: '', body: reviewText }] }),
 ];
 const transcript: Record<string, Message[]> = {
@@ -138,13 +155,13 @@ const integrations = [
 ];
 
 const at = (h: number, m = 0) => new Date().setHours(h, m, 0, 0);
-const task = (i: Partial<DeskItem>): DeskItem => ({ key: i.title!, kind: 'issue', title: '', detail: '', who: '', url: 'https://example.com', source: { kind: 'linear', id: '', label: '' }, workspace: ws, at: now, checks: '', review: '', isDraft: false, priority: 0, state: '', additions: 0, deletions: 0, dismissed: false, ...i });
-const gh = (n: number) => ({ kind: 'github' as const, id: String(n), label: `#${n}`, url: 'https://github.com' });
+const task = (i: Partial<DeskItem>): DeskItem => ({ key: i.title!, kind: 'issue', title: '', detail: '', who: '', url: i.source?.kind === 'github' ? i.source.url! : 'https://example.com', source: { kind: 'linear', id: '', label: '' }, workspace: ws, at: now, checks: '', review: '', isDraft: false, priority: 0, state: '', additions: 0, deletions: 0, dismissed: false, ...i });
+const gh = (n: number) => ({ kind: 'github' as const, id: String(n), label: `#${n}`, url: `https://github.com/you/storefront/pull/${n}` });
 const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday: 0 } : {
   checkedAt: now, startedToday: 3, errors: [],
   items: [
-    task({ kind: 'review', title: 'Add saved carts', who: 'maya', source: gh(209), checks: 'pass', additions: 312, deletions: 40, at: now - 3 * 36e5, runId: 'rv' }),
-    task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 18, deletions: 18, at: now - 26 * 36e5 }),
+    task({ kind: 'review', title: 'Add saved carts', who: 'maya', source: gh(209), checks: 'pass', additions: 109, deletions: 1, at: now - 3 * 36e5, runId: 'rv' }),
+    task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 1, deletions: 1, at: now - 26 * 36e5 }),
     task({ kind: 'review', title: 'Rate limit the login endpoint', who: 'lena', source: gh(88), checks: 'pass', additions: 74, deletions: 9, at: now - 5 * 36e5, workspace: '/Users/you/projects/api' }),
     task({ kind: 'mention', title: 'Can you take a look at why staging deploys take 20 minutes now?', who: 'Lena', source: { kind: 'slack', id: '2', label: '#eng' }, at: now - 42e5 }),
     task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'APPROVED', additions: 88, deletions: 12, at: now - 8e6 }),
@@ -194,6 +211,13 @@ mockIPC(
         return args.outgoing
           ? { ...changes, diff: `${diff}diff --git a/notes.md b/notes.md\nnew file mode 100644\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+Draft notes\n`, files: [...changes.files, { path: 'notes.md', status: 'A', additions: 1, deletions: 0 }], warnings: ['May contain credentials: notes.md'] }
           : changes;
+      case 'get_run_file': return args.path.includes('test') ? changes.diff.split('+++ b/src/cart/total.test.ts\n')[1].split('\n').slice(1).map((l) => l.slice(1)).join('\n') : totalFile;
+      case 'get_pr': {
+        const item = desk.items.find((i) => i.url === args.url);
+        const view = prView(args.url, item?.title ?? 'Add saved carts', item?.who || 'you');
+        return new Promise((r) => setTimeout(() => r(view), 350));
+      }
+      case 'get_pr_file': return prFile(args.path);
       case 'activity': return { spend: Object.fromEntries(
           [1.84, 3.1, 0.6, 0, 0, 4.42, 2.2, 7.9, 1.1, 0.4, 0, 0, 2.7, 3.3, 5.2, 0.9, 1.6, 0, 0, 2.1].map((usd, i) => [new Date(Date.now() - i * 864e5).toLocaleDateString('sv'), usd]),
         ), spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
@@ -214,8 +238,8 @@ mockIPC(
             { id: 'i3', identifier: 'ENG-112', title: 'Search ignores accents in product names', description: '', url: 'https://linear.app', priority: 2, state: 'Todo', labels: ['bug'], assignee: '', updatedAt: ago(1) },
           ] },
           github: { configured: true, account: 'you', items: [
-            { number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com/a/b/pull/209', author: 'maya', isDraft: false, checks: 'pass', updatedAt: ago(3) },
-            { number: 214, title: 'Bump the image library', branch: 'bump-sharp', url: 'https://github.com/a/b/pull/214', author: 'raj', isDraft: false, checks: 'fail', updatedAt: ago(26) },
+            { number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com/you/storefront/pull/209', author: 'maya', isDraft: false, checks: 'pass', updatedAt: ago(3) },
+            { number: 214, title: 'Bump the image library', branch: 'bump-sharp', url: 'https://github.com/you/storefront/pull/214', author: 'raj', isDraft: false, checks: 'fail', updatedAt: ago(26) },
           ] },
         };
       }

@@ -46,6 +46,8 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
 
+`TOTA_LIVE_PR=https://github.com/owner/repo/pull/1 cargo test --test e2e live_pr -- --ignored --nocapture` reads a real pull request with your `gh` sign-in.
+
 ## The website
 
 `site/` is the page at <https://alaminopu.github.io/tota/>. Its demo is the app's real interface with sample data, so it stays current by itself.

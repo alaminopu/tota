@@ -8,10 +8,13 @@ import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, canEdit, isActive, modeName, money, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
+import { isPr } from '../lib/pr';
 import { Code } from './Code';
-import Diff from './Diff';
+import CodeFile, { type OpenFile } from './CodeFile';
+import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
 import ProposalCard from './ProposalCard';
+import { PrChanges, usePr } from './PullRequest';
 import ReportView from './Report';
 import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
@@ -38,6 +41,14 @@ export default function RunView({
   // A follow-up replaces the review, so the old one steps aside while it works.
   const report = active ? null : run.report;
   const hasTree = canEdit(run) && !!run.worktree;
+  // A task that only reads a pull request shows that one's changes.
+  const prUrl = !canEdit(run) && isPr(run.source?.url) ? run.source!.url : null;
+  const pr = usePr(prUrl, run.workspace);
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const goTo = (path: string, line?: number | null) => {
+    setTab('changes');
+    setFocus({ path, line, n: Date.now() });
+  };
 
   // Show the result when a run you are watching finishes.
   const before = useRef(run.status);
@@ -119,7 +130,7 @@ export default function RunView({
         <Menu items={menu} />
       </header>
 
-      {(canEdit(run) || report) && (
+      {(canEdit(run) || report || prUrl) && (
         <div className="tabs" role="tablist" ref={tabs}>
           {report && (
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
@@ -130,10 +141,10 @@ export default function RunView({
           <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
             Conversation
           </button>
-          {canEdit(run) && (
-            <button role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}>
+          {(canEdit(run) || prUrl) && (
+            <button role="tab" aria-selected={tab === 'changes'} onClick={() => { setFocus(null); setTab('changes'); }}>
               Changes
-              {run.filesChanged > 0 && <span className="count">{run.filesChanged}</span>}
+              {(prUrl ? (pr.pr?.files.length ?? 0) : run.filesChanged) > 0 && <span className="count">{prUrl ? pr.pr!.files.length : run.filesChanged}</span>}
             </button>
           )}
         </div>
@@ -144,9 +155,11 @@ export default function RunView({
       <div key={tab} className="tab-body">
       {tab === 'report' && report ? (
         <>
-          <ReportView report={report} />
+          <ReportView report={report} onGo={prUrl ? goTo : undefined} />
           {proposals}
         </>
+      ) : tab === 'changes' && prUrl ? (
+        <PrChanges from={pr} workspace={run.workspace} findings={report?.findings} readAt={report ? run.reviewedSha : null} focus={focus} />
       ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} />
       ) : (
@@ -368,6 +381,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState(false);
+  const [file, setFile] = useState<OpenFile | null>(null);
   const [outgoing, setOutgoing] = useState<Changes | null>(null);
   // The task began from the user's uncommitted edits, which a pull request would include.
   const mixed = !!run.headSha && run.headSha !== run.baseSha;
@@ -408,6 +422,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
   const published = run.outcome === 'pr' && run.settledTree === changes.tree;
   const settled = applied || published;
   const shown = form && outgoing ? outgoing : changes;
+  const read = (path: string) => api.runFile(run.id, shown.tree, path);
   const openForm = async () => {
     if (mixed) {
       setBusy('load');
@@ -467,7 +482,15 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
         </div>
       )}
 
-      <Diff diff={shown.diff} files={shown.files} />
+      <Diff diff={shown.diff} files={shown.files} read={read} onOpen={(path) => setFile({ path })} />
+      {file && (
+        <CodeFile
+          file={file}
+          read={read}
+          onEditor={run.worktree ? (path, line) => void tota.attempt(() => api.open(run.id, 'editor', path, line)) : undefined}
+          onClose={() => setFile(null)}
+        />
+      )}
 
       {!active && (
         <div className="decide">

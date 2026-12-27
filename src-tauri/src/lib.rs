@@ -7,6 +7,7 @@ pub mod integrations;
 mod job;
 pub mod mcp;
 pub mod pi_config;
+pub mod pr;
 pub mod proposals;
 pub mod routines;
 pub mod store;
@@ -137,6 +138,21 @@ async fn set_paused(e: Eng<'_>, paused: bool) -> Res<()> {
 #[tauri::command]
 async fn get_changes(e: Eng<'_>, id: String, outgoing: bool) -> Res<git::Changes> {
     e.changes(&id, outgoing).await
+}
+
+#[tauri::command]
+async fn get_run_file(e: Eng<'_>, id: String, tree: String, path: String) -> Res<String> {
+    e.file(&id, &tree, &path).await
+}
+
+#[tauri::command]
+async fn get_pr(workspace: String, url: String) -> Res<pr::PrView> {
+    pr::view(&url, Path::new(&workspace)).await
+}
+
+#[tauri::command]
+async fn get_pr_file(workspace: String, url: String, sha: String, path: String) -> Res<String> {
+    pr::file(&url, &sha, &path, Path::new(&workspace)).await
 }
 
 #[tauri::command]
@@ -370,9 +386,9 @@ async fn cancel_integration_sign_in(e: Eng<'_>, id: String) -> Res<()> {
     Ok(())
 }
 
-/// Open a run's folder in the user's editor, terminal or file manager.
+/// Open a run's folder in the user's editor, terminal or file manager, or one of its files in the editor.
 #[tauri::command]
-async fn open_run(e: Eng<'_>, id: String, target: String) -> Res<()> {
+async fn open_run(e: Eng<'_>, id: String, target: String, path: Option<String>, line: Option<u32>) -> Res<()> {
     let r = e.get_run(&id)?;
     let dir = r.worktree.unwrap_or(r.workspace);
     let cwd = Path::new(&dir);
@@ -380,10 +396,19 @@ async fn open_run(e: Eng<'_>, id: String, target: String) -> Res<()> {
         return Err("That folder no longer exists.".into());
     }
     if target == "editor" {
+        let file = match path {
+            // The agent may have left a link that leads out of its folder.
+            Some(p) => {
+                let inside = util::real_path(&cwd.join(p)).ok().filter(|f| util::real_path(cwd).is_ok_and(|d| f.starts_with(d)));
+                Some(inside.ok_or("That file is no longer there.")?.display().to_string())
+            }
+            None => None,
+        };
         for bin in ["cursor", "code", "zed", "subl", "idea"] {
             // Editors install a `.cmd` launcher on Windows.
+            let args = editor_args(bin, &dir, file.as_deref(), line);
             let bin = if cfg!(windows) { format!("{bin}.cmd") } else { bin.to_string() };
-            if util::run(&bin, &[&dir], cwd).await.is_ok() {
+            if util::run(&bin, &args.iter().map(String::as_str).collect::<Vec<_>>(), cwd).await.is_ok() {
                 return Ok(());
             }
         }
@@ -404,6 +429,17 @@ async fn open_run(e: Eng<'_>, id: String, target: String) -> Res<()> {
     // says "failed" even when it worked.
     let child = util::command(bin).args(&args).current_dir(cwd).spawn();
     child.map(|_| ()).map_err(|e| format!("Could not run `{bin}`: {e}"))
+}
+
+/// Every editor has its own way to say which line.
+fn editor_args(editor: &str, dir: &str, file: Option<&str>, line: Option<u32>) -> Vec<String> {
+    let Some(file) = file else { return vec![dir.into()] };
+    let n = line.unwrap_or(1).to_string();
+    match editor {
+        "cursor" | "code" => vec![dir.into(), "-g".into(), format!("{file}:{n}")],
+        "idea" => vec!["--line".into(), n, file.into()],
+        _ => vec![dir.into(), format!("{file}:{n}")],
+    }
 }
 
 fn deliver(app: &AppHandle, event: &str, payload: Value) {
@@ -436,7 +472,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, save_config, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
-            send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
+            send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_pr, get_pr_file, apply_run, publish_run, post_review,
             discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
