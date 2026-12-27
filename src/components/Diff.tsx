@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { Reveal } from './ui';
 import type { FileChange } from '../lib/types';
 
 interface Row {
@@ -29,9 +30,10 @@ export function parseDiff(diff: string): Row[][] {
       inHunk = true;
       a = Number(hunk[1]);
       b = Number(hunk[2]);
-      rows.push({ kind: 'hunk', text: hunk[3] });
+      // The first hunk needs no divider unless git names what it is in.
+      if (hunk[3] || rows.some((r) => r.kind !== 'note')) rows.push({ kind: 'hunk', text: hunk[3] || '⋯' });
     } else if (!inHunk) {
-      if (/^(Binary files|rename |new file|deleted file|old mode|new mode|similarity)/.test(line)) {
+      if (/^(Binary files|rename |old mode|new mode|similarity)/.test(line)) {
         rows.push({ kind: 'note', text: line });
       }
     } else if (line.startsWith('+')) rows.push({ kind: 'add', text: line.slice(1), newNo: b++ });
@@ -73,7 +75,7 @@ const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: File
         <span className="plus">+{file.additions}</span>
         <span className="minus">−{file.deletions}</span>
       </button>
-      {shown && (
+      <Reveal open={shown}>
         <div className="diff-body">
           <div className="diff-rows">
             {visible.map((r, i) => (
@@ -91,7 +93,7 @@ const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: File
             </button>
           )}
         </div>
-      )}
+      </Reveal>
     </section>
   );
 });

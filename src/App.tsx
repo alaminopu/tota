@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Folder, FolderOpen, FolderPlus, Inbox, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { Activity, AlertTriangle, Check, Folder, FolderOpen, FolderPlus, Inbox, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou } from './lib/format';
 import { useTota } from './lib/useTota';
@@ -11,6 +11,7 @@ import RoutinesView from './components/RoutinesView';
 import RunView from './components/RunView';
 import SettingsView, { type SettingsTab } from './components/SettingsView';
 import Today from './components/Today';
+import { still, useMarker } from './components/ui';
 
 type View = 'today' | 'inbox' | 'routines' | 'integrations' | 'activity' | 'settings';
 
@@ -22,6 +23,10 @@ export default function App() {
   const [source, setSource] = useState<InboxSource | null>(null);
   const [asking, setAsking] = useState(false);
   const drafts = useDrafts();
+  const pages = useMarker<HTMLElement>();
+  // Keeps the words in place while the message fades away.
+  const said = useRef(tota.toast);
+  if (tota.toast) said.current = tota.toast;
   const scroll = useRef<HTMLDivElement>(null);
   const { config, workspace: ws, runs, paused } = tota;
 
@@ -91,14 +96,19 @@ export default function App() {
     <button className="nav" aria-current={view === id && !run ? 'page' : undefined} onClick={() => go(id)}>
       {icon}
       {name}
-      {!!count && <span className="nav-count">{count}</span>}
+      {!!count && (
+        <span key={count} className="nav-count">
+          {count}
+        </span>
+      )}
     </button>
   );
 
   // A dialog covers and silences the rest of the page, so while one is open the message goes inside it.
   const toast = (
-    <div className={`toast ${tota.toast ? 'show' : ''} ${tota.toast?.bad ? 'bad' : ''}`} role="status">
-      {tota.toast?.text}
+    <div className={`toast ${tota.toast ? 'show' : ''} ${said.current?.bad ? 'bad' : ''}`} role="status">
+      {said.current && (said.current.bad ? <AlertTriangle size={15} /> : <Check size={15} />)}
+      <span>{said.current?.text}</span>
     </div>
   );
 
@@ -111,7 +121,7 @@ export default function App() {
           New task
           <kbd>{tota.boot?.platform === 'macos' ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
-        <nav>
+        <nav ref={pages}>
           {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs)}
           {nav('inbox', 'Inbox', <Inbox size={16} className="nav-inbox" />)}
           {nav('routines', 'Routines', <Repeat size={16} className="nav-routines" />)}
@@ -133,14 +143,14 @@ export default function App() {
                 <button className="side-run" aria-current={ws?.path === p ? 'true' : undefined} title={p} onClick={() => open(p)}>
                   <Folder size={14} />
                   <span>{baseName(p)}</span>
-                  {waiting > 0 ? <span className="nav-count">{waiting}</span> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
+                  {waiting > 0 ? <span key={waiting} className="nav-count">{waiting}</span> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
                 </button>
                 {ws?.path !== p && here.length === 0 && (
                   <button
                     className="project-hide"
                     aria-label={`Hide ${baseName(p)}`}
                     title="Hide from this list. Nothing is deleted"
-                    onClick={() => void tota.updateConfig({ recentWorkspaces: projects.filter((x) => x !== p) })}
+                    onClick={() => void tota.updateConfig((c) => ({ recentWorkspaces: c.recentWorkspaces.filter((x) => x !== p) }))}
                   >
                     <X size={12} />
                   </button>
@@ -251,11 +261,16 @@ function NewTask({ onClose, children }: { onClose: () => void; children: React.R
     ref.current?.showModal();
     ref.current?.querySelector('textarea')?.focus();
   }, []);
+  const close = () => {
+    if (still()) return onClose();
+    ref.current?.animate({ opacity: 0, transform: 'scale(0.97) translateY(-4px)' }, { duration: 130, easing: 'ease-in', fill: 'forwards' });
+    window.setTimeout(onClose, 130);
+  };
   return (
-    <dialog ref={ref} className="new-task-box" aria-labelledby="new-task-title" onClose={onClose} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <dialog ref={ref} className="new-task-box" aria-labelledby="new-task-title" onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="new-task-head">
         <h2 id="new-task-title">New task</h2>
-        <button className="btn icon" aria-label="Close" onClick={onClose}>
+        <button className="btn icon" aria-label="Close" onClick={close}>
           <X size={15} />
         </button>
       </div>

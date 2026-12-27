@@ -50,7 +50,7 @@ function WorkspaceTab({ tota }: { tota: Tota }) {
             aria-label="Setup command"
             placeholder="bun install"
             value={config.workspaces[ws.path]?.setupCommand ?? ''}
-            onSave={(setupCommand) => void tota.updateConfig({ workspaces: { ...config.workspaces, [ws.path]: { setupCommand } } })}
+            onSave={(setupCommand) => void tota.updateConfig((c) => ({ workspaces: { ...c.workspaces, [ws.path]: { setupCommand } } }))}
           />
         </Setting>
       </div>
@@ -58,7 +58,7 @@ function WorkspaceTab({ tota }: { tota: Tota }) {
       <div className="panel">
         {rules.map((m) => (
           <Setting key={m.id} title={m.rule} help={m.workspace ? `Only in ${ws.name}` : 'All projects'}>
-            <button className="btn" onClick={() => void tota.updateConfig({ memory: config.memory.filter((x) => x.id !== m.id) })}>
+            <button className="btn" onClick={() => void tota.updateConfig((c) => ({ memory: c.memory.filter((x) => x.id !== m.id) }))}>
               Remove
             </button>
           </Setting>
@@ -68,7 +68,7 @@ function WorkspaceTab({ tota }: { tota: Tota }) {
           onSubmit={async (e) => {
             e.preventDefault();
             const next = { id: `m-${Date.now()}`, rule: rule.trim(), workspace: everywhere ? '' : ws.path, createdAt: Date.now() };
-            if (next.rule && (await tota.updateConfig({ memory: [...config.memory, next] }))) setRule('');
+            if (next.rule && (await tota.updateConfig((c) => ({ memory: [...c.memory, next] })))) setRule('');
           }}
         >
           <input className="field" aria-label="New rule" placeholder="Always add a test with a bug fix" value={rule} onChange={(e) => setRule(e.target.value)} />
@@ -133,7 +133,7 @@ function LimitsTab({ tota }: { tota: Tota }) {
       </div>
       <h2>Safety</h2>
       <div className="panel">
-        <Setting title="Ask before editing sensitive files" help="One pattern per line. Changed files that match are also flagged in review.">
+        <Setting title="Ask before editing sensitive files" help="Tasks ask before changing a file that matches one of these patterns, one per line. Matches are also flagged in review.">
           <Toggle on={c.planGateSensitive} label="Ask before editing sensitive files" onChange={(v) => void tota.updateConfig({ planGateSensitive: v })} />
         </Setting>
         <Patterns value={c.sensitivePaths} onSave={(sensitivePaths) => void tota.updateConfig({ sensitivePaths })} />

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, errorText } from './api';
+import { createSaver } from './saver';
 import { isActive, needsYou } from './format';
 import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
@@ -9,7 +10,12 @@ import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run,
 export function useTota() {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [config, setConfig] = useState<Config | null>(null);
+  const [config, showConfig] = useState<Config | null>(null);
+  const latest = useRef<Config | null>(null);
+  const setConfig = useCallback((c: Config) => {
+    latest.current = c;
+    showConfig(c);
+  }, []);
   const [runs, setRuns] = useState<Run[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [paused, setPausedState] = useState(false);
@@ -122,21 +128,9 @@ export function useTota() {
       .catch(() => {});
   }, [waiting]);
 
-  const updateConfig = useCallback(
-    async (change: Partial<Config>) => {
-      if (!config) return false;
-      const next = { ...config, ...change };
-      setConfig(next);
-      try {
-        setConfig(await api.saveConfig(next));
-        return true;
-      } catch (e) {
-        setConfig(config);
-        say(errorText(e), true);
-        return false;
-      }
-    },
-    [config, say],
+  const updateConfig = useMemo(
+    () => createSaver<Config>({ get: () => latest.current, set: setConfig, save: api.saveConfig, failed: (e) => say(errorText(e), true) }),
+    [say, setConfig],
   );
 
   const openWorkspace = useCallback(
@@ -149,13 +143,13 @@ export function useTota() {
       wsPath.current = w.path;
       setWorkspace(w);
       setInbox(null);
-      await updateConfig({
+      await updateConfig((c) => ({
         activeWorkspace: w.path,
-        recentWorkspaces: [w.path, ...(config?.recentWorkspaces ?? []).filter((p) => p !== w.path)].slice(0, 8),
-      });
+        recentWorkspaces: [w.path, ...c.recentWorkspaces.filter((p) => p !== w.path)].slice(0, 8),
+      }));
       void refreshInbox();
     },
-    [config, refreshInbox, say, updateConfig],
+    [refreshInbox, say, updateConfig],
   );
 
   const setPaused = useCallback(

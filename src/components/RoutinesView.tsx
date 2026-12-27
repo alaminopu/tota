@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Clock, Pause, Play, Plus } from 'lucide-react';
-import type { Mode, Routine, Trigger } from '../lib/types';
+import { AlertTriangle, Clock, Pause, Play, Plus, Repeat } from 'lucide-react';
+import type { Inbox, Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, modeName, timeAgo } from '../lib/format';
@@ -103,10 +103,10 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
         )}
       </header>
 
-      {editing && <Form key={editing.id} initial={editing} onCancel={() => setEditing(null)} onSave={save} />}
+      {editing && <Form key={editing.id} initial={editing} inbox={tota.inbox} onCancel={() => setEditing(null)} onSave={save} />}
 
       {routines.length === 0 && !editing && (
-        <Empty title="No routines yet">
+        <Empty icon={<Repeat size={20} className="nav-routines" />} title="No routines yet">
           <p>Start from one of these, or write your own.</p>
           <div className="btns center">
             {TEMPLATES.map((t) => (
@@ -165,10 +165,11 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
   );
 }
 
-function Form({ initial, onCancel, onSave }: { initial: Routine; onCancel: () => void; onSave: (r: Routine) => void }) {
+function Form({ initial, inbox, onCancel, onSave }: { initial: Routine; inbox: Inbox | null; onCancel: () => void; onSave: (r: Routine) => void }) {
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
+  const missing = t.kind !== 'schedule' && inbox && !inbox[t.kind].configured && { linear: 'Linear', github: 'GitHub', slack: 'Slack' }[t.kind];
   const trig = (change: Partial<Trigger>) => setR({ ...r, trigger: { ...t, ...change } });
   return (
     <form
@@ -245,6 +246,12 @@ function Form({ initial, onCancel, onSave }: { initial: Routine; onCancel: () =>
         Instructions
         <textarea className="field" rows={4} value={r.instruction} onChange={(e) => setR({ ...r, instruction: e.target.value })} required />
       </label>
+      {missing && (
+        <div className="warn">
+          <AlertTriangle size={14} />
+          {missing} isn’t connected yet, so this won’t start until you connect it at the bottom of Integrations.
+        </div>
+      )}
       <div className="form-foot">
         <span className="dim">
           {t.kind !== 'schedule' && r.mode === 'code'

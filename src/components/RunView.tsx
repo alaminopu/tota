@@ -9,7 +9,7 @@ import { api, errorText } from '../lib/api';
 import { baseName, isActive, modeName, money, plural } from '../lib/format';
 import Diff from './Diff';
 import GateCard from './GateCard';
-import { Elapsed, Empty, Md, Menu, openLink, StatusTag, useMarker, type MenuItem } from './ui';
+import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
 type Tab = 'chat' | 'changes';
 
@@ -318,7 +318,9 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
         <span className={t.ok === undefined ? 'shimmer' : undefined}>{(t.ok === undefined ? DOING : VERBS)[t.tool ?? ''] ?? t.tool}</span>
         <span className="tool-arg">{t.text.split('\n')[0]}</span>
       </button>
-      {open && <pre className="tool-out">{[t.text.includes('\n') || t.text.length > 90 ? t.text : '', t.output].filter(Boolean).join('\n\n')}</pre>}
+      <Reveal open={open}>
+        <pre className="tool-out">{[t.text.includes('\n') || t.text.length > 90 ? t.text : '', t.output].filter(Boolean).join('\n\n')}</pre>
+      </Reveal>
     </div>
   );
 });

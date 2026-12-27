@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, ExternalLink, RefreshCw, Undo2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Check, ExternalLink, Inbox, RefreshCw, Undo2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -7,7 +7,7 @@ import { plural, timeAgo } from '../lib/format';
 import { collect, dismissItems, findTask, restoreItem, sortInbox, type Item } from '../lib/inbox';
 import type { InboxSource } from './IntegrationsView';
 import Logo from './Logo';
-import { Empty, openLink, StatusTag } from './ui';
+import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 const NAMES: Record<InboxSource, string> = { linear: 'Linear', github: 'GitHub', slack: 'Slack' };
 const GIVES: Record<InboxSource, string> = { linear: 'open issues', github: 'pull requests', slack: 'channel messages' };
@@ -29,12 +29,12 @@ export default function InboxView({ tota, onStarted, onSettings }: { tota: Tota;
   const open = sortInbox(inbox ? collect(inbox) : [], runs, dismissed, ws?.path).todo;
 
   const start = (i: Item) => void tota.attempt(async () => onStarted((await api.start({ ...i.request, workspace: ws!.path })).id));
-  const dismiss = (items: Item[]) => {
-    void tota.updateConfig({ inboxDismissed: dismissItems(dismissed, items) });
-  };
-  const restore = (i: Item) => void tota.updateConfig({ inboxDismissed: restoreItem(dismissed, i) });
+  const list = useRef<HTMLDivElement>(null);
+  const dismiss = (items: Item[], rows: HTMLElement[]) =>
+    void leave(rows, () => tota.updateConfig((c) => ({ inboxDismissed: dismissItems(c.inboxDismissed, items) })));
+  const restore = (i: Item) => void tota.updateConfig((c) => ({ inboxDismissed: restoreItem(c.inboxDismissed, i) }));
   const row = (i: Item, away = false) => (
-    <Row key={i.key} item={i} task={taskFor(i)} away={away} tota={tota} onOpen={onStarted} onStart={() => start(i)} onDismiss={() => dismiss([i])} onRestore={() => restore(i)} />
+    <Row key={i.key} item={i} task={taskFor(i)} away={away} tota={tota} onOpen={onStarted} onStart={() => start(i)} onDismiss={(el) => dismiss([i], [el])} onRestore={() => restore(i)} />
   );
 
   return (
@@ -55,7 +55,7 @@ export default function InboxView({ tota, onStarted, onSettings }: { tota: Tota;
       {!inbox ? (
         <div className="line dim">Loading…</div>
       ) : connected.length === 0 ? (
-        <Empty title="Bring your work here">
+        <Empty icon={<Inbox size={20} className="nav-inbox" />} title="Bring your work here">
           <p>Connect a tool, and its issues, pull requests and messages show up here, ready to hand to an agent.</p>
           <div className="btns center">
             {SOURCES.map((s) => (
@@ -92,11 +92,11 @@ export default function InboxView({ tota, onStarted, onSettings }: { tota: Tota;
               </div>
             ))}
 
-          <div className="group">
+          <div className="group" ref={list}>
             <div className="group-head">
               <h2>To do</h2>
               {todo.length > 1 && (
-                <button className="link-btn" onClick={() => dismiss(todo)}>
+                <button className="link-btn" onClick={() => dismiss(todo, [...(list.current?.querySelectorAll<HTMLElement>('.feed-item') ?? [])])}>
                   Dismiss all
                 </button>
               )}
@@ -129,7 +129,7 @@ export default function InboxView({ tota, onStarted, onSettings }: { tota: Tota;
               <button className="show-more" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>
                 {showDismissed ? 'Hide' : 'Show'} {plural(put.length, 'dismissed item')}
               </button>
-              {showDismissed && put.map((i) => row(i, true))}
+              <Reveal open={showDismissed}>{put.map((i) => row(i, true))}</Reveal>
             </div>
           )}
 
@@ -172,14 +172,15 @@ function Row({
   tota: Tota;
   onOpen: (id: string) => void;
   onStart: () => void;
-  onDismiss: () => void;
+  onDismiss: (row: HTMLElement) => void;
   onRestore: () => void;
 }) {
   const [reply, setReply] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const m = i.slack;
+  const box = useRef<HTMLDivElement>(null);
   return (
-    <div className="feed-item">
+    <div className="feed-item" ref={box}>
       <div className="feed-row">
         <Logo id={i.source} name={i.source} />
         <span className="feed-main">
@@ -215,7 +216,7 @@ function Row({
               <button className="btn" onClick={onStart}>
                 {i.action}
               </button>
-              <button className="btn icon" aria-label={`Dismiss ${i.title}`} title={m ? 'Dismiss' : 'Dismiss. It comes back if there is new activity'} onClick={onDismiss}>
+              <button className="btn icon" aria-label={`Dismiss ${i.title}`} title={m ? 'Dismiss' : 'Dismiss. It comes back if there is new activity'} onClick={() => onDismiss(box.current!)}>
                 <Check size={14} />
               </button>
             </>

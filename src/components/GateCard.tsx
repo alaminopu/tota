@@ -55,9 +55,8 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
             title={feedback ? undefined : 'Write what should change first'}
             onClick={() => {
               if (remember && feedback) {
-                const memory = tota.config?.memory ?? [];
                 const rule = { id: `m-${Date.now()}`, rule: feedback, workspace: run.workspace, createdAt: Date.now() };
-                void tota.updateConfig({ memory: [...memory, rule] });
+                void tota.updateConfig((c) => ({ memory: [...c.memory, rule] }));
               }
               void answer({ approved: false, feedback });
             }}
