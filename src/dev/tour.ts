@@ -1,4 +1,4 @@
-/** Plays a whole task in the website's demo, with a drawn cursor, until the visitor takes over. */
+/** Plays a morning and a whole task in the website's demo, with a drawn cursor, until the visitor takes over. */
 import { pace, wait } from './pace';
 
 const params = new URLSearchParams(location.search);
@@ -86,6 +86,17 @@ async function play() {
 
   try {
     step(0);
+    if (!from) {
+      await pause(2600);
+      await click(button('Send reply'));
+      await pause(1700);
+      const review = await until(() => [...document.querySelectorAll<HTMLElement>('.run-row')].find((r) => r.textContent?.includes('PR #209')));
+      if (review.getAttribute('aria-expanded') !== 'true') await click(() => review);
+      await pause(3200);
+      document.querySelector('.scroll')!.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    step(1);
     const box = await until(() => document.querySelector<HTMLTextAreaElement>('.composer textarea:not(:disabled)'));
     await pause(900);
     const spot = box.getBoundingClientRect();
@@ -103,12 +114,11 @@ async function play() {
     await click(() => document.querySelector<HTMLElement>('.access .picker-list .plan'));
     await click(() => document.querySelector<HTMLButtonElement>('.send:not(:disabled)'));
 
-    step(1);
+    step(2);
     await until(() => document.querySelector('.gate'));
     await pause(2400);
     await click(button('Approve and start'));
 
-    step(2);
     await until(() => document.querySelector('.decide'));
 
     step(3);
@@ -135,5 +145,13 @@ async function play() {
 
 if (params.has('tour')) void play();
 else if (params.has('view')) {
-  void until(() => [...document.querySelectorAll<HTMLElement>('button.nav')].find((b) => b.textContent?.includes(params.get('view')!))).then((b) => b.click());
+  // One page, then whatever to press on it: ?view=Settings&press=Automation
+  void (async () => {
+    (await until(() => [...document.querySelectorAll<HTMLElement>('button.nav')].find((b) => b.textContent?.includes(params.get('view')!)))).click();
+    for (const text of params.getAll('press')) {
+      // The one before may still be folding away.
+      await new Promise((r) => setTimeout(r, 600));
+      (await until(() => [...document.querySelectorAll<HTMLElement>('main button, .canvas button')].find((b) => b.textContent?.includes(text)))).click();
+    }
+  })();
 }

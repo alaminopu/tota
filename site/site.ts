@@ -16,7 +16,7 @@ const fit = (box: HTMLElement, wide: [number, number], narrow: [number, number])
   new ResizeObserver(draw).observe(box);
 };
 fit(demo.parentElement!, [1240, 780], [500, 760]);
-document.querySelectorAll<HTMLElement>('.shot').forEach((s) => fit(s, s.classList.contains('wide') ? [1120, 520] : [780, 640], [620, 560]));
+document.querySelectorAll<HTMLElement>('.shot').forEach((s) => fit(s, s.classList.contains('tall') ? [1120, 720] : s.classList.contains('wide') ? [1120, 520] : [780, 640], [620, 560]));
 
 // The pictures further down are the same live app, so they load once they are near.
 const near = new IntersectionObserver(
