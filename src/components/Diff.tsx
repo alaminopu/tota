@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { highlight, languageOf, type Token } from '../lib/highlight';
+import { Tokens } from './Code';
 import { Reveal } from './ui';
 import type { FileChange } from '../lib/types';
 
@@ -44,6 +46,31 @@ export function parseDiff(diff: string): Row[][] {
   return files;
 }
 
+/** Colors for each row. Both sides of a hunk are read as whole pieces, so a string or comment over several lines is right. */
+export function colorRows(rows: Row[], language?: string): (Token[] | undefined)[] {
+  const out: (Token[] | undefined)[] = rows.map(() => undefined);
+  if (!language) return out;
+  const flush = (side: number[]) => {
+    const lines = highlight(side.map((i) => rows[i].text).join('\n'), language);
+    side.forEach((row, i) => (out[row] = lines[i]));
+  };
+  let before: number[] = [];
+  let after: number[] = [];
+  const end = () => {
+    if (before.length) flush(before);
+    if (after.length) flush(after);
+    before = [];
+    after = [];
+  };
+  rows.forEach((r, i) => {
+    if (r.kind === 'hunk') end();
+    if (r.kind === 'ctx' || r.kind === 'del') before.push(i);
+    if (r.kind === 'ctx' || r.kind === 'add') after.push(i);
+  });
+  end();
+  return out;
+}
+
 const NAMES: Record<string, string> = { A: 'new', D: 'deleted', R: 'renamed', M: '' };
 const LIMIT = 400;
 
@@ -61,7 +88,11 @@ export default function Diff({ diff, files }: { diff: string; files: FileChange[
 const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: FileChange; rows: Row[]; open: boolean }) {
   const [shown, setShown] = useState(open);
   const [all, setAll] = useState(false);
-  const visible = all ? rows : rows.slice(0, LIMIT);
+  const visible = useMemo(() => (all ? rows : rows.slice(0, LIMIT)), [all, rows]);
+  // Kept once opened, so the rows stay colored while they fold away.
+  const seen = useRef(false);
+  if (shown) seen.current = true;
+  const colors = useMemo(() => (seen.current ? colorRows(visible, languageOf(file.path)) : []), [shown, visible, file.path]);
   const slash = file.path.lastIndexOf('/') + 1;
   return (
     <section className="diff-file">
@@ -82,7 +113,7 @@ const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: File
               <div key={i} className={`row ${r.kind}`}>
                 <span className="no">{r.oldNo}</span>
                 <span className="no">{r.newNo}</span>
-                <span className="code">{r.text || ' '}</span>
+                <span className="code">{colors[i]?.length ? <Tokens line={colors[i]} /> : r.text || ' '}</span>
               </div>
             ))}
             {rows.length === 0 && <div className="diff-empty">No text changes to show.</div>}

@@ -5,6 +5,8 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck } from 'lucide-react';
 import type { Mode, Run } from '../lib/types';
 import { statusText, statusTone } from '../lib/format';
+import { looksLikeShell } from '../lib/highlight';
+import { Code } from './Code';
 
 export const openLink = (url: string) => void openUrl(url).catch(() => {});
 
@@ -25,6 +27,18 @@ export const Md = React.memo(function Md({ text }: { text: string }) {
               {children}
             </a>
           ),
+          pre: ({ children }) => {
+            const code = React.isValidElement<{ className?: string; children?: React.ReactNode }>(children) ? children.props : {};
+            const text = String(code.children ?? '').replace(/\n$/, '');
+            const language = /language-(\S+)/.exec(code.className ?? '')?.[1] ?? (looksLikeShell(text) ? 'bash' : undefined);
+            return (
+              <pre>
+                <code>
+                  <Code text={text} language={language} />
+                </code>
+              </pre>
+            );
+          },
           // Remote images would let model output call out to other servers.
           img: ({ alt }) => <em>[image: {alt || 'no description'}]</em>,
         }}
