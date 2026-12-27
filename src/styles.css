@@ -613,6 +613,9 @@ button.feed-title:hover { color: var(--accent-ink); }
 .source-head > :last-child { margin-left: auto; font-size: 12.5px; }
 .source-body { padding: 0 16px 16px; }
 .source-body h2 { margin-top: 18px; }
+.tools-only { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); }
+.warn .btn { margin-left: auto; flex: none; }
+.routine-main .warn { margin: 8px 0 0; }
 .catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 .catalog-item { display: flex; align-items: center; gap: 11px; padding: 11px 13px; border-radius: 12px; box-shadow: var(--lift); color: var(--ink-3); transition: background-color 0.15s, box-shadow 0.2s, transform 0.2s var(--ease); }
 .catalog-item:hover { transform: translateY(-2px); box-shadow: var(--lift), 0 8px 18px rgba(28, 25, 20, 0.07); }
