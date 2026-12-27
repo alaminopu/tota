@@ -286,7 +286,7 @@ async fn code_run_is_isolated_reviewed_applied_and_resumable() {
     let stale = t.engine.apply(&id, "0000").await.unwrap_err();
     assert!(stale.contains("different"), "{stale}");
     t.engine.apply(&id, &c.tree).await.unwrap();
-    assert_eq!(std::fs::read_to_string(t.repo.join("hello.txt")).unwrap(), "hello\n");
+    assert_eq!(std::fs::read_to_string(t.repo.join("hello.txt")).unwrap().replace("\r\n", "\n"), "hello\n");
     assert!(sh(&t.repo, "git diff --cached --name-only").is_empty());
 
     t.engine.send(&id, "MORE please").unwrap();
@@ -464,13 +464,19 @@ async fn uncommitted_work_and_setup_command() {
     let Some(t) = setup("dirty") else { return };
     std::fs::write(t.repo.join("base.txt"), "edited\n").unwrap();
     std::fs::write(t.repo.join("new.txt"), "new\n").unwrap();
-    let ws = tota_lib::util::real_path(&t.repo).unwrap().display().to_string();
+    let ws = tota_lib::git::inspect(&t.repo.display().to_string()).await.path;
+    let command = if cfg!(windows) {
+        "type base.txt && type new.txt && cd /d \"%TOTA_WORKSPACE%\""
+    } else {
+        "cat base.txt new.txt && test -d \"$TOTA_WORKSPACE\""
+    };
     let mut c = t.engine.config();
-    c.workspaces.insert(ws, WorkspaceConfig { setup_command: "cat base.txt new.txt && test -d \"$TOTA_WORKSPACE\"".into() });
+    c.workspaces.insert(ws, WorkspaceConfig { setup_command: command.into() });
     t.engine.save_config(c).unwrap();
     let id = t.start_with("BUILD it", "code", |r| r.include_uncommitted = true).await;
     let r = t.done(&id).await;
-    assert_eq!(tool(&r, "setup")[0].output.as_deref().map(str::trim), Some("edited\nnew"));
+    let out = tool(&r, "setup")[0].output.clone().unwrap_or_default().replace("\r\n", "\n");
+    assert_eq!(out.trim(), "edited\nnew");
     assert_eq!(r.files_changed, 1, "only the agent's work counts: {r:#?}");
     let c = t.engine.changes(&id).await.unwrap();
     t.engine.apply(&id, &c.tree).await.unwrap();

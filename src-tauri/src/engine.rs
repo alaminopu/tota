@@ -486,8 +486,11 @@ impl Engine {
         self.update(id, |r| r.messages.push(msg.clone()));
         self.emit_message(id, &msg);
         let mut cmd = self.sandboxed(id, &dest, "code", if cfg!(windows) { "cmd" } else { "sh" }).await?;
-        cmd.args([if cfg!(windows) { "/C" } else { "-c" }, &setup])
-            .current_dir(&dest)
+        #[cfg(windows)]
+        cmd.args(["/S", "/C"]).raw_arg(format!("\"{setup}\"")); // cmd has its own quoting rules
+        #[cfg(not(windows))]
+        cmd.args(["-c", &setup]);
+        cmd.current_dir(&dest)
             .env("TOTA_WORKSPACE", &r.workspace)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
