@@ -1,4 +1,6 @@
-The first Tota you can download. It is a beta: expect rough edges, and [report what goes wrong](https://github.com/alaminopu/tota/issues).
+**New in beta 2: a running task can stop asking.** Choose **Don't ask** under the message box at any time, or **Don't ask again** on an approval. It still asks before anything reaches beyond the task's copy.
+
+This is a beta: expect rough edges, and [report what goes wrong](https://github.com/alaminopu/tota/issues).
 
 **What it does**
 - Gathers your pull requests, issues, mentions, errors and meetings on one screen each morning, and prepares the work if you let it.
