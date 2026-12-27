@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, Link2 } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
+import { linkOf, type Service } from '../lib/connect';
 import { api } from '../lib/api';
 import { SLACK_APP_LINK } from '../lib/catalog';
 import { baseName, plural } from '../lib/format';
@@ -11,7 +12,6 @@ import { openLink, SavedInput, Setting, Toggle, radio, radioKeys } from './ui';
 export function LinearSource({ tota }: { tota: Tota }) {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
-  const feed = tota.inbox?.linear;
   const save = async (value: string) => {
     setBusy(true);
     await tota.attempt(async () => {
@@ -24,7 +24,7 @@ export function LinearSource({ tota }: { tota: Tota }) {
   return (
     <div className="panel">
       <Setting title="Status">
-        <Status tota={tota} feed={feed} busy={busy} />
+        <Status tota={tota} service="linear" busy={busy} />
       </Setting>
       <Setting
         title="API key"
@@ -60,9 +60,11 @@ export function LinearSource({ tota }: { tota: Tota }) {
   );
 }
 
-function Status({ tota, feed, busy }: { tota: Tota; feed?: { configured: boolean; account?: string; error?: string | null }; busy: boolean }) {
-  const text = tota.inboxLoading || busy ? 'Checking…' : feed?.error ?? (feed?.configured ? `Connected${feed.account ? ` to ${feed.account}` : ''}` : 'Not connected');
-  return <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>{text}</span>;
+function Status({ tota, service, busy = false, as = 'Connected to' }: { tota: Tota; service: Service; busy?: boolean; as?: string }) {
+  const on = linkOf(service, tota) === 'on';
+  const feed = on ? tota.inbox?.[service] : undefined;
+  const text = tota.inboxLoading || busy ? 'Checking…' : feed?.error ?? (on ? (feed?.account ? `${as} ${feed.account}` : 'Connected') : 'Not connected');
+  return <span className={feed?.error ? 'minus' : on ? 'plus' : 'dim'}>{text}</span>;
 }
 
 export function SlackSource({ tota }: { tota: Tota }) {
@@ -93,7 +95,7 @@ export function SlackSource({ tota }: { tota: Tota }) {
     return (
       <div className="panel">
         <Setting title="Status" help={personal ? 'Tota sees Slack as you, and what you send from here is posted under your name.' : 'Connected as a bot, which only sees channels it was invited to.'}>
-          <Status tota={tota} feed={tota.inbox?.slack} busy={busy} />
+          <Status tota={tota} service="slack" busy={busy} />
           <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
             {personal ? 'Change token' : 'Connect as yourself'}
           </button>
@@ -533,14 +535,11 @@ export function GitlabSource({ tota }: { tota: Tota }) {
 }
 
 export function GithubSource({ tota }: { tota: Tota }) {
-  const gh = tota.inbox?.github;
   const ws = tota.workspace;
   return (
     <div className="panel">
-      <Setting title="GitHub CLI" help={gh?.configured ? undefined : <>Tota uses your <code>gh</code> login. Run <code>gh auth login</code> in a terminal, then check again.</>}>
-        <span className={gh?.error ? 'minus' : gh?.configured ? 'plus' : 'dim'}>
-          {tota.inboxLoading ? 'Checking…' : gh?.error ?? (gh?.configured ? `Signed in as ${gh.account}` : 'Not signed in')}
-        </span>
+      <Setting title="GitHub CLI" help={linkOf('github', tota) === 'on' ? undefined : <>Tota uses your <code>gh</code> login. Run <code>gh auth login</code> in a terminal, then check again.</>}>
+        <Status tota={tota} service="github" as="Signed in as" />
         <button className="btn" disabled={tota.inboxLoading} onClick={() => void tota.attempt(tota.refreshInbox)}>
           Check again
         </button>

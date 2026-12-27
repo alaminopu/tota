@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Bell, Clock, Folder, History, Pause, Pencil, Play, Plus, Repeat, Trash2 } from 'lucide-react';
-import type { Inbox, Mode, Routine, Trigger } from '../lib/types';
+import type { Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { needs, type Known, type Service } from '../lib/connect';
 import { baseName, modeName, agoShort, fullTime } from '../lib/format';
 import Logo from './Logo';
 import Picker from './Picker';
@@ -78,9 +79,13 @@ function describe(t: Trigger): string {
   }
 }
 
+/** What was being written when the user left to connect a service. */
+let parked: { project?: string; routine: Routine } | null = null;
+
 /** All routines, or with `project` only that one's. */
-export default function RoutinesView({ tota, project, onShowToday }: { tota: Tota; project?: string; onShowToday: () => void }) {
-  const [editing, setEditing] = useState<Routine | null>(null);
+export default function RoutinesView({ tota, project, onShowToday, onConnect }: { tota: Tota; project?: string; onShowToday: () => void; onConnect: (s: Service) => void }) {
+  const [editing, setEditing] = useState<Routine | null>(() => (parked && parked.project === project ? parked.routine : null));
+  useEffect(() => void (parked = null), []);
   const routines = tota.routines.filter((r) => !project || r.workspace === project);
   const ws = project ?? tota.workspace?.path ?? '';
 
@@ -115,7 +120,10 @@ export default function RoutinesView({ tota, project, onShowToday }: { tota: Tot
         )}
       </header>
 
-      {editing && <Form key={editing.id} initial={editing} inbox={tota.inbox} projects={project ? [] : tota.config!.recentWorkspaces} onCancel={() => setEditing(null)} onSave={save} />}
+      {editing && <Form key={editing.id} initial={editing} known={tota} onConnect={(s, routine) => {
+        parked = { project, routine };
+        onConnect(s);
+      }} projects={project ? [] : tota.config!.recentWorkspaces} onCancel={() => setEditing(null)} onSave={save} />}
 
       {routines.length === 0 && !editing && (
         <Empty icon={<Repeat size={20} className="nav-routines" />} title="No routines yet">
@@ -152,7 +160,7 @@ export default function RoutinesView({ tota, project, onShowToday }: { tota: Tot
                 {!project && <Bit icon={Folder} name="Project">{baseName(r.workspace)}</Bit>}
                 {!!r.lastFiredAt && <Bit icon={History} name={`Last ran ${fullTime(r.lastFiredAt)}`}>{agoShort(r.lastFiredAt)}</Bit>}
               </Bits>
-              {r.enabled && r.lastError && <div className="routine-sub minus">{r.lastError}</div>}
+              {r.enabled && (needs(r.trigger.kind, tota) ? <Need kind={r.trigger.kind} known={tota} onConnect={onConnect} /> : r.lastError && <div className="routine-sub minus">{r.lastError}</div>)}
             </div>
             <Act
               icon={Play}
@@ -177,18 +185,31 @@ export default function RoutinesView({ tota, project, onShowToday }: { tota: Tot
   );
 }
 
-function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine; inbox: Inbox | null; /** To choose from. */ projects: string[]; onCancel: () => void; onSave: (r: Routine) => void }) {
+function Need({ kind, known, onConnect }: { kind: Trigger['kind']; known: Known; onConnect: (s: Service) => void }) {
+  const need = needs(kind, known);
+  return need && (
+    <div className="warn">
+      <AlertTriangle size={14} />
+      <span>{need.text}</span>
+      <button type="button" className="btn" onClick={() => onConnect(need.service)}>
+        {need.action}
+      </button>
+    </div>
+  );
+}
+
+export function Form({ initial, known, projects, onConnect, onCancel, onSave }: { initial: Routine; known: Known; onConnect: (s: Service, now: Routine) => void; /** To choose from. */ projects: string[]; onCancel: () => void; onSave: (r: Routine) => void }) {
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
-  const missing = t.kind !== 'schedule' && inbox && !inbox[t.kind].configured && !(t.kind === 'github' && inbox.gitlab.configured) && { linear: 'Linear', jira: 'Jira', sentry: 'Sentry', github: 'GitHub or GitLab', slack: 'Slack' }[t.kind];
+  const now = () => ({ ...r, trigger: { ...t, everyMinutes: repeat ? t.everyMinutes || 60 : 0 } });
   const trig = (change: Partial<Trigger>) => setR({ ...r, trigger: { ...t, ...change } });
   return (
     <form
       className="form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ ...r, trigger: { ...t, everyMinutes: repeat ? t.everyMinutes || 60 : 0 } });
+        onSave(now());
       }}
     >
       <label>
@@ -279,12 +300,7 @@ function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine
           Autopilot: open the pull request and fix failing checks without asking
         </label>
       )}
-      {missing && (
-        <div className="warn">
-          <AlertTriangle size={14} />
-          {missing} isn’t connected yet, so this won’t start until you connect it at the bottom of Integrations.
-        </div>
-      )}
+      <Need kind={t.kind} known={known} onConnect={(s) => onConnect(s, now())} />
       <div className="form-foot">
         <span className="dim">
           {t.kind !== 'schedule' && r.mode === 'code'

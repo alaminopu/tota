@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { agentReady } from './agent';
 import { api, errorText } from './api';
+import { newest } from './connect';
 import { withProject } from './projects';
 import { createSaver } from './saver';
 import { baseName, isActive, needsYou } from './format';
@@ -62,14 +63,16 @@ export function useTota() {
     if (wsPath.current === path) setWorkspace(w);
   }, []);
 
+  const askInbox = useRef(newest()).current;
   const refreshInbox = useCallback(async () => {
     const path = wsPath.current;
+    const current = askInbox();
     setInboxLoading(true);
     try {
       const next = await api.inbox(path);
-      if (wsPath.current === path) setInbox(next);
+      if (current() && wsPath.current === path) setInbox(next);
     } finally {
-      setInboxLoading(false);
+      if (current()) setInboxLoading(false);
     }
   }, []);
 

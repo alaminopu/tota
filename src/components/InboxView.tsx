@@ -5,6 +5,7 @@ import {
 import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { linkOf } from '../lib/connect';
 import { agoShort, fullTime, listed, plural } from '../lib/format';
 import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Detail, type Item, otherHost } from '../lib/inbox';
 import { isPr } from '../lib/pr';
@@ -34,9 +35,9 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const [limit, setLimit] = useState(PAGE);
   const [showDismissed, setShowDismissed] = useState(false);
 
-  const connected = SOURCES.filter((s) => inbox?.[s].configured);
+  const connected = SOURCES.filter((s) => linkOf(s, tota) === 'on');
   const other = otherHost(ws?.remoteUrl);
-  const missing = SOURCES.filter((s) => inbox && !inbox[s].configured && s !== other);
+  const missing = SOURCES.filter((s) => inbox && linkOf(s, tota) !== 'on' && s !== other);
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
   const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });

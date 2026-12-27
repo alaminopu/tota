@@ -40,6 +40,10 @@ export default function App() {
     setRunId(null);
     setPr(null);
   };
+  const connect = (id: InboxSource) => {
+    setSource(id);
+    go('integrations');
+  };
   const agentSettings = () => {
     setSettingsTab('agent');
     go('settings');
@@ -251,13 +255,10 @@ export default function App() {
                 setSettingsTab('automation');
                 go('settings');
               }}
-              onConnect={(id) => {
-                setSource(id);
-                go('integrations');
-              }}
+              onConnect={connect}
             />
           ) : view === 'routines' ? (
-            <RoutinesView tota={tota} onShowToday={() => go('today')} />
+            <RoutinesView tota={tota} onShowToday={() => go('today')} onConnect={connect} />
           ) : view === 'integrations' ? (
             <IntegrationsView tota={tota} source={source} onSource={setSource} />
           ) : view === 'activity' ? (
