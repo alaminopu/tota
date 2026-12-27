@@ -562,14 +562,6 @@ pub async fn merge(pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String
     run("gh", &["pr", "merge", &pr.url, how, "--match-head-commit", sha], cwd).await.map(|_| ())
 }
 
-pub fn has_slack(e: &Engine) -> bool {
-    slack(e).is_some()
-}
-
-pub fn has_linear(e: &Engine) -> bool {
-    linear(e).is_some()
-}
-
 pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
     let watched = parse_channels(&e.config().slack_channels);
     let slack_feed = async {

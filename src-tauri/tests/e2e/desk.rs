@@ -424,3 +424,46 @@ async fn the_app_hears_only_about_changes() {
     desk::dismiss(&e, "issue:id-ENG-81", true).unwrap();
     assert_eq!(count(), 2);
 }
+
+/// From someone's message or pull request to the finished answer, with nobody clicking.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_are_prepared_or_sent_as_chosen() {
+    let Some(d) = desk("desk-chain").await else { return };
+    let sent = |text: &str| POSTED.lock().unwrap().iter().filter(|p| p.contains(text)).count();
+    let reviews = || std::fs::read_to_string(d.t.repo.join("../gh.log")).unwrap_or_default().matches("pr review").count();
+    let change = |n: u32| {
+        let mut p = pr(&format!("{APP}/{n}"), "a", "SUCCESS", T1);
+        p["title"] = json!("CHAIN");
+        json!([p])
+    };
+    d.set(|c| {
+        c.desk.slack_user = "UCHAIN".into();
+        c.desk.projects.insert("slack".into(), d.t.repo.display().to_string());
+    });
+
+    // Prepare: everything is ready, and nothing has left.
+    d.levels(Level::Prepare, Level::Off, Level::Prepare, Level::Off);
+    let message = mention("UCHAIN", "CHAIN why did the nightly job stop?");
+    github(&d.t.repo, "pr-list-review", change(31));
+    d.refresh().await;
+    let r = d.run(&message).await;
+    assert_eq!((r.proposals[0].kind.as_str(), r.proposals[0].state.as_str()), ("slack_reply", "ready"));
+    let r = d.run(&format!("review:{APP}/31")).await;
+    assert_eq!(r.report.as_ref().unwrap().verdict, "changes");
+    assert_eq!((r.proposals[0].kind.as_str(), r.proposals[0].state.as_str()), ("pr_review", "ready"));
+    assert_eq!((sent("Chain: the job"), reviews()), (0, 0));
+
+    // Do: both go out, once.
+    d.levels(Level::Do, Level::Off, Level::Do, Level::Off);
+    let message = mention("UCHAIN", "CHAIN and the weekly one?");
+    github(&d.t.repo, "pr-list-review", change(32));
+    d.refresh().await;
+    for key in [message, format!("review:{APP}/32")] {
+        let id = d.run(&key).await.id;
+        d.t.until(&id, "sent", |r| r.proposals.iter().all(|p| p.state == "sent")).await;
+    }
+    d.refresh().await;
+    d.all_done().await;
+    assert_eq!((sent("Chain: the job"), reviews()), (1, 1));
+}

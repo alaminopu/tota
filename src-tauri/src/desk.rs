@@ -312,7 +312,9 @@ pub async fn refresh(e: &Arc<Engine>) {
 }
 
 pub async fn tick(e: &Arc<Engine>) {
-    if !e.paused() {
+    // A look that is still going on is recent enough.
+    let idle = e.desk.collecting.try_lock().is_ok();
+    if idle && !e.paused() {
         refresh(e).await;
     }
 }
@@ -392,7 +394,7 @@ fn github_error(project: &str, raw: &str) -> String {
 }
 
 async fn linear(e: &Engine) -> Batch {
-    let result = match api::has_linear(e) {
+    let result = match api::linear_connected(e) {
         true => api::my_issues(e).await.map(|all| all.into_iter().map(from_issue).collect()),
         false => Ok(vec![]),
     };
@@ -402,7 +404,7 @@ async fn linear(e: &Engine) -> Batch {
 async fn slack(e: &Engine) -> Batch {
     let cfg = e.config();
     let user = cfg.desk.slack_user.trim();
-    let result = match api::has_slack(e) && !user.is_empty() {
+    let result = match api::slack_connected(e) && !user.is_empty() {
         true => mentions(e, &api::parse_channels(&cfg.slack_channels), user).await,
         false => Ok(vec![]),
     };
@@ -623,7 +625,10 @@ async fn request(f: &Found, level: Level, workspace: String) -> Result<Option<St
         _ => {
             let log = api::failed_checks(&f.item.url, &f.head, Path::new(&workspace)).await;
             let log = log.map_err(|why| format!("The failing checks could not be read: {}", why.lines().next().unwrap_or_default()))?;
-            return Ok(log.map(|log| own_pr_request(f, workspace, Some(&log))));
+            return Ok(match log {
+                api::Checks::Failed(log) => Some(own_pr_request(f, workspace, Some(&log))),
+                api::Checks::Wait | api::Checks::Moved => None,
+            });
         }
     }))
 }

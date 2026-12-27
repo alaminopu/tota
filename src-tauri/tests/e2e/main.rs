@@ -208,6 +208,11 @@ fn script(messages: &[Value]) -> Value {
                 say("Used it."),
             ]
         }
+        "Someone" if prompt.contains("CHAIN") => vec![call("propose", json!({ "kind": "slack_reply", "body": "Chain: the job was disabled." })), say("Told them.")],
+        "Review" if prompt.contains("CHAIN") => vec![
+            call("submit_review", json!({ "verdict": "changes", "summary": "Chain review.", "walkthrough": [], "findings": [{ "severity": "critical", "title": "It loses data", "file": "a.rs", "line": 3, "detail": "d", "fix": "f" }] })),
+            say("Reviewed."),
+        ],
         "TOOLS" => proposals::steps(&prompt),
         _ => vec![say("ok")],
     };

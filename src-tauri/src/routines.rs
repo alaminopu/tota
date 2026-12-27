@@ -25,7 +25,9 @@ pub fn spawn(engine: Arc<Engine>) {
             tick(&engine).await;
             if n % 2 == 0 {
                 engine.refresh_prs().await;
-                crate::desk::tick(&engine).await;
+                // On its own, so a slow service doesn't hold up routines.
+                let e = engine.clone();
+                tokio::spawn(async move { crate::desk::tick(&e).await });
             }
             n += 1;
         }
