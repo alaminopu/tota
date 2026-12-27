@@ -1,15 +1,21 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, FileText, UnfoldVertical } from 'lucide-react';
 import { highlight, languageOf, type Token } from '../lib/highlight';
 import { Tokens } from './Code';
-import { Reveal } from './ui';
+import { Reveal, still } from './ui';
+import { errorText } from '../lib/api';
 import type { FileChange } from '../lib/types';
 
-interface Row {
+export interface Row {
   kind: 'add' | 'del' | 'ctx' | 'hunk' | 'note';
   text: string;
   oldNo?: number;
   newNo?: number;
+  /** On a hunk: the lines it starts at, before and after the change. */
+  from?: [number, number];
+  /** On a hunk: which one it is in the file, and the unchanged lines still hidden above it. */
+  hunk?: number;
+  hidden?: number;
 }
 
 /** Split a git diff into one list of rows per file, in git's order. */
@@ -27,13 +33,13 @@ export function parseDiff(diff: string): Row[][] {
       continue;
     }
     if (!rows) continue;
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)/.exec(line);
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)/.exec(line);
     if (hunk) {
       inHunk = true;
-      a = Number(hunk[1]);
-      b = Number(hunk[2]);
-      // The first hunk needs no divider unless git names what it is in.
-      if (hunk[3] || rows.some((r) => r.kind !== 'note')) rows.push({ kind: 'hunk', text: hunk[3] || '⋯' });
+      // A side without lines names the line before it.
+      a = Number(hunk[1]) + (hunk[2] === '0' ? 1 : 0);
+      b = Number(hunk[3]) + (hunk[4] === '0' ? 1 : 0);
+      rows.push({ kind: 'hunk', text: hunk[5], from: [a, b] });
     } else if (!inHunk) {
       if (/^(Binary files|rename |old mode|new mode|similarity)/.test(line)) {
         rows.push({ kind: 'note', text: line });
@@ -71,60 +77,255 @@ export function colorRows(rows: Row[], language?: string): (Token[] | undefined)
   return out;
 }
 
+/** How many unchanged lines were asked for, by hunk. TAIL is what follows the last one. */
+export type Unfolded = Record<number, number>;
+export const TAIL = -1;
+
+/** Adds the unchanged lines that were asked for. `lines` is the whole file after the change. */
+export function unfold(rows: Row[], shown: Unfolded, lines: string[] | null): Row[] {
+  const out: Row[] = [];
+  // The line that comes next, before and after the change.
+  let old = 1;
+  let next = 1;
+  let hunk = 0;
+  const add = (from: number, to: number, shift: number) => {
+    for (let n = from; n < to; n++) out.push({ kind: 'ctx', text: lines![n - 1] ?? '', oldNo: n + shift, newNo: n });
+  };
+  for (const r of rows) {
+    if (r.kind === 'hunk' && r.from) {
+      const [a, b] = r.from;
+      const gap = Math.max(0, b - next);
+      const n = lines ? Math.min(gap, shown[hunk] ?? 0) : 0;
+      if (gap > n || (gap === 0 && r.text)) out.push({ ...r, hunk, hidden: gap - n });
+      add(b - n, b, a - b);
+      old = a;
+      next = b;
+      hunk++;
+      continue;
+    }
+    out.push(r);
+    if (r.newNo) next = r.newNo + 1;
+    if (r.oldNo) old = r.oldNo + 1;
+  }
+  if (lines && shown[TAIL]) add(next, Math.min(lines.length + 1, next + shown[TAIL]), old - next);
+  return out;
+}
+
+/** What to unfold so that `line` shows, or nothing if it already does. */
+export function reach(rows: Row[], line: number): Unfolded {
+  let next = 1;
+  let hunk = 0;
+  for (const r of rows) {
+    if (r.newNo === line) return {};
+    if (r.from) {
+      if (line >= next && line < r.from[1]) return { [hunk]: r.from[1] - Math.max(next, line - 4) };
+      next = r.from[1];
+      hunk++;
+    }
+    if (r.newNo) next = r.newNo + 1;
+  }
+  return line >= next ? { [TAIL]: line - next + 5 } : {};
+}
+
+/** Something to say about a line, shown under it. */
+export interface Note {
+  path: string;
+  line?: number | null;
+  body: React.ReactNode;
+}
+/** Where to go. `n` makes asking for the same place again count. */
+export interface Focus {
+  path: string;
+  line?: number | null;
+  n: number;
+}
+
 const NAMES: Record<string, string> = { A: 'new', D: 'deleted', R: 'renamed', M: '' };
 const LIMIT = 400;
+/** Lines to unfold at a time; a gap not much larger opens whole. */
+const STEP = 30;
 
-export default function Diff({ diff, files }: { diff: string; files: FileChange[] }) {
+export default function Diff({
+  diff,
+  files,
+  read,
+  onOpen,
+  notes = [],
+  focus,
+}: {
+  diff: string;
+  files: FileChange[];
+  /** A whole file after the change, for the lines a diff leaves out. */
+  read?: (path: string) => Promise<string>;
+  onOpen?: (path: string) => void;
+  notes?: Note[];
+  focus?: Focus | null;
+}) {
   const parsed = useMemo(() => parseDiff(diff), [diff]);
   return (
     <div className="diff">
       {files.map((f, i) => (
-        <DiffFile key={f.path} file={f} rows={parsed[i] ?? []} open={files.length <= 12} />
+        <DiffFile
+          key={f.path}
+          file={f}
+          rows={parsed[i] ?? NONE}
+          open={files.length <= 12}
+          read={f.status === 'D' ? undefined : read}
+          onOpen={f.status === 'D' ? undefined : onOpen}
+          notes={notes.filter((n) => n.path === f.path)}
+          focus={focus?.path === f.path ? focus : null}
+        />
       ))}
     </div>
   );
 }
+const NONE: Row[] = [];
 
-const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: FileChange; rows: Row[]; open: boolean }) {
-  const [shown, setShown] = useState(open);
+function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: FileChange; rows: Row[]; open: boolean; read?: (path: string) => Promise<string>; onOpen?: (path: string) => void; notes: Note[]; focus: Focus | null }) {
+  const [shown, setShown] = useState(open || notes.length > 0);
   const [all, setAll] = useState(false);
-  const visible = useMemo(() => (all ? rows : rows.slice(0, LIMIT)), [all, rows]);
+  const [lines, setLines] = useState<string[] | null>(null);
+  const [more, setMore] = useState<Unfolded>({});
+  const [failed, setFailed] = useState('');
+  const box = useRef<HTMLElement>(null);
+
+  // The file changed under us, so what was unfolded is no longer right.
+  const from = useRef(rows);
+  if (from.current !== rows) {
+    from.current = rows;
+    setLines(null);
+    setMore({});
+  }
+
+  const full = useMemo(() => unfold(rows, more, lines), [rows, more, lines]);
+  const visible = useMemo(() => (all ? full : full.slice(0, LIMIT)), [all, full]);
   // Kept once opened, so the rows stay colored while they fold away.
   const seen = useRef(false);
   if (shown) seen.current = true;
   const colors = useMemo(() => (seen.current ? colorRows(visible, languageOf(file.path)) : []), [shown, visible, file.path]);
+
+  const reveal = async (want: Unfolded) => {
+    if (!read) return;
+    try {
+      if (!lines) {
+        const text = await read(file.path);
+        setLines(text.replace(/\n$/, '').split('\n'));
+      }
+      setMore((m) => Object.entries(want).reduce((o, [k, n]) => ({ ...o, [k]: Math.max(o[Number(k)] ?? 0, n) }), m));
+      setFailed('');
+    } catch (e) {
+      setFailed(errorText(e));
+    }
+  };
+
+  const go = (line?: number | null) => {
+    const wait = shown ? 40 : 300;
+    setShown(true);
+    const show = () =>
+      window.setTimeout(() => {
+        const row = line ? box.current?.querySelector<HTMLElement>(`[data-line="${line}"]`) : null;
+        (row ?? box.current)?.scrollIntoView({ block: row ? 'center' : 'start', behavior: still() ? 'auto' : 'smooth' });
+        if (!row) return;
+        row.classList.remove('found');
+        void row.offsetWidth;
+        row.classList.add('found');
+      }, wait);
+    if (!line) return void show();
+    const want = reach(rows, line);
+    setAll(true);
+    if (Object.keys(want).length === 0) show();
+    else void reveal(want).then(show);
+  };
+  useEffect(() => {
+    if (focus) go(focus.line);
+  }, [focus?.n]);
+
+  const at = new Set(visible.map((r) => r.newNo));
+  const above = notes.filter((n) => !n.line || !at.has(n.line));
   const slash = file.path.lastIndexOf('/') + 1;
+  const last = visible.length === full.length && rows.some((r) => r.from) && file.status !== 'A';
+  const end = lines && Math.max(0, ...full.map((r) => r.newNo ?? 0)) >= lines.length;
+  const unfoldAt = (hunk: number, hidden: number) => void reveal({ [hunk]: (more[hunk] ?? 0) + (hidden <= STEP * 1.5 ? hidden : STEP) });
+
   return (
-    <section className="diff-file">
-      <button className="diff-head" aria-expanded={shown} onClick={() => setShown(!shown)}>
-        <ChevronRight size={14} className={`chev ${shown ? 'open' : ''}`} />
-        <span className="diff-path">
-          <span className="dim">{file.path.slice(0, slash)}</span>
-          {file.path.slice(slash)}
-        </span>
-        {NAMES[file.status] && <span className="tag">{NAMES[file.status]}</span>}
-        <span className="plus">+{file.additions}</span>
-        <span className="minus">−{file.deletions}</span>
-      </button>
+    <section className="diff-file" ref={box}>
+      <div className="diff-head">
+        <button className="diff-toggle" aria-expanded={shown} onClick={() => setShown(!shown)}>
+          <ChevronRight size={14} className={`chev ${shown ? 'open' : ''}`} />
+          <span className="diff-path" title={file.path}>
+            <span className="dim">{file.path.slice(0, slash)}</span>
+            {file.path.slice(slash)}
+          </span>
+          {notes.length > 0 && <span className="count">{notes.length}</span>}
+          {NAMES[file.status] && <span className="tag">{NAMES[file.status]}</span>}
+          <span className="plus">+{file.additions}</span>
+          <span className="minus">−{file.deletions}</span>
+        </button>
+        {onOpen && (
+          <button className="diff-open" aria-label={`Show the whole file ${file.path}`} title="Show the whole file" onClick={() => onOpen(file.path)}>
+            <FileText size={14} />
+          </button>
+        )}
+      </div>
       <Reveal open={shown}>
         <div className="diff-body">
+          {failed && <div className="diff-empty minus">{failed}</div>}
+          {above.map((n, i) => (
+            <div key={i} className="diff-note">
+              {n.line && read && (
+                <button className="link-btn" onClick={() => go(n.line)}>
+                  Go to line {n.line}
+                </button>
+              )}
+              {n.body}
+            </div>
+          ))}
           <div className="diff-rows">
-            {visible.map((r, i) => (
-              <div key={i} className={`row ${r.kind}`}>
-                <span className="no">{r.oldNo}</span>
-                <span className="no">{r.newNo}</span>
-                <span className="code">{colors[i]?.length ? <Tokens line={colors[i]} /> : r.text || ' '}</span>
-              </div>
-            ))}
+            {visible.map((r, i) =>
+              r.kind === 'hunk' ? (
+                (read && r.hidden) || r.text || i > 0 ? (
+                  <div key={`h${r.hunk}`} className="row hunk">
+                    {read && r.hidden ? (
+                      <button className="unfold" title="Show the lines in between" onClick={() => unfoldAt(r.hunk!, r.hidden!)}>
+                        <UnfoldVertical size={12} />
+                        {r.hidden} {r.hidden === 1 ? 'line' : 'lines'}
+                      </button>
+                    ) : (
+                      <span className="no wide">⋯</span>
+                    )}
+                    <span className="code">{r.text}</span>
+                  </div>
+                ) : null
+              ) : (
+                <React.Fragment key={i}>
+                  <div className={`row ${r.kind}`} data-line={r.newNo}>
+                    <span className="no">{r.oldNo}</span>
+                    <span className="no">{r.newNo}</span>
+                    <span className="code">{colors[i]?.length ? <Tokens line={colors[i]!} /> : r.text || ' '}</span>
+                  </div>
+                  {r.newNo &&
+                    notes.filter((n) => n.line === r.newNo).map((n, k) => (
+                      <div key={k} className="diff-note">
+                        {n.body}
+                      </div>
+                    ))}
+                </React.Fragment>
+              ),
+            )}
             {rows.length === 0 && <div className="diff-empty">No text changes to show.</div>}
           </div>
-          {rows.length > visible.length && (
+          {full.length > visible.length && (
             <button className="diff-more" onClick={() => setAll(true)}>
-              Show {rows.length - visible.length} more lines
+              Show {full.length - visible.length} more lines
+            </button>
+          )}
+          {read && last && !end && (
+            <button className="diff-more" onClick={() => void reveal({ [TAIL]: (more[TAIL] ?? 0) + STEP })}>
+              <UnfoldVertical size={12} /> Show what follows
             </button>
           )}
         </div>
       </Reveal>
     </section>
   );
-});
+}

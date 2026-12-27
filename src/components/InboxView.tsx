@@ -5,7 +5,9 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
 import { collect, dismissItems, findTask, restoreItem, sortInbox, type Item } from '../lib/inbox';
+import { isPr } from '../lib/pr';
 import Logo from './Logo';
+import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
@@ -14,7 +16,7 @@ const GIVES: Record<InboxSource, string> = { linear: 'open issues', github: 'pul
 const SOURCES = Object.keys(NAMES) as InboxSource[];
 const PAGE = 20;
 
-export default function InboxView({ tota, onStarted, onSettings }: { tota: Tota; onStarted: (id: string) => void; onSettings: (source: InboxSource) => void }) {
+export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr: (pr: PrPageOf) => void; tota: Tota; onStarted: (id: string) => void; onSettings: (source: InboxSource) => void }) {
   const { inbox, workspace: ws, runs } = tota;
   const dismissed = tota.config?.inboxDismissed ?? {};
   const [only, setOnly] = useState<InboxSource | null>(null);
@@ -34,7 +36,7 @@ export default function InboxView({ tota, onStarted, onSettings }: { tota: Tota;
     void leave(rows, () => tota.updateConfig((c) => ({ inboxDismissed: dismissItems(c.inboxDismissed, items) })));
   const restore = (i: Item) => void tota.updateConfig((c) => ({ inboxDismissed: restoreItem(c.inboxDismissed, i) }));
   const row = (i: Item, away = false) => (
-    <Row key={i.key} item={i} task={taskFor(i)} away={away} tota={tota} onOpen={onStarted} onStart={() => start(i)} onDismiss={(el) => dismiss([i], [el])} onRestore={() => restore(i)} />
+    <Row key={i.key} item={i} task={taskFor(i)} away={away} tota={tota} onOpen={onStarted} onStart={() => start(i)} onRead={isPr(i.url) ? () => onPr({ url: i.url!, workspace: ws!.path, title: i.title, label: `PR ${i.details[0]}`, start: () => api.start({ ...i.request, workspace: ws!.path }) }) : undefined} onDismiss={(el) => dismiss([i], [el])} onRestore={() => restore(i)} />
   );
 
   return (
@@ -163,6 +165,7 @@ function Row({
   tota,
   onOpen,
   onStart,
+  onRead,
   onDismiss,
   onRestore,
 }: {
@@ -172,6 +175,7 @@ function Row({
   tota: Tota;
   onOpen: (id: string) => void;
   onStart: () => void;
+  onRead?: () => void;
   onDismiss: (row: HTMLElement) => void;
   onRestore: () => void;
 }) {
@@ -184,7 +188,13 @@ function Row({
       <div className="feed-row">
         <Logo id={i.source} name={i.source} />
         <span className="feed-main">
-          <span className={`feed-title ${m ? 'wrap' : ''}`}>{i.title}</span>
+          {onRead ? (
+            <button className="feed-title" title="Read the changes" onClick={onRead}>
+              {i.title}
+            </button>
+          ) : (
+            <span className={`feed-title ${m ? 'wrap' : ''}`}>{i.title}</span>
+          )}
           <span className="feed-sub">
             {[...i.details, i.at > 0 && timeAgo(i.at)].filter(Boolean).join(' · ')}
             {i.failed && <span className="minus"> · checks failed</span>}

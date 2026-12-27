@@ -1,0 +1,192 @@
+//! Pull requests as GitHub has them: what changed, and files at their commit.
+//! Read through the GitHub CLI, so nothing is fetched into the user's repository.
+
+use crate::git::FileChange;
+use crate::util::run_env;
+use serde::Serialize;
+use serde_json::Value;
+use std::path::Path;
+
+/// More than this is not readable, and slows the window down.
+const MAX_DIFF: usize = 4_000_000;
+const MAX_FILE: usize = 2_000_000;
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrView {
+    pub url: String,
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    /// OPEN | MERGED | CLOSED
+    pub state: String,
+    pub is_draft: bool,
+    pub base: String,
+    pub branch: String,
+    /// The commit the changes below belong to.
+    pub head: String,
+    pub files: Vec<FileChange>,
+    /// Like git's own, with the files in the same order.
+    pub diff: String,
+}
+
+#[derive(Debug, PartialEq)]
+struct Place {
+    host: String,
+    repo: String,
+    number: u64,
+}
+
+/// Where a pull request's address points, if it is one.
+fn place(url: &str) -> Result<Place, String> {
+    let bad = || "That is not a pull request on GitHub.".to_string();
+    let mut parts = url.strip_prefix("https://").ok_or_else(bad)?.split('/');
+    let (Some(host), Some(owner), Some(name), Some("pull"), Some(n)) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return Err(bad());
+    };
+    let plain = |s: &str| !s.is_empty() && !s.starts_with(['.', '-']) && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let number = n.split(['?', '#']).next().and_then(|n| n.parse().ok()).ok_or_else(bad)?;
+    if ![host, owner, name].into_iter().all(plain) {
+        return Err(bad());
+    }
+    Ok(Place { host: host.into(), repo: format!("{owner}/{name}"), number })
+}
+
+fn is_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+async fn api(at: &Place, args: &[&str], cwd: &Path) -> Result<String, String> {
+    let mut all = vec!["api"];
+    all.extend(args);
+    if at.host != "github.com" {
+        all.extend(["--hostname", &at.host]);
+    }
+    run_env("gh", &all, cwd, &[], 45).await.map_err(|e| {
+        let e = e.trim_start_matches("gh: ");
+        if e.contains("HTTP 404") { "GitHub could not find it. It may be deleted, or your account can’t see it.".into() } else { e.to_string() }
+    })
+}
+
+/// A pull request and everything it changes.
+pub async fn view(url: &str, cwd: &Path) -> Result<PrView, String> {
+    let at = place(url)?;
+    let path = format!("repos/{}/pulls/{}", at.repo, at.number);
+    let list = format!("{path}/files?per_page=100");
+    let about = [path.as_str()];
+    let files = ["--paginate", &list, "--jq", ".[]"];
+    let (about, files) = tokio::join!(api(&at, &about, cwd), api(&at, &files, cwd));
+    let v: Value = serde_json::from_str(&about?).map_err(|_| "GitHub's answer could not be read.")?;
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let mut out = PrView {
+        url: url.into(),
+        number: at.number,
+        title: text(&v["title"]),
+        body: text(&v["body"]),
+        author: text(&v["user"]["login"]),
+        state: if v["merged"] == true { "MERGED".into() } else { text(&v["state"]).to_uppercase() },
+        is_draft: v["draft"] == true,
+        base: text(&v["base"]["ref"]),
+        branch: text(&v["head"]["ref"]),
+        head: text(&v["head"]["sha"]),
+        ..Default::default()
+    };
+    read_files(&mut out, &files?)?;
+    Ok(out)
+}
+
+/// GitHub gives one JSON object per line and file.
+fn read_files(out: &mut PrView, raw: &str) -> Result<(), String> {
+    for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+        let f: Value = serde_json::from_str(line).map_err(|_| "GitHub's list of files could not be read.")?;
+        let path = f["filename"].as_str().unwrap_or("").to_string();
+        let status = match f["status"].as_str().unwrap_or("") {
+            "added" | "copied" => "A",
+            "removed" => "D",
+            "renamed" => "R",
+            _ => "M",
+        };
+        // Someone may push between the two questions. The list says which commit it is about.
+        if let Some(sha) = f["contents_url"].as_str().and_then(|u| u.rsplit_once("?ref=")).map(|(_, s)| s).filter(|s| is_sha(s)) {
+            out.head = sha.into();
+        }
+        out.diff.push_str(&format!("diff --git a/{path} b/{path}\n"));
+        if let Some(old) = f["previous_filename"].as_str() {
+            out.diff.push_str(&format!("rename from {old}\n"));
+        }
+        let (additions, deletions) = (f["additions"].as_u64().unwrap_or(0), f["deletions"].as_u64().unwrap_or(0));
+        match f["patch"].as_str() {
+            Some(p) if out.diff.len() + p.len() <= MAX_DIFF => {
+                out.diff.push_str(p);
+                out.diff.push('\n');
+            }
+            None if status == "R" && additions + deletions == 0 => {}
+            _ => out.diff.push_str("Binary files, or changes too large to show here\n"),
+        }
+        out.files.push(FileChange { path, status: status.into(), additions, deletions });
+    }
+    Ok(())
+}
+
+/// A file as it is at one commit of the pull request.
+pub async fn file(url: &str, sha: &str, path: &str, cwd: &Path) -> Result<String, String> {
+    let at = place(url)?;
+    if !is_sha(sha) {
+        return Err("That is not a commit.".into());
+    }
+    if path.split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return Err("That is not a file in the project.".into());
+    }
+    let place = format!("repos/{}/contents/{}?ref={sha}", at.repo, encode(path));
+    readable(api(&at, &["-H", "Accept: application/vnd.github.raw", &place], cwd).await?)
+}
+
+/// Text that makes sense to show.
+pub fn readable(text: String) -> Result<String, String> {
+    if text.len() > MAX_FILE {
+        return Err("This file is too large to show here.".into());
+    }
+    if text.contains('\0') {
+        return Err("This is not a text file.".into());
+    }
+    Ok(text)
+}
+
+fn encode(path: &str) -> String {
+    path.bytes().map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pull_requests() {
+        assert_eq!(place("https://github.com/acme/my.app/pull/7/files#diff").unwrap(), Place { host: "github.com".into(), repo: "acme/my.app".into(), number: 7 });
+        assert_eq!(place("https://git.acme.dev/a/b/pull/12?x=1").unwrap().number, 12);
+        for bad in ["", "http://github.com/a/b/pull/1", "https://github.com/a/b/issues/1", "https://github.com/a/b/pull/x", "https://github.com/../b/pull/1", "https://github.com/a b/c/pull/1", "https://-h/a/b/pull/1"] {
+            assert!(place(bad).is_err(), "{bad}");
+        }
+        assert_eq!(encode("src/a b/ü#1?.ts"), "src/a%20b/%C3%BC%231%3F.ts");
+    }
+
+    #[test]
+    fn files_keep_their_order_and_commit() {
+        let sha = "a".repeat(40);
+        let mut v = PrView { head: "old".into(), ..Default::default() };
+        let line = |v: Value| v.to_string();
+        let raw = [
+            line(serde_json::json!({ "filename": "a.ts", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1,2 @@\n a\n+b", "contents_url": format!("https://api.github.com/x?ref={sha}") })),
+            line(serde_json::json!({ "filename": "new.ts", "previous_filename": "old.ts", "status": "renamed", "additions": 0, "deletions": 0 })),
+            line(serde_json::json!({ "filename": "logo.png", "status": "added", "additions": 0, "deletions": 0 })),
+            line(serde_json::json!({ "filename": "big.sql", "status": "removed", "additions": 0, "deletions": 9, "patch": "x".repeat(MAX_DIFF) })),
+        ];
+        read_files(&mut v, &raw.join("\n")).unwrap();
+        assert_eq!(v.files.iter().map(|f| f.status.as_str()).collect::<String>(), "MRAD");
+        assert_eq!(v.diff.matches("diff --git ").count(), 4);
+        assert_eq!(v.diff.matches("Binary files").count(), 2);
+        assert_eq!(v.head, sha);
+        assert!(read_files(&mut v, "oops").is_err());
+    }
+}

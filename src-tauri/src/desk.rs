@@ -646,7 +646,7 @@ fn base(f: &Found, workspace: String) -> StartRequest {
         "issue" => format!("{} {}", i.source.label, i.title),
         _ => format!("{}: {}", i.source.label, i.title),
     };
-    StartRequest { title, workspace, source: Some(i.source.clone()), ..Default::default() }
+    StartRequest { title, workspace, source: Some(i.source.clone()), reviewed_sha: Some(f.head.clone()).filter(|h| i.kind == "review" && !h.is_empty()), ..Default::default() }
 }
 
 fn quoted(from: &str, parts: &[&str]) -> String {

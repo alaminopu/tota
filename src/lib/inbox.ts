@@ -18,6 +18,14 @@ export interface Item {
   slack?: SlackMessage;
 }
 
+/** What to ask for when reviewing a pull request by hand. */
+export const reviewRequest = (number: string, title: string, url: string): Omit<StartRequest, 'workspace'> => ({
+  mode: 'review',
+  title: `Review PR #${number}: ${title}`,
+  source: { kind: 'github', id: number, label: `PR #${number}`, url },
+  prompt: `Review pull request #${number}. Read its description and diff with pr_read. The checked-out branch may differ from the PR's, so trust the diff.`,
+});
+
 /** Everything waiting in the connected services, newest first. */
 export function collect(inbox: Inbox): Item[] {
   const linear = inbox.linear.items.map((i): Item => ({
@@ -45,12 +53,7 @@ export function collect(inbox: Inbox): Item[] {
     failed: p.checks === 'fail',
     url: p.url,
     action: 'Review',
-    request: {
-      mode: 'review',
-      title: `Review PR #${p.number}: ${p.title}`,
-      source: { kind: 'github', id: String(p.number), label: `PR #${p.number}`, url: p.url },
-      prompt: `Review pull request #${p.number}. Read its description and diff with pr_read. The checked-out branch may differ from the PR's, so trust the diff.`,
-    },
+    request: reviewRequest(String(p.number), p.title, p.url),
   }));
   const slack = inbox.slack.items
     .filter((m) => !m.isBot)

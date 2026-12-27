@@ -5,16 +5,21 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { deskGroups, itemState, KINDS, taskOf } from '../lib/desk';
 import { baseName, timeAgo } from '../lib/format';
+import { reviewRequest } from '../lib/inbox';
 import { homeOf, ProjectPicker } from './Automation';
+import { isPr } from '../lib/pr';
 import Logo from './Logo';
+import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
 const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot };
 const SERVICES = { github: 'GitHub', linear: 'Linear', slack: 'Slack' };
 const FEW = 5;
 
+type OnPr = (pr: PrPageOf) => void;
+
 /** The user's own work in every tool, across all projects. */
-export default function DeskList({ tota, desk, onOpen }: { tota: Tota; desk: Desk; onOpen: (id: string) => void }) {
+export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; desk: Desk; onOpen: (id: string) => void; onPr: OnPr }) {
   const [all, setAll] = useState<string[]>([]);
   const groups = deskGroups(desk.items, tota.runs);
   const many = new Set(desk.items.map((i) => i.workspace)).size > 1;
@@ -31,7 +36,7 @@ export default function DeskList({ tota, desk, onOpen }: { tota: Tota; desk: Des
               <span className="dim">{g.items.length}</span>
             </h2>
             {shown.map((i) => (
-              <DeskRow key={i.key} item={i} tota={tota} onOpen={onOpen} showRepo={many} />
+              <DeskRow key={i.key} item={i} tota={tota} onOpen={onOpen} onPr={onPr} showRepo={many} />
             ))}
             {shown.length < g.items.length && (
               <button className="show-more" onClick={() => setAll([...all, g.kind])}>
@@ -50,7 +55,7 @@ export default function DeskList({ tota, desk, onOpen }: { tota: Tota; desk: Des
   );
 }
 
-function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: Tota; onOpen: (id: string) => void; showRepo: boolean }) {
+function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; tota: Tota; onOpen: (id: string) => void; onPr: OnPr; showRepo: boolean }) {
   const [busy, setBusy] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const run = taskOf(i, tota.runs);
@@ -65,6 +70,14 @@ function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: To
     timeAgo(i.at),
   ].filter(Boolean);
 
+  // Pull requests can be read here. Everything else opens where it lives.
+  const here = !run && i.workspace && isPr(i.url);
+  const open = () => {
+    if (run) onOpen(run.id);
+    else if (here) onPr({ url: i.url, workspace: i.workspace, title: i.title, label: i.source.label, start: () => (i.kind === 'review' ? api.startDeskItem(i.key) : api.start({ ...reviewRequest(i.source.id, i.title, i.url), workspace: i.workspace })) });
+    else if (i.url) openLink(i.url);
+  };
+
   const start = async () => {
     setBusy(true);
     await tota.attempt(() => api.startDeskItem(i.key), 'Started. You will find it under In progress');
@@ -73,10 +86,10 @@ function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: To
   return (
     <div className="desk-row" ref={row}>
       <Logo id={i.source.kind} name={i.source.kind} size={30} />
-      <button className="desk-main" onClick={() => (run ? onOpen(run.id) : i.url && openLink(i.url))} title={run ? 'Open the task' : `Open in ${SERVICES[i.source.kind as keyof typeof SERVICES] ?? 'your browser'}`}>
+      <button className="desk-main" onClick={open} title={run ? 'Open the task' : here ? 'Read the changes' : `Open in ${SERVICES[i.source.kind as keyof typeof SERVICES] ?? 'your browser'}`}>
         <span className="run-title">
           {i.title}
-          {!run && i.url && <ExternalLink size={12} className="desk-out" />}
+          {!run && !here && i.url && <ExternalLink size={12} className="desk-out" />}
         </span>
         <span className="run-meta">{meta.join(' · ')}</span>
         {i.held && !run && !homeless && <span className="desk-held">{i.held}</span>}

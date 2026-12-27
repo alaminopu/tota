@@ -64,6 +64,8 @@ pub struct StartRequest {
     #[serde(skip)]
     pub desk_key: Option<String>,
     #[serde(skip)]
+    pub reviewed_sha: Option<String>,
+    #[serde(skip)]
     pub auto_send: bool,
 }
 
@@ -362,7 +364,7 @@ impl Engine {
             autopilot: req.autopilot && edits,
             auto_rounds: 0,
             auto_sha: None,
-            reviewed_sha: None,
+            reviewed_sha: req.reviewed_sha,
             desk_key: req.desk_key,
             auto_send: req.auto_send,
             proposals: vec![],
@@ -630,8 +632,7 @@ impl Engine {
     async fn prepare(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<Option<End>, String> {
         let r = self.get_run(id)?;
         let repo = PathBuf::from(&r.workspace);
-        // The desk knows the commit of what it starts itself.
-        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review" && r.desk_key.is_none() && r.reviewed_sha.is_none())
+        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review" && r.reviewed_sha.is_none())
             && let Some(sha) = crate::integrations::pr_head(&s.url, &repo).await
         {
             self.update(id, |r| r.reviewed_sha = Some(sha));
@@ -1160,6 +1161,12 @@ impl Engine {
     pub async fn changes(&self, id: &str, outgoing: bool) -> Result<git::Changes, String> {
         let r = self.get_run(id)?;
         Ok(self.diff(&r, outgoing).await?.unwrap_or_default())
+    }
+
+    /// A file in the result that was shown as `tree`.
+    pub async fn file(&self, id: &str, tree: &str, path: &str) -> Result<String, String> {
+        let r = self.get_run(id)?;
+        crate::pr::readable(git::show(Path::new(&r.workspace), tree, path).await?)
     }
 
     pub async fn apply(&self, id: &str, tree: &str) -> Result<(), String> {

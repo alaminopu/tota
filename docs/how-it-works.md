@@ -30,7 +30,9 @@ Nothing starts before you turn this on, and only while the app is open. There is
 
 To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks once which project a Linear team or Slack belongs to.
 
-A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Replies, comments and new issues wait as drafts you can edit before sending.
+A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Click a finding's place to see it in the code. Replies, comments and new issues wait as drafts you can edit before sending.
+
+**Reading a pull request:** open any pull request from Today or the Inbox to read its description and changes, without starting a task. On a review, the **Changes** tab shows each finding under the line it is about, and says so when new commits were pushed since. You can unfold the lines between changes and open the whole file. This reads from GitHub and changes nothing in your copy of the project.
 
 A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear issue, a new Linear or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
 

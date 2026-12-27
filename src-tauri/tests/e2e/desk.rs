@@ -490,3 +490,37 @@ async fn a_review_from_the_inbox_counts_for_its_commit() {
     let started: Vec<_> = d.runs().into_iter().filter_map(|r| r.desk_key).collect();
     assert_eq!(started, [format!("review:{}", url(62))]);
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_can_be_read_without_a_task() {
+    let Some(d) = desk("pr-view").await else { return };
+    let (url, sha) = (format!("{APP}/71"), "c".repeat(40));
+    let dir = d.t.repo.join("../gh.d");
+    std::fs::create_dir_all(dir.join("api-repos/acme/app/pulls")).unwrap();
+    github(&d.t.repo, "api-repos/acme/app/pulls/71", json!({ "title": "Saved carts", "body": null, "state": "closed", "merged": true, "user": { "login": "maya" }, "base": { "ref": "main" }, "head": { "ref": "carts", "sha": "older" } }));
+    let file = json!({ "filename": "src/a b.ts", "status": "modified", "additions": 1, "deletions": 1, "patch": "@@ -1 +1 @@\n-a\n+b", "contents_url": format!("https://api.github.com/x?ref={sha}") });
+    github(&d.t.repo, "api---paginate", file);
+    std::fs::write(dir.join("api--H"), "b\n").unwrap();
+    let v = tota_lib::pr::view(&url, &d.t.repo).await.unwrap();
+    assert_eq!((v.state.as_str(), v.author.as_str(), v.head.as_str(), v.files.len()), ("MERGED", "maya", sha.as_str(), 1));
+    assert_eq!(tota_lib::pr::file(&url, &v.head, "src/a b.ts", &d.t.repo).await.unwrap(), "b\n");
+    let asked = std::fs::read_to_string(d.t.repo.join("../gh.log")).unwrap();
+    assert!(asked.contains(&format!("repos/acme/app/contents/src/a%20b.ts?ref={sha}")), "{asked}");
+    assert!(tota_lib::pr::file(&url, "main", "a", &d.t.repo).await.is_err() && tota_lib::pr::file(&url, &sha, "../a", &d.t.repo).await.is_err());
+    assert!(d.runs().is_empty());
+}
+
+/// Reads a real pull request: TOTA_LIVE_PR=https://github.com/owner/repo/pull/1 cargo test live_pr -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn live_pr() {
+    let url = std::env::var("TOTA_LIVE_PR").unwrap();
+    let here = std::env::temp_dir();
+    let t = std::time::Instant::now();
+    let v = tota_lib::pr::view(&url, &here).await.unwrap();
+    println!("{} files, {} KB of changes, {:?}, {} at {}", v.files.len(), v.diff.len() / 1000, t.elapsed(), v.state, &v.head[..7]);
+    assert_eq!(v.diff.lines().filter(|l| l.starts_with("diff --git ")).count(), v.files.len());
+    let f = v.files.iter().find(|f| f.status != "D" && f.additions > 0).unwrap();
+    println!("{}: {} characters", f.path, tota_lib::pr::file(&url, &v.head, &f.path, &here).await.unwrap().len());
+}

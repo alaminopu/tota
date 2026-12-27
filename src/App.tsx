@@ -7,6 +7,7 @@ import ActivityView from './components/ActivityView';
 import Composer, { useDrafts } from './components/Composer';
 import InboxView from './components/InboxView';
 import IntegrationsView, { type InboxSource } from './components/IntegrationsView';
+import PullRequest, { type PrPageOf } from './components/PullRequest';
 import RoutinesView from './components/RoutinesView';
 import RunView from './components/RunView';
 import SettingsView, { type SettingsTab } from './components/SettingsView';
@@ -19,6 +20,7 @@ export default function App() {
   const tota = useTota();
   const [view, setView] = useState<View>('today');
   const [runId, setRunId] = useState<string | null>(null);
+  const [pr, setPr] = useState<PrPageOf | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('agent');
   const [source, setSource] = useState<InboxSource | null>(null);
   const [asking, setAsking] = useState(false);
@@ -34,6 +36,7 @@ export default function App() {
     setAsking(false);
     setView(v);
     setRunId(null);
+    setPr(null);
   };
   const agentSettings = () => {
     setSettingsTab('agent');
@@ -78,7 +81,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!runId) scroll.current?.scrollTo(0, 0);
-  }, [view, runId]);
+  }, [view, runId, pr]);
 
   if (tota.fatal) return <div className="splash">Tota could not start: {tota.fatal}</div>;
   if (!config) return <div className="splash" data-tauri-drag-region />;
@@ -89,13 +92,14 @@ export default function App() {
   const projects = config.recentWorkspaces;
   const open = (path: string) => {
     setRunId(null);
+    setPr(null);
     // Go where the project shows. These pages look the same for every project.
     if (['routines', 'integrations', 'activity'].includes(view) || (view === 'settings' && settingsTab !== 'workspace')) go('today');
     if (path !== ws?.path) void tota.attempt(() => tota.openWorkspace(path));
   };
 
   const nav = (id: View, name: string, icon: React.ReactNode, count?: number) => (
-    <button className="nav" aria-current={view === id && !run ? 'page' : undefined} onClick={() => go(id)}>
+    <button className="nav" aria-current={view === id && !run && !pr ? 'page' : undefined} onClick={() => go(id)}>
       {icon}
       {name}
       {!!count && (
@@ -211,8 +215,11 @@ export default function App() {
             </div>
           ) : run ? (
             <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSettings={agentSettings} />
+          ) : pr ? (
+            <PullRequest key={pr.url} of={pr} tota={tota} onBack={() => setPr(null)} onOpen={setRunId} />
           ) : view === 'today' ? (
             <Today
+              onPr={setPr}
               tota={tota}
               onOpen={setRunId}
               onStarted={setRunId}
@@ -224,6 +231,7 @@ export default function App() {
             />
           ) : view === 'inbox' ? (
             <InboxView
+              onPr={setPr}
               tota={tota}
               onStarted={setRunId}
               onSettings={(id) => {
@@ -241,7 +249,7 @@ export default function App() {
             <SettingsView tota={tota} tab={settingsTab} onTab={setSettingsTab} />
           )}
         </div>
-        {ws?.exists && (run || view === 'today' || view === 'inbox') && (
+        {ws?.exists && (run || (!pr && (view === 'today' || view === 'inbox'))) && (
           <Composer tota={tota} run={run} onStarted={setRunId} drafts={drafts} />
         )}
       </main>

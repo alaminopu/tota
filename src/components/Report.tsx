@@ -56,7 +56,10 @@ export function ReportSummary({ report }: { report: Report }) {
   );
 }
 
-export default function ReportView({ report }: { report: Report }) {
+/** Opens a file of the change, at a line if there is one. */
+export type GoTo = (path: string, line?: number | null) => void;
+
+export default function ReportView({ report, onGo }: { report: Report; onGo?: GoTo }) {
   const findings = sorted(report.findings);
   return (
     <div className="report">
@@ -69,7 +72,7 @@ export default function ReportView({ report }: { report: Report }) {
           <h2>{plural(findings.length, 'finding')}</h2>
           <div className="panel">
             {findings.map((f, i) => (
-              <FindingRow key={i} f={f} open={f.severity === 'critical' || i === 0} />
+              <FindingRow key={i} f={f} open={f.severity === 'critical' || i === 0} onGo={onGo} />
             ))}
           </div>
         </section>
@@ -85,10 +88,10 @@ export default function ReportView({ report }: { report: Report }) {
                 {s.files.length > 0 && (
                   <div className="walk-files">
                     {s.files.map((f) => (
-                      <span key={f} className="mono" title={f}>
+                      <button key={f} className="mono" title={onGo ? `Show ${f}` : f} disabled={!onGo} onClick={() => onGo?.(f)}>
                         <FileCode2 size={11} />
                         {f}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -101,32 +104,71 @@ export default function ReportView({ report }: { report: Report }) {
   );
 }
 
-function FindingRow({ f, open: first }: { f: Finding; open: boolean }) {
-  const [open, setOpen] = useState(first);
+const Place = ({ f, onGo }: { f: Finding; onGo?: GoTo }) =>
+  !f.file ? null : onGo ? (
+    <button className="mono place" title="Show it in the code" onClick={() => onGo(f.file, f.line)}>
+      {place(f)}
+    </button>
+  ) : (
+    <span className="mono dim">{place(f)}</span>
+  );
+
+function Detail({ f }: { f: Finding }) {
+  return (
+    <>
+      <Md text={f.detail} />
+      {f.fix && (
+        <div className="finding-fix">
+          <Wrench size={13} />
+          <Md text={f.fix} />
+        </div>
+      )}
+    </>
+  );
+}
+
+const Badge = ({ f }: { f: Finding }) => {
   const s = SEVERITY[f.severity] ?? { name: 'Note', tone: '', icon: CircleDot };
   return (
+    <span className={`finding-icon ${s.tone}`} title={s.name}>
+      <s.icon size={14} />
+    </span>
+  );
+};
+
+function FindingRow({ f, open: first, onGo }: { f: Finding; open: boolean; onGo?: GoTo }) {
+  const [open, setOpen] = useState(first);
+  return (
     <div className="finding">
-      <button className="finding-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`finding-icon ${s.tone}`} title={s.name}>
-          <s.icon size={14} />
-        </span>
+      <div className="finding-head">
+        <Badge f={f} />
         <span className="finding-text">
-          <span className="setting-title">{f.title}</span>
-          <span className="mono dim">{place(f)}</span>
+          <button className="setting-title" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {f.title}
+          </button>
+          <Place f={f} onGo={onGo} />
         </span>
         <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
-      </button>
+      </div>
       <Reveal open={open}>
         <div className="finding-body">
-          <Md text={f.detail} />
-          {f.fix && (
-            <div className="finding-fix">
-              <Wrench size={13} />
-              <Md text={f.fix} />
-            </div>
-          )}
+          <Detail f={f} />
         </div>
       </Reveal>
+    </div>
+  );
+}
+
+/** A finding next to the code it is about. */
+export function FindingNote({ f, onGo }: { f: Finding; onGo?: GoTo }) {
+  return (
+    <div className={`note-card ${SEVERITY[f.severity]?.tone ?? ''}`}>
+      <Badge f={f} />
+      <div className="note-text">
+        <span className="setting-title">{f.title}</span>
+        {onGo && <Place f={f} onGo={onGo} />}
+        <Detail f={f} />
+      </div>
     </div>
   );
 }

@@ -669,6 +669,10 @@ async fn access_can_be_chosen() {
     assert_eq!(r.status, Status::Review, "{r:#?}");
     assert!(!t.repo.join("hello.txt").exists());
     assert!(Path::new(r.worktree.as_ref().unwrap()).join("hello.txt").exists());
+    // Its files can be read as they were shown.
+    let shown = t.engine.changes(&r.id, false).await.unwrap();
+    assert!(t.engine.file(&r.id, &shown.tree, "hello.txt").await.unwrap().contains("hello"));
+    assert!(t.engine.file(&r.id, &shown.tree, "../base.txt").await.is_err() && t.engine.file(&r.id, "--help", "hello.txt").await.is_err());
 
     // Partway through: read-only until allowed, then in a copy of its own.
     let id = t.start("READONLY", "ask").await;
