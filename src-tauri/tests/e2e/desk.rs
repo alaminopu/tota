@@ -470,17 +470,18 @@ async fn answers_are_prepared_or_sent_as_chosen() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn a_review_from_the_inbox_counts_until_something_happens() {
+async fn a_review_from_the_inbox_counts_for_its_commit() {
     let Some(d) = desk("desk-inbox").await else { return };
     let url = |n: u32| format!("{APP}/{n}");
+    github(&d.t.repo, "pr-view", pr(&url(61), "a", "", T1));
     for n in [61, 62] {
         let source = Source { kind: "github".into(), id: n.to_string(), url: url(n), ..Default::default() };
         let id = d.t.start_with("ECHO", "review", |r| r.source = Some(source)).await;
         d.t.done(&id).await;
     }
-    // Only the second one had activity after its review.
+    // Someone commented on the first one, and pushed to the second.
     let later = (chrono::Utc::now() + chrono::Duration::minutes(5)).to_rfc3339();
-    github(&d.t.repo, "pr-list-review", json!([pr(&url(61), "a", "", T1), pr(&url(62), "a", "", &later)]));
+    github(&d.t.repo, "pr-list-review", json!([pr(&url(61), "a", "", &later), pr(&url(62), "b", "", &later)]));
     d.levels(Level::Prepare, Level::Off, Level::Off, Level::Off);
     for _ in 0..2 {
         d.refresh().await;
