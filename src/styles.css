@@ -865,7 +865,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 
 /* ---- task lists ---- */
 .run-line { position: relative; }
-.run-line.room .run-row { padding-right: 46px; }
+.run-line .run-row { padding-right: 46px; }
 .run-line > .menu-wrap { position: absolute; right: -2px; top: 50%; margin-top: -16px; }
 .run-line > .menu-wrap > .btn { opacity: 0.6; box-shadow: none; background: none; color: var(--ink-3); transition: opacity 0.15s; }
 .run-line:hover > .menu-wrap > .btn, .run-line > .menu-wrap > .btn:focus-visible, .run-line > .menu-wrap > .btn[aria-expanded='true'] { opacity: 1; }

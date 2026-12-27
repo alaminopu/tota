@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -19,6 +19,10 @@ export default function TaskList({ tota, runs, query, onOpen, showRepo }: { tota
   const all = shelves(runs.filter((r) => r.title.toLowerCase().includes(q)));
   // The last one of a kind may just have been put away.
   const shelf = all[picked].length > 0 ? picked : 'all';
+  useEffect(() => {
+    // Forgotten, so that the list does not jump back once there is one again. A search only hides them.
+    if (!q && shelf !== picked) setPicked(shelf);
+  }, [q, shelf, picked]);
   const found = all[shelf];
   const ended = shelf === 'archived' ? found : found.filter(settled);
   const count = plural(ended.length, 'task');

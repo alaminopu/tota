@@ -5,6 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, isActive, modeName, money, plural, timeAgo } from '../lib/format';
 import { brief, dayKey, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
+import { settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
@@ -20,7 +21,7 @@ import { Empty, Menu, ModeIcon, Reveal, StatusTag, type MenuItem } from './ui';
 
 const LATER = 'tota-automation-later';
 
-export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; /** Without it the row can only be opened. */ tota?: Tota; onOpen: (id: string) => void; showRepo?: boolean; open?: boolean }) {
+export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; showRepo?: boolean; open?: boolean }) {
   const last = [
     modeName[run.mode],
     showRepo && baseName(run.workspace),
@@ -29,7 +30,7 @@ export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; /** Wi
     run.costUsd > 0 && money(run.costUsd),
   ].filter(Boolean);
   return (
-    <div className={`run-line ${tota ? 'room' : ''}`}>
+    <div className="run-line">
       <button className="run-row" aria-expanded={open} onClick={() => onOpen(run.id)}>
         <ModeIcon mode={run.mode} />
         <span className="run-main">
@@ -40,25 +41,27 @@ export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; /** Wi
         <span className="run-time">{timeAgo(run.updatedAt)}</span>
         <ChevronRight size={15} className={`run-chev ${open === undefined ? '' : open ? 'fold open' : 'fold'}`} />
       </button>
-      {tota && !isActive(run.status) && <Menu label={`More for ${run.title}`} items={putAway(run, tota)} />}
+      {!isActive(run.status) && <Menu label={`More for ${run.title}`} items={putAway(run, tota)} />}
     </div>
   );
 }
 
 /** What can be done with a task that is not running. */
 export function putAway(run: Run, tota: Tota, then?: () => void): MenuItem[] {
-  return [
-    run.archived
-      ? { label: 'Put back', icon: <ArchiveRestore size={14} />, run: () => void tota.attempt(() => api.archive([run.id], false), 'Put back') }
-      : {
-          label: 'Archive',
-          icon: <Archive size={14} />,
-          run: () =>
-            void tota.attempt(async () => {
-              await api.archive([run.id], true);
-              then?.();
-            }, 'Archived. You find it under Activity'),
-        },
+  const items: MenuItem[] = [];
+  if (run.archived) items.push({ label: 'Put back', icon: <ArchiveRestore size={14} />, run: () => void tota.attempt(() => api.archive([run.id], false), 'Put back') });
+  // What still waits for a decision must not go out of sight.
+  else if (settled(run))
+    items.push({
+      label: 'Archive',
+      icon: <Archive size={14} />,
+      run: () =>
+        void tota.attempt(async () => {
+          await api.archive([run.id], true);
+          then?.();
+        }, 'Archived. You find it under Activity'),
+    });
+  items.push(
     {
       label: 'Delete task',
       icon: <Trash2 size={14} />,
@@ -70,7 +73,8 @@ export function putAway(run: Run, tota: Tota, then?: () => void): MenuItem[] {
           then?.();
         }),
     },
-  ];
+  );
+  return items;
 }
 
 export default function Today({
@@ -111,7 +115,7 @@ export default function Today({
       <div className="day-grid" key={day}>
         <Schedule events={data.day?.events ?? null} error={data.day?.calendarError} live={day === today} connected={tota.secrets.calendar} onConnect={onCalendar} />
         <div className="day-main">
-          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} /> : <PastDay day={data.day} past={day < today} onOpen={onOpen} />}
+          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} /> : <PastDay tota={tota} day={data.day} past={day < today} onOpen={onOpen} />}
         </div>
       </div>
     </section>

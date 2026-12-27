@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Day } from '../lib/types';
+import type { Tota } from '../lib/useTota';
 import { clock } from '../lib/desk';
 import { ACTIONS, money, plural } from '../lib/format';
 import { RunRow } from './Today';
@@ -13,16 +14,18 @@ export function pastBrief(day: Day | null) {
 }
 
 /** What a day looked like: its tasks, and the decisions and messages in the order they happened. */
-export default function PastDay({ day, past, onOpen }: { day: Day | null; past: boolean; onOpen: (id: string) => void }) {
+export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: Day | null; past: boolean; onOpen: (id: string) => void }) {
   if (!day) return null;
-  if (!day.runs.length && !day.moments.length) return <Empty title={past ? 'A quiet day' : 'Nothing here yet'}>{past ? 'No task ran on this day.' : 'Your work will show up here on the day itself.'}</Empty>;
+  // As they are now. One that was deleted since is gone here too.
+  const runs = day.runs.flatMap((r) => tota.runs.find((x) => x.id === r.id) ?? []);
+  if (!runs.length && !day.moments.length) return <Empty title={past ? 'A quiet day' : 'Nothing here yet'}>{past ? 'No task ran on this day.' : 'Your work will show up here on the day itself.'}</Empty>;
   return (
     <>
-      {day.runs.length > 0 && (
+      {runs.length > 0 && (
         <div className="group">
           <h2>Tasks</h2>
-          {day.runs.map((r) => (
-            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo />
+          {runs.map((r) => (
+            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo />
           ))}
         </div>
       )}
@@ -35,7 +38,7 @@ export default function PastDay({ day, past, onOpen }: { day: Day | null; past: 
                 <span className="moment-time">{clock(m.at)}</span>
                 <span className="moment-text">
                   <strong>{ACTIONS[m.action] ?? m.action}</strong>{' '}
-                  {m.runId && day.runs.some((r) => r.id === m.runId) ? (
+                  {m.runId && runs.some((r) => r.id === m.runId) ? (
                     <button className="link" onClick={() => onOpen(m.runId!)}>
                       {m.detail || 'Open task'}
                     </button>
