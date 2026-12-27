@@ -93,11 +93,14 @@ export function sortInbox(items: Item[], runs: Run[], dismissed: Record<string, 
   return out;
 }
 
-/** The inbox of one project. What nobody gave to a project yet shows in all of them. */
+/**
+ * The inbox of one project. What nobody gave to a project yet shows in all of them. What belonged to a removed one
+ * shows in none: Today asks where it goes.
+ */
 export function inboxOf(inbox: Inbox, homes: Record<string, string>, path: string, runs: Run[], dismissed: Record<string, number>, only?: keyof Inbox | null) {
   const here = collect(inbox).filter((i) => {
     const home = i.source === 'github' ? path : projectFor(homes, i.source, i.request.source!.label);
-    return !home || home === path;
+    return home === undefined || home === path;
   });
   return sortInbox(here, runs, dismissed, path, only);
 }

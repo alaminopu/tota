@@ -62,4 +62,6 @@ test('a project shows its own work, and what has no project yet', () => {
   expect(here({}, '/a')).toEqual(['github', 'linear', 'slack']);
   expect(here({ ENG: '/b', '#eng': '/a' }, '/a')).toEqual(['github', 'slack']);
   expect(here({ ENG: '/b', '#eng': '/a' }, '/b')).toEqual(['github', 'linear']);
+  // Their project was removed.
+  expect(here({ ENG: '', '#eng': '' }, '/a')).toEqual(['github']);
 });
