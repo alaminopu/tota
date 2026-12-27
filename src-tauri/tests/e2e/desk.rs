@@ -292,6 +292,37 @@ async fn the_daily_limit_goes_to_people_who_wait_first() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+async fn the_spending_limit_holds_only_projects_that_are_billed() {
+    let Some(d) = desk("desk-plan").await else { return };
+    let paid = d.t.start("MORE of pi", "ask").await;
+    let model = d.t.done(&paid).await.model.unwrap();
+    assert!(d.t.engine.spent_today() > 0.0 && !model.starts_with("claude-code/"), "{model}");
+    // Claude Code does the work on a plan, but not in the second project.
+    assert!(tota_lib::claude_code::status().await.plan.is_some());
+    let (free, billed) = (format!("{APP}/71"), "https://github.com/acme/web/pull/72".to_string());
+    github(&d.t.repo, "pr-list-review", json!([pr(&free, "a", "", T1)]));
+    github(&d.web, "pr-list-review", json!([pr(&billed, "a", "", T1)]));
+    d.levels(Level::Prepare, Level::Off, Level::Off, Level::Off);
+    d.set(|c| {
+        (c.agent, c.daily_cap_usd) = ("claude-code".into(), 0.0001);
+        c.workspaces.entry(d.web.display().to_string()).or_default().model = model.clone();
+    });
+    for _ in 0..2 {
+        let all = d.refresh().await;
+        assert!(item(&all, &format!("review:{free}")).run_id.is_some(), "{all:#?}");
+        let held = item(&all, &format!("review:{billed}"));
+        assert!(held.run_id.is_none() && held.held.as_ref().unwrap().contains("spending limit"), "{all:#?}");
+    }
+    // It was never tried, so there is no failure to remember.
+    d.set(|c| (c.desk.on, c.daily_cap_usd) = (false, 0.0));
+    assert!(item(&d.refresh().await, &format!("review:{billed}")).held.is_none());
+    d.set(|c| c.desk.on = true);
+    assert!(item(&d.refresh().await, &format!("review:{billed}")).run_id.is_some());
+    d.all_done().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
 async fn never_starts_twice_but_looks_again_at_new_commits() {
     let Some(d) = desk("desk-once").await else { return };
     let (review, own, ours) = (format!("{APP}/31"), format!("{APP}/32"), format!("{APP}/33"));
