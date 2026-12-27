@@ -279,10 +279,10 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
 }
 
 /// The checks of the user's own pull request fail on a commit no task has looked at.
-/// Only a task on Autopilot follows the checks of what it published.
+/// Only a task on Autopilot follows the checks of what it published. One that tried and gave up leaves them to the user.
 fn fails(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     let new = before.is_none_or(|b| b.head != f.head);
-    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| r.autopilot && (opened(r, f) || pushed(r, f)))
+    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| (r.autopilot || r.auto_rounds > 0) && (opened(r, f) || pushed(r, f)))
 }
 
 /// Reviewers said something on the user's own pull request since a task last looked.
@@ -941,6 +941,9 @@ mod tests {
         let pr = PullRequest { url: failing.item.url.clone(), ..Default::default() };
         assert!(!is_due(&failing, &[task("done", json!({ "pr": pr, "autopilot": true }))], None));
         assert!(is_due(&failing, &[task("done", json!({ "pr": pr }))], None), "nobody else looks at these checks");
+        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr, "autoRounds": 3 }))], None), "it gave up, so another try would too");
+        let onto = json!({ "pr": pr, "autoRounds": 3, "onto": { "branch": "x", "sha": "a" }, "publishedSha": "b" });
+        assert!(!is_due(&failing, &[task("done", onto)], before("a").as_ref()));
     }
 
     #[test]
