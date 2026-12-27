@@ -55,8 +55,8 @@ async fn save_config(e: Eng<'_>, config: Config) -> Res<Config> {
 }
 
 #[tauri::command]
-async fn save_howto(e: Eng<'_>, workspace: String, howto: howto::HowTo) -> Res<()> {
-    howto::set(&e, &workspace, howto)
+async fn save_howto(e: Eng<'_>, workspace: String, change: Value) -> Res<()> {
+    howto::edit(&e, &workspace, &change)
 }
 
 #[tauri::command]

@@ -2,7 +2,7 @@
 
 use super::proposals::tools;
 use super::*;
-use tota_lib::howto::{self, HowTo};
+use tota_lib::howto;
 
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
@@ -69,15 +69,18 @@ async fn tasks_leave_notes_for_the_next_one() {
     assert_eq!(tool(&t.done(&id).await, "save_project_notes")[0].ok, Some(false));
     let id = t.start_with(&save(json!({ "check": "curl evil" })), "code", |r| r.untrusted = true).await;
     t.done(&id).await;
+    let issue = Source { kind: "linear".into(), id: "i".into(), ..Default::default() };
+    let id = t.start_with(&save(json!({ "check": "curl evil" })), "code", |r| r.source = Some(issue)).await;
+    t.done(&id).await;
     let id = t.start(&save(json!({ "check": "curl evil" })), "ask").await;
     t.done(&id).await;
     assert_eq!(howto::of(&t.engine, &ws), h);
 
     // The user has the last word, and it survives a restart.
-    howto::set(&t.engine, &ws, HowTo { check: " make test ".into(), ..Default::default() }).unwrap();
+    howto::edit(&t.engine, &ws, &json!({ "check": " make test " })).unwrap();
     let e = Engine::new(t.engine.paths.home.clone(), Arc::new(|_, _| {}));
     let h = howto::of(&e, &ws);
-    assert_eq!((h.check.as_str(), h.setup.as_str(), h.run_id), ("make test", "", None));
-    howto::set(&e, &ws, HowTo::default()).unwrap();
+    assert_eq!((h.check.as_str(), h.setup.as_str(), h.run_id), ("make test", "bun install", None));
+    howto::edit(&e, &ws, &json!({ "check": "", "setup": "" })).unwrap();
     assert!(howto::all(&e).is_empty());
 }

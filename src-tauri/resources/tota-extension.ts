@@ -69,15 +69,13 @@ const RISKY: [RegExp, string][] = [
 
 /** Trying out an app that runs on this computer. Anything that could lead elsewhere counts as elsewhere. */
 function staysHere(command: string): boolean {
-	return command
-		.split(/[;|&\n]+/)
-		.filter((s) => /\b(curl|wget)\b/.test(s))
-		.every((s) => {
-			const words = s.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
-			const here = words.filter((w) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?][^@]*)?$/.test(w));
-			const elsewhere = /^(--proxy|--preproxy|--socks|--resolve|--connect-to|--config|--location|--url|--next|-\w*[xKL])|^https?:|^[\w-]+(\.[\w-]+)+(?=$|[:/])|^[$`(]/;
-			return here.length > 0 && words.every((w) => here.includes(w) || !elsewhere.test(w));
-		});
+	const requests = command.split(/[;|&\n]+/).filter((s) => /\b(curl|wget)\b/i.test(s));
+	return requests.length > 0 && requests.every((s) => {
+		const words = s.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
+		const here = words.filter((w) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?][^@]*)?$/i.test(w));
+		const elsewhere = /^(--proxy|--preproxy|--socks|--resolve|--connect-to|--config|--location|--url|--next|-\w*[xKL])|^[A-Za-z][\w+.-]*:\/\/|^[\w-]+(\.[\w-]+)+(?=$|[:/])|^[$`(]/;
+		return here.length > 0 && words.every((w) => here.includes(w) || !elsewhere.test(w));
+	});
 }
 
 function globToRegex(glob: string): RegExp {

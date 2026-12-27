@@ -159,7 +159,7 @@ function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspa
   const known = FIELDS.some((f) => h[f.key]);
   const busy = tota.runs.find((r) => r.workspace === ws.path && r.title === FIND_OUT.title && isActive(r.status));
   const by = tota.runs.find((r) => r.id === h.runId);
-  const save = (change: Partial<HowTo>) => void tota.attempt(() => api.saveHowto(ws.path, { ...h, ...change }));
+  const save = (change: Partial<HowTo>) => void tota.attempt(() => api.saveHowto(ws.path, change));
   return (
     <>
       <h2>How to run it</h2>
