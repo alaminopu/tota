@@ -347,20 +347,18 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         )}
         <Setting icon={Cpu} tone="violet" title="Model" more={here ? undefined : model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
           <Picker
-            below
             label="Model"
             value={model}
             empty={{ label: model }}
             options={[
               { value: '', label: here ? 'Claude Code’s own choice' : mustPick ? 'Choose a model' : 'Automatic', note: best },
-              ...(here ? CLAUDE_MODELS.map((m) => ({ value: m, label: modelName(m), note: 'Newest' })) : models.map((m) => ({ value: m.model, label: m.model }))),
+              ...(here ? CLAUDE_MODELS.map((m) => ({ value: m, label: modelName(m) })) : models.map((m) => ({ value: m.model, label: m.model }))),
             ]}
             onChange={setModel}
           />
         </Setting>
         <Setting icon={Brain} tone="coral" title="Thinking" more="More thinking is slower and costs more.">
           <Picker
-            below
             label="Thinking"
             value={thinking}
             empty={{ label: thinking }}
