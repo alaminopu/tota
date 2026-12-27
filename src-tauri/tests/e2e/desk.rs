@@ -154,10 +154,20 @@ async fn collects_from_every_project_and_survives_failures() {
 
     // Until the user says who they are, no message is theirs.
     assert!(d.refresh().await.items.iter().all(|i| i.kind != "mention"));
+    let ws = d.t.repo.display().to_string();
+    let inbox = || async { tota_lib::integrations::inbox(&d.t.engine, &ws).await.slack };
+    let feed = inbox().await;
+    assert!(feed.configured && feed.items.is_empty(), "{feed:?}");
     d.set(|c| {
         c.desk.slack_user = "UCOLLECT".into();
         c.desk.projects.insert("ENG".into(), d.web.display().to_string());
     });
+    // The inbox and Today agree: what others say to each other in the channel, or to everyone, stays out of both.
+    SLACK.lock().unwrap().push((format!("{}.5", tota_lib::util::now_ms() / 1000), "<!channel> lunch, UCOLLECT?".into()));
+    SLACK.lock().unwrap().push(("1000.5".into(), "<@UCOLLECT> from long ago".into()));
+    let feed = inbox().await;
+    let theirs: Vec<String> = feed.items.iter().map(|m| format!("mention:{}:{}", m.channel_id, m.ts)).collect();
+    assert_eq!((theirs, feed.error), (vec![hello.clone()], None));
     let all = d.refresh().await;
     let keys: Vec<&str> = all.items.iter().map(|i| i.key.as_str()).collect();
     assert_eq!(keys, [hello.as_str(), &format!("review:{web}"), "issue:id-ENG-1", &format!("pr:{own}")]);

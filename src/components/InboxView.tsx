@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import {
+import { AtSign,
   ArrowRight, Check, CheckCheck, CircleDashed, CircleDot, CircleX, ClipboardList, Clock, ExternalLink, GitBranch, GitPullRequestDraft, Hash, Inbox, Layers, MessageSquareReply, RefreshCw, Rocket, RotateCw, SearchCheck, Send, Tag, Telescope, Undo2, User, Wrench, type LucideIcon,
 } from 'lucide-react';
 import type { Inbox as Feeds, Run } from '../lib/types';
@@ -17,7 +17,7 @@ import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
 const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', sentry: 'Sentry', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
-const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'channel messages' };
+const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'Slack mentions' };
 const FACTS: Record<Detail['is'], [LucideIcon | undefined, string]> = {
   id: [undefined, 'Number'], state: [CircleDashed, 'State'], person: [User, 'Person'], label: [Tag, 'Label'], branch: [GitBranch, 'Branch'], draft: [GitPullRequestDraft, 'Draft'], channel: [Hash, 'Channel'],
 };
@@ -38,6 +38,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const connected = SOURCES.filter((s) => linkOf(s, tota) === 'on');
   const other = otherHost(ws?.remoteUrl);
   const missing = SOURCES.filter((s) => inbox && linkOf(s, tota) !== 'on' && s !== other);
+  const nameless = connected.includes('slack') && !tota.config?.desk.slackUser && (!only || only === 'slack');
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
   const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });
@@ -107,6 +108,16 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
               </div>
             ))}
 
+          {nameless && (
+            <div className="line">
+              <span>Only Slack messages that mention you show here. Tell Tota who you are.</span>
+              <button className="btn" onClick={() => onSettings('slack')}>
+                <AtSign size={14} />
+                Choose your name
+              </button>
+            </div>
+          )}
+
           <div className="group" ref={list}>
             <div className="group-head">
               <Head icon={CircleDot} tone="amber" count={todo.length}>To do</Head>
@@ -124,7 +135,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
             {todo.length === 0 ? (
               <div className="line dim">
                 <span>
-                  {prs && whose === 'team' && inbox[from!].teamNote ? <Rich text={inbox[from!].teamNote!} /> : <><Check size={14} /> Nothing new{filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.</>}
+                  {prs && whose === 'team' && inbox[from!].teamNote ? <Rich text={inbox[from!].teamNote!} /> : <><Check size={14} /> Nothing new{filter === 'slack' ? ' that mentions you' : filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.</>}
                 </span>
               </div>
             ) : (

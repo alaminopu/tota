@@ -5,7 +5,7 @@ use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
 use crate::gitlab;
 use crate::integrations as api;
-use crate::store::{Channels, Config, Level, Onto, Paths, Run, Source, Status, load, save};
+use crate::store::{Config, Level, Onto, Paths, Run, Source, Status, load, save};
 use crate::util::{is_today, now_ms, truncate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex};
 const COMMENTS_WAIT_MS: u64 = 120_000;
 /// Two agents could go on answering each other.
 const MAX_ROUNDS: u32 = 5;
-/// Older Slack mentions are history, not work.
-const MENTION_DAYS: u64 = 14;
 /// How many started and dismissed items to remember.
 const REMEMBER: usize = 2000;
 
@@ -574,19 +572,15 @@ async fn sentry(e: &Engine) -> [Batch; 2] {
 }
 
 async fn slack(e: &Engine) -> Batch {
-    let cfg = e.config();
-    let user = cfg.desk.slack_user.trim();
-    let result = match api::slack_connected(e) && !user.is_empty() {
-        true => mentions(e, &cfg.channels(), user).await,
+    let result = match api::slack_connected(e) {
+        true => mentions(e).await,
         false => Ok(vec![]),
     };
     Batch { source: "slack", place: "slack".into(), result }
 }
 
-async fn mentions(e: &Engine, channels: &Channels, user: &str) -> Result<Vec<Found>, String> {
-    let since = now_ms().saturating_sub(MENTION_DAYS * 24 * 3_600_000);
-    let mut all = api::slack_mentions(e, channels, user).await?;
-    all.retain(|m| slack_time(&m.ts) >= since);
+async fn mentions(e: &Engine) -> Result<Vec<Found>, String> {
+    let all = api::slack_mentions(e).await?;
     let site = if all.is_empty() { None } else { api::slack_site(e).await };
     Ok(all.into_iter().map(|m| from_message(m, site.as_deref())).collect())
 }
@@ -656,18 +650,13 @@ fn from_message(m: api::SlackMessage, site: Option<&str>) -> Found {
             detail: excerpt(&m.text),
             who: m.user,
             url: url.clone(),
-            at: slack_time(&m.ts),
+            at: api::slack_time(&m.ts),
             source: Source { kind: "slack".into(), id: m.ts.clone(), label: format!("#{}", m.channel), url, channel: m.channel_id, ts: m.ts },
             ..Default::default()
         },
         text: m.text,
         ..Default::default()
     }
-}
-
-/// Slack counts in seconds with a fraction.
-fn slack_time(ts: &str) -> u64 {
-    (ts.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64
 }
 
 fn iso_time(s: &str) -> u64 {

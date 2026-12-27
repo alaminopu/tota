@@ -13,7 +13,7 @@ Every task has an access level, next to its type: **Read only**, **Plan first** 
 
 ## Projects
 
-**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear and Jira issues, Sentry errors, pull requests and Slack messages to hand to an agent. The message box on a project's page always works in that project.
+**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear and Jira issues, Sentry errors, pull requests and Slack messages that mention you, to hand to an agent. The message box on a project's page always works in that project.
 
 Each project has its own **Settings**. What you don't set there follows the general settings.
 
@@ -50,7 +50,7 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
-To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira or Sentry project or Slack belongs to, and you can set it in each project's settings.
+To see Slack mentions, connect Slack and tell Tota which person you are. Only messages that mention you by name show up, on Today and in the inbox: other channel messages and `@channel` don't. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira or Sentry project or Slack belongs to, and you can set it in each project's settings.
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Click a finding's place to see it in the code. Replies, comments and new issues wait as drafts you can edit before sending.
 
