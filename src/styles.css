@@ -634,7 +634,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .desk-mention { color: var(--violet); }
 .desk-pr { color: var(--accent-ink); }
 .desk-issue { color: var(--amber); }
-.desk-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; margin: 0 -10px; padding: 7px 10px; border-radius: 8px; }
+.desk-row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 52px; margin: 0 -10px; padding: 7px 10px; border-radius: 8px; }
 .desk-row:hover { background: var(--subtle); }
 .desk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .desk-main .run-title { display: flex; align-items: center; gap: 6px; }
@@ -644,7 +644,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .desk-row .btn { min-width: 92px; justify-content: center; }
 .desk-row .picker-button { height: var(--control); padding: 0 10px; background: var(--amber-bg); color: var(--amber); }
 .desk-row .picker-list { left: auto; right: 0; transform-origin: top right; }
-.desk-away { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -4px 0 -6px; border-radius: 6px; color: var(--ink-3); opacity: 0; transition: opacity 0.15s; }
+.desk-away { display: grid; place-items: center; position: absolute; left: -14px; width: 20px; height: 20px; border-radius: 50%; background: var(--sheet); box-shadow: var(--lift); color: var(--ink-3); opacity: 0; transition: opacity 0.15s; }
 .desk-row:hover .desk-away, .desk-away:focus-visible { opacity: 1; }
 .desk-away:hover { background: var(--hover); color: var(--ink); }
 .desk-error { margin: -14px 0 24px; font-size: 12.5px; color: var(--ink-3); }
@@ -667,7 +667,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .report-short .dot { background: var(--ink-3); }
 .report-short .dot.amber { background: #dc9323; }
 .report-short .dot.coral { background: #d8483e; }
-.report { margin: 22px 0 20px; }
+.report { margin: 0 0 24px; }
 .report-top { display: grid; gap: 10px; max-width: 78ch; }
 .report-top .md { font-size: 15px; line-height: 1.55; }
 .report section { margin-top: 26px; }
@@ -717,5 +717,11 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
   .day-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .day-main, .schedule { grid-area: auto; }
   .schedule { position: static; }
+  .schedule ol { display: flex; flex-wrap: wrap; gap: 4px 28px; }
+  .schedule .event { grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+  .schedule .event.over { display: none; }
+  .now-line { width: 100%; }
+  .schedule .all-day { display: inline-block; max-width: 100%; margin-right: 8px; }
+  .schedule-empty { grid-template-columns: auto 1fr auto; align-items: center; }
   .day-head { flex-wrap: wrap; }
 }

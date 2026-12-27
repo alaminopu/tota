@@ -15,7 +15,7 @@ import ProposalCard from './ProposalCard';
 import ReportView from './Report';
 import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
-type Tab = 'chat' | 'changes';
+type Tab = 'report' | 'chat' | 'changes';
 
 export default function RunView({
   run,
@@ -33,16 +33,22 @@ export default function RunView({
   const messages = useMessages(run.id);
   useSeen(run.status === 'error' && !run.seen ? [run.id] : []);
   const tabs = useMarker<HTMLDivElement>();
-  const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : 'chat');
+  const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : run.report && !isActive(run.status) ? 'report' : 'chat');
   const active = isActive(run.status);
+  // A follow-up replaces the review, so the old one steps aside while it works.
+  const report = active ? null : run.report;
   const hasTree = canEdit(run) && !!run.worktree;
 
   // Show the result when a run you are watching finishes.
   const before = useRef(run.status);
   useEffect(() => {
-    if (before.current !== run.status && run.status === 'review') setTab('changes');
+    if (before.current !== run.status) {
+      if (run.status === 'review') setTab('changes');
+      else if (isActive(run.status)) setTab((t) => (t === 'report' ? 'chat' : t));
+      else if (run.report && isActive(before.current)) setTab('report');
+    }
     before.current = run.status;
-  }, [run.status]);
+  }, [run.status, run.report]);
 
   const lastReply = useMemo(
     () => [...(messages ?? [])].reverse().find((m) => m.role === 'assistant' && m.text.trim())?.text ?? '',
@@ -75,6 +81,8 @@ export default function RunView({
       }),
     });
   }
+
+  const proposals = !active && run.proposals?.map((p) => <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} />);
 
   const meta = [
     modeName[run.mode],
@@ -111,22 +119,35 @@ export default function RunView({
         <Menu items={menu} />
       </header>
 
-      {canEdit(run) && (
+      {(canEdit(run) || report) && (
         <div className="tabs" role="tablist" ref={tabs}>
+          {report && (
+            <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
+              Review
+              {report.findings.length > 0 && <span className="count">{report.findings.length}</span>}
+            </button>
+          )}
           <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
             Conversation
           </button>
-          <button role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}>
-            Changes
-            {run.filesChanged > 0 && <span className="count">{run.filesChanged}</span>}
-          </button>
+          {canEdit(run) && (
+            <button role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}>
+              Changes
+              {run.filesChanged > 0 && <span className="count">{run.filesChanged}</span>}
+            </button>
+          )}
         </div>
       )}
 
       {run.pr && <PrBar run={run} tota={tota} />}
 
       <div key={tab} className="tab-body">
-      {tab === 'changes' && canEdit(run) ? (
+      {tab === 'report' && report ? (
+        <>
+          <ReportView report={report} />
+          {proposals}
+        </>
+      ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} />
       ) : (
         <>
@@ -134,8 +155,7 @@ export default function RunView({
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
-          {!active && run.report && <ReportView report={run.report} />}
-          {!active && run.proposals?.map((p) => <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} />)}
+          {proposals}
           {run.mode === 'review' && !run.report && !active && !run.outcome && lastReply && (canEdit(run) ? run.source?.kind === 'github' : run.status === 'done') && (
             <ReviewActions run={run} review={lastReply} tota={tota} onStarted={onStarted} />
           )}

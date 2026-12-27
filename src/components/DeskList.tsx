@@ -72,7 +72,7 @@ function DeskRow({ item: i, tota, onOpen, showRepo }: { item: DeskItem; tota: To
   };
   return (
     <div className="desk-row" ref={row}>
-      <Logo id={i.source.kind} name={i.source.kind} size={26} />
+      <Logo id={i.source.kind} name={i.source.kind} size={30} />
       <button className="desk-main" onClick={() => (run ? onOpen(run.id) : i.url && openLink(i.url))} title={run ? 'Open the task' : `Open in ${SERVICES[i.source.kind as keyof typeof SERVICES] ?? 'your browser'}`}>
         <span className="run-title">
           {i.title}
