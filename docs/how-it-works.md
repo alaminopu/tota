@@ -51,6 +51,8 @@ To see Slack mentions, connect Slack and tell Tota which person you are. To see 
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Click a finding's place to see it in the code. Replies, comments and new issues wait as drafts you can edit before sending.
 
+**Reviews that try the change (macOS):** turn on **Run the code when reviewing** in a project's settings. Reviews then install and start the pull request's code, run its checks, try to prove each problem, and add what they tried and pictures of the app to the report. This is for branches in your own repository, not forks. Other reviews only read. See [Safety](safety.md) for what the code can and can't reach.
+
 **Reading a pull request:** open any pull request from Today or a project's inbox to read its description and changes, without starting a task. On a review, the **Changes** tab shows each finding under the line it is about, and says so when new commits were pushed since. You can unfold the lines between changes and open the whole file. This reads from GitHub and changes nothing in your copy of the project.
 
 **Commenting on lines:** click a line number in a pull request to write about that line, or turn one of the review's findings into your own comment. Comments stay on this computer until you choose **Post review**. Then they go out together, from your GitHub account, as one review with the written summary. It is always a comment: approving is something you do on GitHub. If new commits arrive first, each comment follows its line, and one whose line is gone is set aside instead of posted in the wrong place. On a review task you can also send a question about a line to the agent with **Ask Tota**.

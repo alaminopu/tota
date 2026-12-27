@@ -813,3 +813,29 @@ async fn review_comments_are_taken_up() {
     d.t.done(&id).await;
     assert_eq!(item(&desk::current(&d.t.engine), &key).held, None);
 }
+
+/// Only where the user turned it on, and only for branches in the project's own repository.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn reviews_run_code_only_where_that_is_allowed() {
+    let Some(d) = desk("desk-tries").await else { return };
+    let ws = tota_lib::git::inspect(&d.t.repo.display().to_string()).await.path;
+    let head = sh(&d.t.repo, "git rev-parse HEAD");
+    let (own, fork) = (format!("{APP}/71"), format!("{APP}/72"));
+    let mut theirs = pr(&fork, &head, "", T1);
+    theirs["isCrossRepository"] = json!(true);
+    github(&d.t.repo, "pr-list-review", json!([pr(&own, &head, "", T1), theirs]));
+    d.refresh().await;
+    let start = async |url: &str| {
+        let id = desk::start(&d.t.engine, &format!("review:{url}")).await.unwrap().id;
+        let r = d.t.engine.get_run(&id).unwrap();
+        d.t.done(&id).await;
+        (r.tries, r.messages[0].text.contains("is checked out here"))
+    };
+    assert_eq!(start(&own).await, (None, false));
+    d.set(|c| c.workspaces.entry(ws).or_default().run_reviews = true);
+    assert_eq!(start(&own).await, (Some(head), true));
+    assert_eq!(start(&fork).await, (None, false));
+    d.set(|c| c.sandbox = false);
+    assert_eq!(start(&own).await, (None, false));
+}
