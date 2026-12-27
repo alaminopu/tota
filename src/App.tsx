@@ -11,7 +11,7 @@ import RoutinesView from './components/RoutinesView';
 import RunView from './components/RunView';
 import SettingsView, { type SettingsTab } from './components/SettingsView';
 import Today from './components/Today';
-import { useMarker } from './components/ui';
+import { still, useMarker } from './components/ui';
 
 type View = 'today' | 'inbox' | 'routines' | 'integrations' | 'activity' | 'settings';
 
@@ -262,7 +262,7 @@ function NewTask({ onClose, children }: { onClose: () => void; children: React.R
     ref.current?.querySelector('textarea')?.focus();
   }, []);
   const close = () => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return onClose();
+    if (still()) return onClose();
     ref.current?.animate({ opacity: 0, transform: 'scale(0.97) translateY(-4px)' }, { duration: 130, easing: 'ease-in', fill: 'forwards' });
     window.setTimeout(onClose, 130);
   };

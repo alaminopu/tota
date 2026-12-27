@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api, errorText } from './api';
+import { createSaver } from './saver';
 import { isActive, needsYou } from './format';
 import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
@@ -11,7 +12,6 @@ export function useTota() {
   const [fatal, setFatal] = useState<string | null>(null);
   const [config, showConfig] = useState<Config | null>(null);
   const latest = useRef<Config | null>(null);
-  const saving = useRef<Promise<unknown>>(Promise.resolve());
   const setConfig = useCallback((c: Config) => {
     latest.current = c;
     showConfig(c);
@@ -128,26 +128,8 @@ export function useTota() {
       .catch(() => {});
   }, [waiting]);
 
-  // One save at a time, each from the newest settings, so two quick changes both stay.
-  const updateConfig = useCallback(
-    (change: Partial<Config> | ((c: Config) => Partial<Config>)) => {
-      const save = saving.current.then(async () => {
-        const before = latest.current;
-        if (!before) return false;
-        const next = { ...before, ...(typeof change === 'function' ? change(before) : change) };
-        setConfig(next);
-        try {
-          setConfig(await api.saveConfig(next));
-          return true;
-        } catch (e) {
-          setConfig(before);
-          say(errorText(e), true);
-          return false;
-        }
-      });
-      saving.current = save;
-      return save;
-    },
+  const updateConfig = useMemo(
+    () => createSaver<Config>({ get: () => latest.current, set: setConfig, save: api.saveConfig, failed: (e) => say(errorText(e), true) }),
     [say, setConfig],
   );
 

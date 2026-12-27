@@ -194,7 +194,8 @@ export function Empty({ icon, title, children }: { icon?: React.ReactNode; title
   );
 }
 
-const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Whether the system asks for less motion. */
+export const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Folds its content open and closed. The content stays until the fold has finished. */
 export function Reveal({ open, children }: { open: boolean; children: React.ReactNode }) {
@@ -206,13 +207,15 @@ export function Reveal({ open, children }: { open: boolean; children: React.Reac
     was.current = open;
     setState(still() ? (open ? 'open' : 'closed') : open ? 'opening' : 'closing');
   }
+  // Timed instead of waiting for the animation to end, which never happens if it is cancelled.
+  useEffect(() => {
+    if (state !== 'opening' && state !== 'closing') return;
+    const done = window.setTimeout(() => setState(state === 'opening' ? 'open' : 'closed'), state === 'opening' ? 270 : 180);
+    return () => window.clearTimeout(done);
+  }, [state]);
   if (state === 'closed' && !open) return null;
   return (
-    <div
-      className={`reveal ${state}`}
-      inert={!open}
-      onAnimationEnd={(e) => e.target === e.currentTarget && setState(open ? 'open' : 'closed')}
-    >
+    <div className={`reveal ${state}`} inert={!open}>
       <div>{last.current}</div>
     </div>
   );

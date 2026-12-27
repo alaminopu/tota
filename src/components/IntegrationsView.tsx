@@ -7,7 +7,7 @@ import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
 import { GithubSource, ServiceSource } from './InboxSources';
 import Logo from './Logo';
-import { Menu, openLink, Reveal, Toggle } from './ui';
+import { Menu, openLink, Reveal, still, Toggle } from './ui';
 
 export type InboxSource = 'slack' | 'linear' | 'github';
 type Draft = { preset?: Preset; edit?: Integration };
@@ -218,7 +218,7 @@ function Form({ draft, tota, onClose }: { draft: Draft; tota: Tota; onClose: () 
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLFormElement>(null);
   // The card that opened this may be far below it.
-  useEffect(() => box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
+  useEffect(() => box.current?.scrollIntoView({ block: 'nearest', behavior: still() ? 'instant' : 'smooth' }), []);
   const local = !!where.trim() && !/^https?:\/\//i.test(where.trim());
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
