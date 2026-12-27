@@ -244,6 +244,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .run-meta, .run-time { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-time { width: 66px; text-align: right; flex-shrink: 0; }
 .run-chev { color: var(--ink-3); }
+.seen-mark { display: block; height: 1px; margin-top: -1px; }
 .run-with-gate { margin-bottom: 14px; }
 
 .feed-row { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); }

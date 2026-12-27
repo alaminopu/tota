@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
@@ -43,9 +43,8 @@ export default function Today({
 }) {
   const { runs, workspace: ws, pi } = tota;
   const midnight = new Date().setHours(0, 0, 0, 0);
-  // Seeing a failure here clears its badge. It keeps its place until you leave, so nothing jumps.
+  // A failure keeps its place here until you leave, so nothing jumps once you have seen it.
   const failed = runs.filter((r) => r.status === 'error' && !r.seen).map((r) => r.id);
-  useSeen(failed);
   const kept = useRef(new Set<string>()).current;
   failed.forEach((id) => kept.add(id));
   const needs = runs.filter((r) => needsYou(r) || (r.status === 'error' && kept.has(r.id)));
@@ -91,6 +90,7 @@ export default function Today({
           {needs.map((r) => (
             <div key={r.id} className={r.gates.length ? 'run-with-gate' : ''}>
               <RunRow run={r} onOpen={onOpen} showRepo={multi} />
+              {r.status === 'error' && !r.seen && <SeenHere id={r.id} />}
               {r.gates.map((g) => (
                 <GateCard key={g.id} run={r} gate={g} tota={tota} />
               ))}
@@ -162,4 +162,17 @@ export default function Today({
       )}
     </section>
   );
+}
+
+/** Clears a failure's badge once its row has actually been on screen. */
+function SeenHere({ id }: { id: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const watch = new IntersectionObserver(([e]) => e.isIntersecting && setShown(true));
+    watch.observe(ref.current!);
+    return () => watch.disconnect();
+  }, []);
+  useSeen(shown ? [id] : []);
+  return <span ref={ref} className="seen-mark" />;
 }

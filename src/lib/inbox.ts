@@ -57,7 +57,8 @@ export function collect(inbox: Inbox): Item[] {
     .map((m): Item => ({
       key: `slack:${m.channelId}:${m.ts}`,
       source: 'slack',
-      at: Number(m.ts) * 1000,
+      // Slack counts in fractions of a millisecond; dismissals are saved as whole ones.
+      at: Math.floor(Number(m.ts) * 1000),
       title: m.text,
       details: [`#${m.channel}`, m.user],
       action: 'Investigate',
