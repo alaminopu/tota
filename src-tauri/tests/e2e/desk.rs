@@ -953,4 +953,8 @@ async fn lists_every_open_pull_request_and_knows_the_team() {
     say("api-user/teams?per_page=100.fail", "HTTP 403: Resource not accessible");
     let team = tota_lib::integrations::github_team(&cache, &d.t.repo).await;
     assert!(team.has("Lena") && team.note.contains("read:org"), "{team:?}");
+    // Another scope is no help to someone who is signed out.
+    say("api-user/teams?per_page=100.fail", "To get started with GitHub CLI, please run:  gh auth login");
+    let team = tota_lib::integrations::github_team(&cache, &d.t.repo).await;
+    assert!(team.has("Lena") && team.note.contains("`gh auth login`"), "{team:?}");
 }
