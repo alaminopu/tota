@@ -285,6 +285,15 @@ async fn auto_send_only_after_success() {
     notified(&seen, "Reply ready").await;
     assert_eq!(t.engine.get_run(&id).unwrap().proposals[1].state, "ready");
     assert_eq!(posted("auto-after-you"), 0);
+    // Also while it is still at work.
+    let ask = ("ask_user", json!({ "question": "Sure?" }));
+    let id = t.start_with(&tools(&[ask, slack_reply("auto-steered")]), "ask", auto).await;
+    t.until(&id, "question", |r| !r.gates.is_empty()).await;
+    t.engine.send(&id, &tools(&[slack_reply("auto-steered")])).unwrap();
+    t.gate(&id, "question", json!({ "answer": "Yes" })).await;
+    t.proposal(&id, "reply", |p| p.state == "ready").await;
+    t.done(&id).await;
+    assert_eq!(posted("auto-steered"), 0);
 
     // Stopped or failed: it waits for the user.
     let question = ("ask_user", json!({ "question": "Sure?" }));

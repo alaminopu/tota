@@ -463,6 +463,8 @@ impl Engine {
             Some(Owner::Action) => return Err("Tota is still working with this task's changes. Try again in a moment.".into()),
             Some(Owner::Worker(tx)) => {
                 self.say(id, "user", text);
+                // The user is here now, so what it prepares waits for them.
+                self.update(id, |r| r.auto_send = false);
                 let _ = tx.send(Cmd::Steer(text.into()));
                 return Ok(());
             }
@@ -473,7 +475,6 @@ impl Engine {
         self.update(id, |r| {
             r.auto_rounds = 0;
             r.auto_sha = None;
-            // The user is here now, so what comes next waits for them.
             r.auto_send = false;
             r.unsent.push(text.into());
             r.status = Status::Queued;
