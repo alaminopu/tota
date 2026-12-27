@@ -153,6 +153,11 @@ async fn get_run_file(e: Eng<'_>, id: String, tree: String, path: String) -> Res
 }
 
 #[tauri::command]
+async fn get_shot(e: Eng<'_>, id: String, message: String) -> Res<String> {
+    e.shot(&id, &message)
+}
+
+#[tauri::command]
 async fn get_pr(workspace: String, url: String) -> Res<pr::PrView> {
     pr::view(&url, Path::new(&workspace)).await
 }
@@ -484,7 +489,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, save_config, save_howto, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
-            send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
+            send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
             discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,

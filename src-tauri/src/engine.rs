@@ -763,6 +763,17 @@ impl Engine {
         Ok(end)
     }
 
+    /// A picture the agent took of the running app, as a data address.
+    pub fn shot(&self, id: &str, msg: &str) -> Result<String, String> {
+        let r = self.get_run(id)?;
+        if !r.messages.iter().any(|m| m.id == msg && m.tool.as_deref() == Some("look")) {
+            return Err("There is no such picture.".into());
+        }
+        let name: String = msg.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(120).collect();
+        let text = std::fs::read_to_string(self.paths.shots(&r.id).join(format!("{name}.txt"))).map_err(|_| "This picture is no longer there.")?;
+        if text.starts_with("data:image/png;base64,") { Ok(text) } else { Err("This is not a picture.".into()) }
+    }
+
     fn finish_tool(&self, id: &str, msg_id: &str, ok: bool, output: String) {
         let m = self.update(id, |r| {
             let m = r.messages.iter_mut().rev().find(|m| m.id == msg_id)?;
@@ -819,6 +830,7 @@ impl Engine {
                 "workspace": r.workspace,
                 "integrations": services,
                 "review": r.mode == "review",
+                "shots": self.paths.shots(&r.id),
                 "notes": crate::howto::may_write(r),
                 "proposals": offers.iter().map(|o| json!({ "kind": o.kind, "target": o.target })).collect::<Vec<_>>(),
             }),
@@ -828,7 +840,7 @@ impl Engine {
         std::fs::create_dir_all(&sessions).map_err(|e| e.to_string())?;
 
         let tools = if r.edits() {
-            "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,serve,submit_plan,submit_evidence"
+            "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,serve,look,submit_plan,submit_evidence"
         } else {
             "read,grep,find,ls,ask_user,git_read,pr_read"
         };
@@ -1352,6 +1364,7 @@ impl Engine {
         for ext in ["policy.json", "sb"] {
             let _ = std::fs::remove_file(self.paths.worker().join(format!("{id}.{ext}")));
         }
+        let _ = std::fs::remove_dir_all(self.paths.shots(id));
         let sessions = self.paths.home.join("sessions");
         if let Some(f) = r.session_file.filter(|f| Path::new(f).starts_with(&sessions)) {
             let _ = std::fs::remove_file(f);
@@ -1836,6 +1849,7 @@ fn describe_args(tool: &str, args: &Value) -> String {
             Some("start") | None => s("command"),
             Some(op) => op.into(),
         },
+        "look" => s("caption"),
         "save_project_notes" => ["setup", "check", "run", "url", "notes"].map(s).into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"),
         "grep" | "find" => format!("{} {}", s("pattern"), s("path")),
         "git_read" => format!("{} {} {}", s("op"), s("ref"), s("path")),

@@ -36,6 +36,8 @@ interface Policy {
 	review: boolean;
 	/** It may write down how this project runs, for later tasks. */
 	notes: boolean;
+	/** Where pictures of the running app are kept for the user. */
+	shots: string;
 	/** What this task may prepare for the user to send, and where each goes. */
 	proposals: { kind: string; target: string }[];
 	/** macOS sandbox profile for shell commands, if any. */
@@ -187,6 +189,12 @@ export default function (pi: any) {
 
 		// Reading its output or stopping it runs nothing.
 		if (toolName === "serve" && input.op !== "start") return undefined;
+		if (toolName === "look") {
+			if (!planApproved) return { block: true, reason: "The user wants to approve a plan first. Call submit_plan." };
+			// A script in the page can send what the agent has read to anyone.
+			if (!policy.approveCommands || !input.script) return undefined;
+			return approve(ctx, `look:${input.script}`, { kind: "command", command: String(input.script), reason: "Runs in a browser. This task came from an outside message, so it needs your OK" });
+		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";
 		if (changes && policy.mode !== "code") return { block: true, reason: "This is a read-only task." };
@@ -271,7 +279,13 @@ export default function (pi: any) {
 	}
 
 	const servers = new Map<string, Server>();
-	process.on("exit", () => servers.forEach(halt));
+	let browser: Browser | undefined;
+	process.on("exit", () => {
+		servers.forEach(halt);
+		if (!browser) return;
+		halt(browser);
+		fs.rmSync(browser.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+	});
 
 	const text = (t: string) => ({ content: [{ type: "text", text: t }], details: {} });
 
@@ -514,6 +528,29 @@ export default function (pi: any) {
 			},
 		});
 
+		pi.registerTool({
+			name: "look",
+			label: "Look at the app",
+			description:
+				"Open a page of the app you started with serve in a real browser, and see a picture of it with any errors from its console. The user sees the picture too, so take one that shows your change. The page stays open between calls: leave out url to go on with it, and use script to click, type or read something first.",
+			parameters: Type.Object({
+				caption: Type.String({ description: "What the picture shows, in a few words" }),
+				url: Type.Optional(Type.String({ description: "On this computer only, e.g. http://localhost:5173/cart" })),
+				script: Type.Optional(Type.String({ description: "JavaScript to run in the page before the picture. May use await. What it returns is shown to you" })),
+				width: Type.Optional(Type.Integer({ minimum: 240, maximum: 2000, description: "Default 1280. Use 390 for a phone" })),
+				height: Type.Optional(Type.Integer({ minimum: 240, maximum: 2000, description: "Default 800" })),
+			}),
+			async execute(id: string, p: any, signal: any) {
+				if (p.url && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/i.test(p.url)) throw new Error("Only pages on this computer can be opened, such as http://localhost:5173/");
+				if (!p.url && !browser) throw new Error("No page is open yet. Give its url.");
+				if (!browser || browser.ended) browser = await openBrowser();
+				const { said, png } = await browser.look(p, signal);
+				fs.mkdirSync(policy.shots, { recursive: true, mode: 0o700 });
+				fs.writeFileSync(path.join(policy.shots, `${id.replace(/[^\w-]/g, "_").slice(0, 120)}.txt`), `data:image/png;base64,${png}`, { mode: 0o600 });
+				return { content: [{ type: "text", text: said }, { type: "image", data: png, mimeType: "image/png" }], details: {} };
+			},
+		});
+
 		if (policy.notes) {
 			const line = (description: string) => Type.Optional(Type.String({ description }));
 			pi.registerTool({
@@ -602,8 +639,145 @@ function serve(command: string, port: number): Server {
 	return s;
 }
 
-/** End a server with everything it started. */
-function halt(s: Server) {
+/** Chrome, or a browser built on it. */
+function findBrowser(): string | undefined {
+	if (process.env.TOTA_BROWSER) return process.env.TOTA_BROWSER;
+	const { LOCALAPPDATA, ProgramFiles, "ProgramFiles(x86)": x86 } = process.env;
+	if (process.platform === "darwin") {
+		const apps = ["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"];
+		return apps.flatMap((a) => [`/Applications/${a}.app/Contents/MacOS/${a}`, `${home}/Applications/${a}.app/Contents/MacOS/${a}`]).find((f) => fs.existsSync(f));
+	}
+	if (process.platform === "win32") {
+		const apps = ["Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"];
+		return [ProgramFiles, x86, LOCALAPPDATA].filter(Boolean).flatMap((d) => apps.map((a) => path.join(d!, a))).find((f) => fs.existsSync(f));
+	}
+	const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
+	return (process.env.PATH ?? "").split(path.delimiter).flatMap((d) => names.map((n) => path.join(d, n))).find((f) => fs.existsSync(f));
+}
+
+interface Browser {
+	/** Its temporary profile. */
+	dir: string;
+	child: ChildProcess;
+	ended?: string;
+	look(p: any, signal: any): Promise<{ said: string; png: string }>;
+}
+
+/** A browser of the agent's own: no window, no profile, and in the sandbox when there is one. */
+async function openBrowser(): Promise<Browser> {
+	const bin = findBrowser();
+	if (!bin) throw new Error("No Chrome, Chromium or Edge was found on this computer, so pictures can't be taken. Check the app with curl instead, and say that nobody looked at it.");
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tota-browser-"));
+	const args = [
+		"--headless=new", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+		"--disable-background-networking", "--disable-sync", "--disable-breakpad", "--use-mock-keychain", "--password-store=basic", "--hide-scrollbars", "--mute-audio",
+		// Its own sandbox can't start inside ours, which is the stricter one.
+		...(policy.sandbox ? ["--no-sandbox"] : []),
+		"about:blank",
+	];
+	const child = policy.sandbox
+		? spawn("/usr/bin/sandbox-exec", ["-f", policy.sandbox, bin, ...args], { cwd: root, env: withoutSecrets(process.env) as NodeJS.ProcessEnv, stdio: "ignore" })
+		: spawn(bin, args, { cwd: root, env: withoutSecrets(process.env) as NodeJS.ProcessEnv, stdio: "ignore", windowsHide: true });
+	const b = { child, dir } as Browser;
+	child.on("error", (e) => (b.ended = e.message));
+	child.on("exit", (code) => {
+		b.ended = `the browser ended with code ${code}`;
+		fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }, () => {});
+	});
+
+	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+	const until = Date.now() + 30_000;
+	let page: any;
+	while (!page) {
+		if (b.ended || Date.now() > until) {
+			halt(b);
+			throw new Error(`The browser could not be started: ${b.ended ?? "it did not answer in time"}.`);
+		}
+		await wait(100);
+		try {
+			const port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0];
+			const all: any[] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+			page = all.find((t) => t.type === "page");
+		} catch {}
+	}
+
+	const ws = new WebSocket(page.webSocketDebuggerUrl);
+	const calls = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>();
+	let errors: string[] = [];
+	let loads = 0;
+	let next = 0;
+	ws.onmessage = ({ data }: any) => {
+		const m = JSON.parse(String(data));
+		if (m.id) {
+			const c = calls.get(m.id);
+			calls.delete(m.id);
+			if (m.error) c?.no(new Error(m.error.message));
+			else c?.ok(m.result);
+		} else if (m.method === "Page.loadEventFired") loads++;
+		else if (m.method === "Page.javascriptDialogOpening") void call("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
+		else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+		else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a: any) => a.value ?? a.description ?? "").join(" "));
+		else if (m.method === "Log.entryAdded" && m.params.entry.level === "error") errors.push(`${m.params.entry.text} ${m.params.entry.url ?? ""}`);
+	};
+	ws.onclose = () => {
+		for (const c of calls.values()) c.no(new Error("The browser closed."));
+		calls.clear();
+	};
+	await new Promise<void>((ok, no) => {
+		ws.onopen = () => ok();
+		ws.onerror = () => no(new Error("The browser could not be reached."));
+	});
+	const call = (method: string, params: any = {}, ms = 30_000) =>
+		new Promise<any>((ok, no) => {
+			const id = ++next;
+			const late = setTimeout(() => {
+				calls.delete(id);
+				no(new Error("The page did not answer in time."));
+			}, ms);
+			const done = (f: (v: any) => void) => (v: any) => {
+				clearTimeout(late);
+				f(v);
+			};
+			calls.set(id, { ok: done(ok), no: done(no) });
+			ws.send(JSON.stringify({ id, method, params }));
+		});
+	for (const d of ["Page", "Runtime", "Log"]) await call(`${d}.enable`);
+
+	b.look = async (p, signal) => {
+		const stop = () => halt(b);
+		signal?.addEventListener("abort", stop, { once: true });
+		try {
+			errors = [];
+			const width = p.width ?? 1280;
+			await call("Emulation.setDeviceMetricsOverride", { width, height: p.height ?? 800, deviceScaleFactor: 1, mobile: width < 500 });
+			if (p.url) {
+				const before = loads;
+				const went = await call("Page.navigate", { url: p.url });
+				if (went.errorText) throw new Error(`${p.url} could not be opened: ${went.errorText}`);
+				// Some pages never finish loading. The picture shows how far it got. A move within a page loads nothing.
+				for (let i = 0; went.loaderId && i < 200 && loads === before; i++) await wait(100);
+			}
+			await wait(500);
+			let answer = "";
+			if (p.script) {
+				const r = await call("Runtime.evaluate", { expression: `(async () => {\n${p.script}\n})()`, awaitPromise: true, returnByValue: true, userGesture: true });
+				if (r.exceptionDetails) throw new Error(`The script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+				if (r.result.value !== undefined) answer = `\nThe script returned: ${JSON.stringify(r.result.value)}`.slice(0, 4000);
+				await wait(700);
+			}
+			const at = (await call("Runtime.evaluate", { expression: "location.href + ' · ' + document.title" })).result.value;
+			const png = (await call("Page.captureScreenshot", { format: "png" })).data;
+			const wrong = errors.length ? `\nErrors in its console:\n${[...new Set(errors)].slice(0, 20).join("\n")}`.slice(0, 4000) : "\nNo errors in its console.";
+			return { said: `${at}${answer}${wrong}`, png };
+		} finally {
+			signal?.removeEventListener("abort", stop);
+		}
+	};
+	return b;
+}
+
+/** End a server or browser with everything it started. */
+function halt(s: { child: ChildProcess; ended?: string }) {
 	const pid = s.child.pid;
 	if (!pid || s.ended) return;
 	try {

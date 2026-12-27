@@ -25,6 +25,8 @@ Each project has its own **Settings**. What you don't set there follows the gene
 
 A task that edits can also start the project's app in its own copy, on a free port, and try the change for real. The app stops when the task does.
 
+If the change shows on a page, the task looks at it in a browser and fixes what looks wrong. You see the same pictures in the conversation and next to the changes. This needs Chrome, Chromium, Edge or, on a Mac or Linux, Brave. It uses a temporary profile, never yours, and only opens pages on this computer.
+
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams and Slack channels waits on Today until you choose another project for it.
 
 **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
