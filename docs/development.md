@@ -1,0 +1,61 @@
+# Development
+
+Needs [Bun](https://bun.sh) and [Rust](https://rustup.rs) 1.89 or later.
+
+```bash
+bun install
+bun run tauri:dev     # the app
+bun run dev           # only the UI, in a browser, with sample data
+bun run test          # unit and end-to-end tests; needs pi, uses a scripted local model
+bun run tauri:build   # installable bundle
+```
+
+## Tests against real services
+
+Three tests use real services and only run when asked, from `src-tauri`:
+
+```bash
+TOTA_LIVE_REPO=/path/to/clone cargo test --test e2e live_github -- --ignored   # opens a draft PR there; close it yourself
+cargo test --test e2e live_slack -- --ignored --nocapture                      # reads with the tokens saved in Tota; never posts
+cargo test --test e2e live_catalog -- --ignored --nocapture                    # checks each integration still offers sign-in
+```
+
+## Signing
+
+The macOS build is signed ad hoc, not notarized. On another Mac, allow it once under System Settings, Privacy & Security. To distribute it, set `APPLE_SIGNING_IDENTITY` and notarization credentials for a Developer ID ([guide](https://v2.tauri.app/distribute/sign/macos/)).
+
+Set `TOTA_HOME` to keep development data out of `~/.tota`.
+
+## Where things are
+
+| Path | Purpose |
+| --- | --- |
+| `src-tauri/src/engine.rs` | Owns tasks: pi processes, approvals, limits, apply and publish |
+| `src-tauri/src/git.rs` | Worktrees, diffs, commits |
+| `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
+| `src-tauri/src/routines.rs`, `integrations.rs` | Triggers; Slack, Linear and GitHub |
+| `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |
+| `src/lib/useTota.ts` | UI state, mirrored from engine events |
+| `src/dev/` | Sample data, and the scripted agent behind the browser preview and the website's demo |
+| `site/` | The website |
+
+## The browser preview
+
+`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?tour` (the website's walkthrough).
+
+The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
+
+## The website
+
+`site/` is the page at <https://alaminopu.github.io/tota/>. Its demo is the app's real interface with sample data, so it stays current by itself.
+
+```bash
+bun run site          # live, at http://localhost:5190
+bun run site:build    # into dist-site
+```
+
+Pushing to `main` publishes it (`.github/workflows/site.yml`).
+
+## Demo Slack and Linear data
+
+`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Start the app with `TOTA_EMULATOR=http://127.0.0.1:8000 bun run tauri:dev` to use it. Release builds ignore this.

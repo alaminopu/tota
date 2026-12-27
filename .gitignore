@@ -3,6 +3,7 @@ node_modules/
 
 # Frontend build
 dist/
+dist-site/
 
 # Tauri / Rust build artifacts
 src-tauri/target/

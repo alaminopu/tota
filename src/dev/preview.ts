@@ -96,7 +96,10 @@ const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
 const site = import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('tour');
-if (site) boot.runs = runs.filter((r) => ['tool', 'pr', 'rv'].includes(r.id));
+if (site) {
+  boot.runs = runs.filter((r) => ['tool', 'pr', 'rv'].includes(r.id));
+  changes.warnings = [];
+}
 
 const server = (s: Partial<Integration>): Integration => ({ id: 'x', name: '', preset: '', url: 'https://example.com', command: '', enabled: true, status: 'connected', tools: [], hasToken: false, envNames: [], ...s });
 const integrations = [
