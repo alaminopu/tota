@@ -591,7 +591,9 @@ async fn a_review_knows_which_commit_it_read() {
 async fn projects_keep_their_own_work() {
     use tota_lib::store::{Routine, Trigger};
     let Some(d) = desk("desk-keep").await else { return };
-    let (app, web) = (d.t.repo.display().to_string(), d.web.display().to_string());
+    // As the app stores them. On Windows, git writes paths differently.
+    let app = tota_lib::git::inspect(&d.t.repo.display().to_string()).await.path;
+    let web = tota_lib::git::inspect(&d.web.display().to_string()).await.path;
     let routine = |id: &str, workspace: &str| Routine { id: id.into(), title: id.into(), enabled: true, workspace: workspace.into(), mode: "ask".into(), instruction: "ECHO".into(), trigger: Trigger { kind: "linear".into(), ..Default::default() }, ..Default::default() };
     d.t.engine.update_routines(|all| all.extend([routine("app", &app), routine("web", &web)])).unwrap();
     d.set(|c| drop(c.desk.projects.insert("ENG".into(), web.clone())));
