@@ -494,14 +494,83 @@ pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) 
     ep.slack_send(client().post(format!("{}/chat.postMessage", ep.url)).json(&body)).await.map(|_| ())
 }
 
+pub fn slack_connected(e: &Engine) -> bool {
+    slack(e).is_some()
+}
+
+pub fn linear_connected(e: &Engine) -> bool {
+    linear(e).is_some()
+}
+
+/// Comment on an issue. Returns the comment's address.
+pub async fn linear_comment(e: &Engine, issue: &str, body: &str) -> Result<String, String> {
+    let ep = linear(e).ok_or("Linear is not connected.")?;
+    let q = "mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success comment { url } } }";
+    let d = ep.graphql(q, json!({ "id": issue, "body": body })).await?;
+    if d["commentCreate"]["success"] != true {
+        return Err("Linear did not accept the comment.".into());
+    }
+    Ok(text(&d["commentCreate"]["comment"]["url"]))
+}
+
+pub struct NewIssue {
+    pub url: String,
+    pub identifier: String,
+    pub team: String,
+}
+
+/// Create an issue in the chosen team, or in the only one there is.
+pub async fn linear_create(e: &Engine, title: &str, body: &str) -> Result<NewIssue, String> {
+    let ep = linear(e).ok_or("Linear is not connected.")?;
+    let chosen = e.config().linear_team.trim().to_uppercase();
+    let filter = if chosen.is_empty() { json!({}) } else { json!({ "key": { "eq": chosen } }) };
+    let q = "query($filter: TeamFilter) { teams(first: 50, filter: $filter) { nodes { id key } } }";
+    let d = ep.graphql(q, json!({ "filter": filter })).await?;
+    let teams: Vec<(String, String)> = d["teams"]["nodes"].as_array().into_iter().flatten().map(|t| (text(&t["id"]), text(&t["key"]))).collect();
+    let (id, team) = match &teams[..] {
+        [one] => one.clone(),
+        [] if !chosen.is_empty() => return Err(format!("Linear has no team {chosen}. Check the team key on the Integrations page.")),
+        [] => return Err("Your Linear account has no team to create issues in.".into()),
+        many => {
+            let keys = many.iter().take(8).map(|(_, k)| k.as_str()).collect::<Vec<_>>().join(", ");
+            return Err(format!("Choose which Linear team gets new issues first, on the Integrations page. Yours: {keys}."));
+        }
+    };
+    let q = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }";
+    let d = ep.graphql(q, json!({ "input": { "teamId": id, "title": title, "description": body } })).await?;
+    let made = &d["issueCreate"];
+    if made["success"] != true {
+        return Err("Linear did not accept the issue.".into());
+    }
+    Ok(NewIssue { url: text(&made["issue"]["url"]), identifier: text(&made["issue"]["identifier"]), team })
+}
+
+async fn gh(args: &[&str], cwd: &Path) -> Result<String, String> {
+    run("gh", args, cwd).await.map_err(|e| {
+        if e.starts_with("Could not run") {
+            "GitHub needs its command line tool. Install `gh` and sign in with `gh auth login`.".into()
+        } else if e.contains("gh auth login") {
+            "GitHub is not signed in. Run `gh auth login` in a terminal.".into()
+        } else {
+            format!("GitHub did not accept it: {e}")
+        }
+    })
+}
+
+/// `repo` is given to `gh`, which could otherwise pick another remote.
+pub async fn github_issue(repo: &str, title: &str, body: &str, cwd: &Path) -> Result<String, String> {
+    let out = gh(&["issue", "create", "--repo", repo, "--title", title, "--body", body], cwd).await?;
+    Ok(out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or("").trim().to_string())
+}
+
+pub async fn review_pr(number: &str, body: &str, cwd: &Path) -> Result<(), String> {
+    gh(&["pr", "review", number, "--comment", "--body", body], cwd).await.map(|_| ())
+}
+
 pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), String> {
     match src.kind.as_str() {
         "slack" => slack_post(e, &src.channel, &src.ts, message).await,
-        "linear" => {
-            let ep = linear(e).ok_or("Linear is not connected.")?;
-            let q = "mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }";
-            ep.graphql(q, json!({ "id": src.id, "body": message })).await.map(|_| ())
-        }
+        "linear" => linear_comment(e, &src.id, message).await.map(|_| ()),
         _ => Ok(()),
     }
 }
