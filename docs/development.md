@@ -20,6 +20,12 @@ cargo test --test e2e live_slack -- --ignored --nocapture                      #
 cargo test --test e2e live_catalog -- --ignored --nocapture                    # checks each integration still offers sign-in
 ```
 
+## Releasing
+
+1. Set the version in `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `Cargo.lock`, and write `docs/release-notes.md`.
+2. Once that is merged, tag it: `git tag v0.3.0-beta.1 && git push origin v0.3.0-beta.1`.
+3. The Release workflow builds the installers, starts each one and makes a draft. Look it over, then publish it on GitHub.
+
 ## Signing
 
 The macOS build is signed ad hoc, not notarized. On another Mac, allow it once under System Settings, Privacy & Security. To distribute it, set `APPLE_SIGNING_IDENTITY` and notarization credentials for a Developer ID ([guide](https://v2.tauri.app/distribute/sign/macos/)).

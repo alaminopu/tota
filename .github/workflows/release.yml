@@ -1,0 +1,117 @@
+name: Release
+# A tag such as v0.3.0-beta.1 builds the installers, starts each one, and puts them in a draft release to look over.
+# Pull requests that change how that works build and start them too, without a release.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: [.github/workflows/release.yml, src-tauri/tauri.conf.json]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, args: --target universal-apple-darwin --bundles dmg }
+          - { os: ubuntu-22.04, args: '--bundles deb,appimage' }
+          - { os: windows-latest, args: --bundles nsis }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TOTA_HOME: ${{ github.workspace }}/../tota-home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: The version is the same everywhere
+        shell: bash
+        run: |
+          v=$(bun -p 'require("./package.json").version')
+          [ "$v" = "$(bun -p 'require("./src-tauri/tauri.conf.json").version')" ]
+          grep -qx "version = \"$v\"" src-tauri/Cargo.toml
+          if [ "$GITHUB_REF_TYPE" = tag ]; then [ "$GITHUB_REF_NAME" = "v$v" ]; fi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: release
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev patchelf xvfb imagemagick
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: bun install --frozen-lockfile
+      - run: bun run tauri build ${{ matrix.args }}
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir out
+          find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) -exec cp {} out/ \;
+          ls -l out
+          [ "$(ls out | wc -l)" -eq ${{ runner.os == 'Linux' && 2 || 1 }} ]
+      # What people download has to start, so install it the way they would.
+      - name: Start it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" out/*.dmg
+          ditto "$RUNNER_TEMP/dmg/Tota.app" "$RUNNER_TEMP/Tota.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Tota.app"
+          lipo "$RUNNER_TEMP/Tota.app/Contents/MacOS/tota" -verify_arch arm64 x86_64
+          "$RUNNER_TEMP/Tota.app/Contents/MacOS/tota" & app=$!
+          sleep 15; kill -0 $app; kill $app
+      - name: Start it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./out/*.deb
+          chmod +x out/*.AppImage
+          for run in tota "$(ls out/*.AppImage) --appimage-extract-and-run"; do
+            RUN=$run xvfb-run -a -s "-screen 0 1280x860x24" bash -c '
+              $RUN & app=$!
+              for i in $(seq 1 12); do
+                sleep 5; import -window root launch.png
+                [ "$(identify -format %k launch.png)" -gt 100 ] && break
+              done
+              echo "$RUN: $(identify -format %k launch.png) colors"
+              kill -0 $app && kill $app && [ "$(identify -format %k launch.png)" -gt 100 ]'
+          done
+      - name: Start it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item out\*-setup.exe).FullName -ArgumentList /S -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Tota" -Filter tota.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "Tota was not installed" }
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 20
+          if ($app.HasExited) { throw "Tota exited early: $($app.ExitCode)" }
+          Stop-Process $app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum * | tee SHA256SUMS)
+          pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease;; esac
+          gh release create "$GITHUB_REF_NAME" files/* --draft $pre --verify-tag --title "Tota ${GITHUB_REF_NAME#v}" --notes-file docs/release-notes.md

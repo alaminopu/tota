@@ -23,14 +23,14 @@ Tota is a desktop app for macOS, Linux and Windows. It gathers the reviews, issu
 
 ## Get started
 
-You need [Bun](https://bun.sh), [Rust](https://rustup.rs) 1.89 or later, git, and the [GitHub CLI](https://cli.github.com) for pull requests. There is no download yet, so build it:
+1. **[Download the beta](https://github.com/alaminopu/tota/releases)** for macOS, Windows or Linux. It is not signed with a paid certificate yet, so your system warns you once. The release says how to open it.
+2. Install git, [Node.js](https://nodejs.org), the [GitHub CLI](https://cli.github.com) for pull requests, and pi:
 
-```bash
-npm install -g @earendil-works/pi-coding-agent   # 1.12 or later
-git clone https://github.com/alaminopu/tota && cd tota
-bun install
-bun run tauri:build
-```
+   ```bash
+   npm install -g @earendil-works/pi-coding-agent   # 1.12 or later
+   ```
+
+You can also [build it yourself](docs/development.md).
 
 Then open **Settings, Agent** and choose what does the work: the Claude Code you already have installed and signed in, a ChatGPT or GitHub Copilot plan, or an API key for Claude or another provider.
 
