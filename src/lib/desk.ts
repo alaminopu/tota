@@ -46,15 +46,25 @@ export const KINDS: { kind: DeskItem['kind']; name: string; action: string; leve
 ];
 
 /** The task for an item: the one started for it, or the one that made the pull request. */
-export const taskOf = (i: DeskItem, runs: Run[]) => runs.find((r) => r.id === i.runId) ?? (i.kind === 'pr' ? runs.find((r) => r.pr?.url === i.url) : undefined);
+export const taskOf = (i: DeskItem, runs: Run[]) => runs.find((r) => r.id === i.runId) ?? (i.kind === 'pr' || i.kind === 'open' ? runs.find((r) => r.pr?.url === i.url || (i.kind === 'open' && r.source?.url === i.url)) : undefined);
+
+export type Whose = 'all' | 'mine' | 'team';
+export type DeskGroup = { kind: DeskItem['kind']; name: string; items: DeskItem[] };
+/** The list for one choice. The team's is about pull requests only, from anyone in it, the user included. */
+export function listFor(whose: Whose, desk: Pick<Desk, 'items' | 'open'>, runs: Run[]): DeskGroup[] {
+  const fits = (i: DeskItem) => whose === 'all' || (whose === 'team' ? i.team : i.kind !== 'review');
+  const open = whose === 'mine' ? [] : desk.open.filter((i) => fits(i) && isLeft(i, runs));
+  return [...deskGroups(desk.items.filter(fits), runs), ...(open.length ? [{ kind: 'open' as const, name: 'Open pull requests', items: open }] : [])];
+}
 
 const FAR = 9;
-/** Items that belong on the list: not put away, and not already shown under a task that is busy or waiting for the user. */
+/** Not put away, and not already shown under a task that is busy or waiting for the user. */
+function isLeft(i: DeskItem, runs: Run[]) {
+  const run = taskOf(i, runs);
+  return !i.dismissed && !(run && (isActive(run.status) || needsYou(run)));
+}
 export function deskGroups(items: DeskItem[], runs: Run[], hidden: Set<string> = new Set()) {
-  const shown = items.filter((i) => {
-    const run = taskOf(i, runs);
-    return !i.dismissed && !hidden.has(i.key) && !(run && (isActive(run.status) || needsYou(run)));
-  });
+  const shown = items.filter((i) => !hidden.has(i.key) && isLeft(i, runs));
   return KINDS.map((k) => ({
     ...k,
     items: shown

@@ -4,12 +4,12 @@ use crate::gitlab;
 use crate::engine::Engine;
 use crate::store::{Channels, PullRequest, Source};
 use crate::util::{now_ms, run};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const EMULATOR_TOKEN: &str = "admin-service-token";
 
@@ -90,6 +90,8 @@ pub struct Pr {
     pub is_draft: bool,
     pub checks: String,
     pub updated_at: String,
+    /// Its author is in one of the user's teams.
+    pub team: bool,
 }
 
 /// One tool's state. `configured` without `error` means it works.
@@ -100,18 +102,20 @@ pub struct Feed<T> {
     pub account: String,
     pub error: Option<String>,
     pub items: Vec<T>,
+    /// Why nothing can be told to be the team's.
+    pub team_note: String,
 }
 
 impl<T> Feed<T> {
     fn off() -> Self {
-        Feed { configured: false, account: String::new(), error: None, items: vec![] }
+        Feed { configured: false, account: String::new(), error: None, items: vec![], team_note: String::new() }
     }
     fn from(r: Result<(String, Vec<T>), String>) -> Self {
         let (account, items, error) = match r {
             Ok((a, i)) => (a, i, None),
             Err(e) => (String::new(), vec![], Some(e)),
         };
-        Feed { configured: true, account, error, items }
+        Feed { configured: true, account, error, items, team_note: String::new() }
     }
 }
 
@@ -497,7 +501,102 @@ fn pr(p: &Value) -> Pr {
         is_draft: p["isDraft"] == true,
         checks: checks(&p["statusCheckRollup"]),
         updated_at: text(&p["updatedAt"]),
+        team: false,
     }
+}
+
+/// Every open pull request, newest first.
+pub async fn all_open(e: &Engine, workspace: &str) -> Result<Vec<Pr>, String> {
+    let cwd = Path::new(workspace);
+    if let Some(repo) = gitlab::here(e, cwd).await {
+        return repo.all_open().await;
+    }
+    // GitHub fails to answer when asked for the checks of very many at once.
+    let args = ["pr", "list", "--limit", "1000", "--json", "number,title,headRefName,url,author,isDraft,updatedAt"];
+    let (all, newest) = tokio::join!(run("gh", &args, cwd), pull_requests(e, workspace));
+    let v: Value = serde_json::from_str(&all?).map_err(|e| e.to_string())?;
+    let newest = newest.unwrap_or_default();
+    let with_checks = |p: &Value| {
+        let mut one = pr(p);
+        one.checks = newest.iter().find(|n| n.number == one.number).map(|n| n.checks.clone()).unwrap_or_default();
+        one
+    };
+    Ok(v.as_array().into_iter().flatten().map(with_checks).collect())
+}
+
+/// Who is in the user's GitHub teams, the user included. The names are in lower case.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Team {
+    pub members: Vec<String>,
+    /// Why there are none, or why they may be out of date.
+    pub note: String,
+    /// They could not be read this time.
+    #[serde(skip)]
+    pub failed: bool,
+}
+
+impl Team {
+    pub fn has(&self, login: &str) -> bool {
+        self.members.contains(&login.to_lowercase())
+    }
+}
+
+/// Teams change rarely, and asking takes a request for each.
+const TEAM_FOR: Duration = Duration::from_secs(600);
+pub type TeamCache = tokio::sync::Mutex<Option<(Instant, Team)>>;
+
+pub async fn github_team(cache: &TeamCache, cwd: &Path) -> Team {
+    let mut cache = cache.lock().await;
+    if let Some((at, team)) = &*cache
+        && at.elapsed() < TEAM_FOR
+    {
+        return team.clone();
+    }
+    match read_team(cwd).await {
+        Ok(team) => {
+            *cache = Some((Instant::now(), team.clone()));
+            team
+        }
+        // What was true a while ago is better than nothing, as long as it says so.
+        Err(why) => Team {
+            members: cache.as_ref().map(|(_, t)| t.members.clone()).unwrap_or_default(),
+            failed: true,
+            note: no_team(&why).into(),
+        },
+    }
+}
+
+/// Why the teams could not be read, with advice that works in that situation.
+fn no_team(why: &str) -> &'static str {
+    if why.starts_with("Could not run") {
+        "Tota needs the GitHub CLI to read your teams. Install it from cli.github.com, then run `gh auth login` in a terminal."
+    } else if !github_connected(why) {
+        "You are not signed in to GitHub. Run `gh auth login` in a terminal."
+    } else if ["scope", "403", "404"].iter().any(|w| why.contains(w)) {
+        "GitHub did not let Tota read your teams. Run `gh auth refresh -s read:org` in a terminal."
+    } else {
+        "Your GitHub teams could not be read just now."
+    }
+}
+
+async fn read_team(cwd: &Path) -> Result<Team, String> {
+    let teams = run("gh", &["api", "user/teams?per_page=100", "--paginate", "--jq", r#".[] | "\(.organization.login)/teams/\(.slug)""#], cwd).await?;
+    let mut asked = vec![];
+    for t in teams.lines().map(str::trim).filter(|t| !t.is_empty()) {
+        let (path, cwd) = (format!("orgs/{t}/members?per_page=100"), cwd.to_path_buf());
+        asked.push(tokio::spawn(async move { run("gh", &["api", &path, "--paginate", "--jq", ".[].login"], &cwd).await }));
+    }
+    if asked.is_empty() {
+        return Ok(Team { note: "You are not in a GitHub team.".into(), ..Default::default() });
+    }
+    let mut members = vec![];
+    for one in asked {
+        members.extend(one.await.map_err(|e| e.to_string())??.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()));
+    }
+    members.sort_unstable();
+    members.dedup();
+    Ok(Team { members, ..Default::default() })
 }
 
 /// A pull request the user has something to do with.
@@ -754,8 +853,14 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
             Err(m) if !github_connected(&m) => Feed::off(),
             Err(m) => Feed::from(Err(m)),
             Ok(login) => {
-                let prs = if has_github_remote(cwd).await { pull_requests(e, workspace).await } else { Ok(vec![]) };
-                Feed::from(prs.map(|p| (login.trim().to_string(), p)))
+                if !has_github_remote(cwd).await {
+                    return Feed::from(Ok((login.trim().to_string(), vec![])));
+                }
+                let (prs, team) = tokio::join!(all_open(e, workspace), github_team(e.desk.team(), cwd));
+                let mut feed = Feed::from(prs.map(|p| (login.trim().to_string(), p)));
+                feed.items.iter_mut().for_each(|p| p.team = team.has(&p.author));
+                feed.team_note = team.note;
+                feed
             }
         }
     };
@@ -764,7 +869,7 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
             return Feed::off();
         }
         let items = match gitlab::here(e, Path::new(workspace)).await {
-            Some(repo) => repo.open().await,
+            Some(repo) => repo.all_open().await,
             None => Ok(vec![]),
         };
         Feed::from(items.map(|p| (gitlab::account(e), p)))
@@ -890,6 +995,20 @@ pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_advice_fits_the_problem() {
+        for (why, advice) in [
+            ("Could not run `gh`: No such file or directory (os error 2)", "cli.github.com"),
+            ("To get started with GitHub CLI, please run:  gh auth login", "Run `gh auth login`"),
+            ("gh: Bad credentials (HTTP 401)", "Run `gh auth login`"),
+            ("gh: Resource not accessible by personal access token (HTTP 403)", "read:org"),
+            ("gh: Not Found (HTTP 404)\nThis API operation needs the \"read:org\" scope.", "read:org"),
+            ("error connecting to api.github.com", "just now"),
+        ] {
+            assert!(no_team(why).contains(advice), "{why}: {}", no_team(why));
+        }
+    }
 
     #[test]
     fn check_rollups() {

@@ -10,7 +10,7 @@ import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Detail, type
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import { Act, Bit, Bits, Head, type Tone } from './marks';
-import { useWhose, WhosePicker } from './Whose';
+import { Rich, useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
@@ -40,11 +40,11 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
   const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });
-  // Only pull requests say whose they are, so this comes with GitHub's own list.
+  // Only pull requests say whose they are, so this comes with their own list.
   const [whose, setWhose] = useWhose('inbox');
   const from = filter ?? (connected.length === 1 ? connected[0] : null);
   const prs = (from === 'github' || from === 'gitlab') && !!inbox?.[from].account;
-  const fits = (i: Item) => !prs || whose === 'all' || !!i.mine === (whose === 'mine');
+  const fits = (i: Item) => !prs || whose === 'all' || !!(whose === 'mine' ? i.mine : i.team);
   const shown = sorted(filter);
   const [todo, handed, put] = [shown.todo.filter(fits), shown.handed.filter(fits), shown.dismissed.filter(fits)];
   const open = sorted(null).todo;
@@ -119,10 +119,11 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
               )}
               </span>
             </div>
+            {prs && whose === 'team' && todo.length > 0 && inbox[from!].teamNote && <div className="line dim"><span><Rich text={inbox[from!].teamNote!} /></span></div>}
             {todo.length === 0 ? (
               <div className="line dim">
                 <span>
-                  <Check size={14} /> Nothing new{filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.
+                  {prs && whose === 'team' && inbox[from!].teamNote ? <Rich text={inbox[from!].teamNote!} /> : <><Check size={14} /> Nothing new{filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.</>}
                 </span>
               </div>
             ) : (

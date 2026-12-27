@@ -904,3 +904,57 @@ async fn reviews_run_code_only_where_that_is_allowed() {
     d.set(|c| c.sandbox = false);
     assert_eq!(start(&own).await, None);
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_every_open_pull_request_and_knows_the_team() {
+    let Some(d) = desk("desk-team").await else { return };
+    let say = |file: &str, text: &str| {
+        let file = d.t.repo.join("../gh.d").join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    say("api-user/teams?per_page=100", "acme/teams/web\nacme/teams/ops\n");
+    say("api-orgs/acme/teams/web/members?per_page=100", "Sam\nme\n");
+    say("api-orgs/acme/teams/ops/members?per_page=100", "lena\n");
+    let by = |n: u32, who: &str, at: &str| {
+        let mut p = pr(&format!("{APP}/{n}"), "a", "SUCCESS", at);
+        p["author"] = json!({ "login": who });
+        p
+    };
+    github(&d.t.repo, "pr-list-review", json!([by(1, "sam", T1)]));
+    github(&d.t.repo, "pr-list", json!([]));
+    github(&d.t.repo, "pr-list-open", json!([by(1, "sam", T1), by(2, "lena", T2), by(3, "stranger", T3)]));
+    let workspace = d.t.repo.display().to_string();
+    let feed = tota_lib::integrations::inbox(&d.t.engine, &workspace).await.github;
+    assert_eq!(feed.items.iter().map(|p| (p.number, p.team)).collect::<Vec<_>>(), [(1, true), (2, true), (3, false)]);
+
+    // What the user has something to do with is not repeated, and nothing ever starts for the others.
+    d.levels(Level::Do, Level::Do, Level::Do, Level::Do);
+    let all = d.refresh().await;
+    let review = item(&all, &format!("review:{APP}/1"));
+    assert!(review.team && all.team_note.is_empty());
+    let open: Vec<(&str, bool)> = all.open.iter().map(|i| (i.key.as_str(), i.team)).collect();
+    assert_eq!(open, [(format!("open:{APP}/3").as_str(), false), (format!("open:{APP}/2").as_str(), true)]);
+    d.all_done().await;
+    assert_eq!(d.runs().iter().map(|r| r.desk_key.clone().unwrap()).collect::<Vec<_>>(), [format!("review:{APP}/1")]);
+
+    // A project that can't be read keeps what it had.
+    std::fs::write(d.t.repo.join("../gh.d/pr-list-open"), "oops").unwrap();
+    assert_eq!(json!(d.refresh().await.open), json!(all.open));
+    // Signed out, nothing says it is still theirs to see.
+    say("pr-list-open.fail", "To get started with GitHub CLI, please run:  gh auth login");
+    assert!(d.refresh().await.open.is_empty());
+
+    // When the teams can't be read any more, the last ones count, but it says they may be old.
+    let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(601)).unwrap();
+    let old = tota_lib::integrations::Team { members: vec!["lena".into()], ..Default::default() };
+    let cache = tokio::sync::Mutex::new(Some((long_ago, old)));
+    say("api-user/teams?per_page=100.fail", "HTTP 403: Resource not accessible");
+    let team = tota_lib::integrations::github_team(&cache, &d.t.repo).await;
+    assert!(team.has("Lena") && team.note.contains("read:org"), "{team:?}");
+    // Another scope is no help to someone who is signed out.
+    say("api-user/teams?per_page=100.fail", "To get started with GitHub CLI, please run:  gh auth login");
+    let team = tota_lib::integrations::github_team(&cache, &d.t.repo).await;
+    assert!(team.has("Lena") && team.note.contains("`gh auth login`"), "{team:?}");
+}

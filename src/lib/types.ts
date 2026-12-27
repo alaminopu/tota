@@ -95,7 +95,8 @@ export interface DeskConfig {
 
 export interface DeskItem {
   key: string;
-  kind: 'review' | 'pr' | 'issue' | 'error' | 'mention';
+  /** 'open' is any other pull request. */
+  kind: 'review' | 'pr' | 'issue' | 'error' | 'mention' | 'open';
   title: string;
   detail: string;
   who: string;
@@ -116,6 +117,8 @@ export interface DeskItem {
   /** Why nothing was started by itself. */
   held?: string | null;
   dismissed: boolean;
+  /** Pull requests: the author is in one of your teams. */
+  team: boolean;
 }
 
 export interface Desk {
@@ -123,6 +126,10 @@ export interface Desk {
   items: DeskItem[];
   errors: { source: 'github' | 'gitlab' | 'linear' | 'jira' | 'sentry' | 'slack'; message: string }[];
   startedToday: number;
+  /** Every other open pull request. */
+  open: DeskItem[];
+  /** Why nothing can be told to be the team's. */
+  teamNote: string;
 }
 
 export interface CalEvent {
@@ -325,6 +332,7 @@ export interface Feed<T> {
   account: string;
   error?: string | null;
   items: T[];
+  teamNote?: string;
 }
 
 export interface SlackMessage {
@@ -358,6 +366,8 @@ export interface Pr {
   isDraft: boolean;
   checks: PullRequest['checks'];
   updatedAt: string;
+  /** The author is in one of your teams. */
+  team: boolean;
 }
 
 export interface Inbox {

@@ -58,6 +58,8 @@ pub struct DeskItem {
     /// Why nothing was started by itself, if something should have been.
     pub held: Option<String>,
     pub dismissed: bool,
+    /// Pull requests: the author is in one of the user's teams.
+    pub team: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -77,6 +79,10 @@ pub struct Desk {
     pub errors: Vec<DeskError>,
     /// Tasks started by themselves today.
     pub started_today: u32,
+    /// Every other open pull request. Only to look at: nothing is ever started for these by itself.
+    pub open: Vec<DeskItem>,
+    /// Why nothing can be told to be the team's.
+    pub team_note: String,
 }
 
 /// An item as its service gave it, with what the agent needs to work on it.
@@ -116,6 +122,9 @@ struct Saved {
     checked_at: u64,
     found: Vec<Found>,
     errors: Vec<DeskError>,
+    /// The open pull requests of each project.
+    open: BTreeMap<String, Vec<DeskItem>>,
+    team: api::Team,
     /// Items that got a task, by key. Written before the task starts.
     started: BTreeMap<String, Started>,
     /// The item's last activity when the user put it away.
@@ -131,6 +140,7 @@ pub(crate) struct State {
     saved: Mutex<Saved>,
     /// What the app was last sent.
     shown: Mutex<Value>,
+    team: api::TeamCache,
 }
 
 impl State {
@@ -140,7 +150,11 @@ impl State {
             starting: Default::default(),
             saved: Mutex::new(load(&paths.desk()).unwrap_or_default()),
             shown: Default::default(),
+            team: Default::default(),
         }
+    }
+    pub fn team(&self) -> &api::TeamCache {
+        &self.team
     }
 }
 
@@ -167,8 +181,21 @@ fn change(e: &Engine, f: impl FnOnce(&mut Saved)) -> Result<(), String> {
 pub fn current(e: &Engine) -> Desk {
     let now = Now::new(e);
     let s = saved(e);
-    let items = s.found.iter().map(|f| now.show(&s, f)).collect();
-    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today }
+    let items: Vec<DeskItem> = s.found.iter().map(|f| now.show(&s, f)).collect();
+    let mut seen: HashSet<&str> = items.iter().map(|i| i.url.as_str()).collect();
+    let mut open: Vec<DeskItem> = s.open.values().flatten().filter(|i| seen.insert(&i.url)).cloned().collect();
+    open.iter_mut().for_each(|i| i.team = of_team(&s.team, i));
+    open.sort_by_key(|i| std::cmp::Reverse(i.at));
+    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, team_note: s.team.note }
+}
+
+/// GitLab has no teams, so there everyone else is one. It already said so of those only to look at.
+fn of_team(team: &api::Team, i: &DeskItem) -> bool {
+    match i.source.kind.as_str() {
+        "github" => team.has(&i.who),
+        "gitlab" => if i.kind == "open" { i.team } else { i.kind != "pr" },
+        _ => false,
+    }
 }
 
 /// Tell the app, if there is something new to see.
@@ -222,6 +249,7 @@ impl<'a> Now<'a> {
         if !unanswered(f, s.started.get(&f.item.key)) {
             item.comments = 0;
         }
+        item.team = of_team(&s.team, &item);
         item.held = self.should_start(s, f).then(|| self.why_not(s, f)).flatten();
         item
     }
@@ -367,9 +395,19 @@ fn projects(cfg: &Config) -> Vec<String> {
 pub async fn refresh(e: &Arc<Engine>) {
     let _one = e.desk.collecting.lock().await;
     let (mut batches, linear, jira, [taken, free], slack) = tokio::join!(pulls(e), linear(e), jira(e), sentry(e), slack(e));
+    let (open, team) = open_pulls(e).await;
     batches.extend([linear, jira, taken, free, slack]);
     let runs = e.list_runs();
-    if let Err(why) = change(e, |s| s.take(batches, &runs)) {
+    if let Err(why) = change(e, |s| {
+        s.take(batches, &runs);
+        // Where they could not be read, the last ones stay.
+        s.open = open.into_iter().filter_map(|(place, all)| Some((place.clone(), all.or_else(|| s.open.remove(&place))?))).collect();
+        let known = std::mem::take(&mut s.team.members);
+        s.team = team;
+        if s.team.failed && s.team.members.is_empty() {
+            s.team.members = known;
+        }
+    }) {
         eprintln!("tota: {why}");
     }
     announce(e);
@@ -453,6 +491,38 @@ async fn pulls(e: &Engine) -> Vec<Batch> {
         out.push(Batch { source, place, result });
     }
     out
+}
+
+/// What is open in every project, whoever it is from, and who is in the user's teams.
+async fn open_pulls(e: &Engine) -> (Vec<(String, Option<Vec<DeskItem>>)>, api::Team) {
+    let mut out = vec![];
+    let mut team = api::Team::default();
+    for w in projects(&e.config()) {
+        let cwd = Path::new(&w);
+        let gitlab = gitlab::here(e, cwd).await.is_some();
+        if !cwd.is_dir() || !(gitlab || api::has_github_remote(cwd).await) {
+            continue;
+        }
+        if !gitlab && team == api::Team::default() {
+            team = api::github_team(e.desk.team(), cwd).await;
+        }
+        let found = match api::all_open(e, &w).await {
+            // Signed out: what it showed may be private, and can't be checked any more.
+            Err(m) if !gitlab && !api::github_connected(&m) => Some(vec![]),
+            other => other.ok(),
+        };
+        out.push((w.clone(), found.map(|all| all.into_iter().map(|p| from_open(p, &w)).collect())));
+    }
+    (out, team)
+}
+
+fn from_open(pr: api::Pr, workspace: &str) -> DeskItem {
+    let team = pr.team;
+    let mut item = from_pr(api::MyPr { pr, ..Default::default() }, workspace).item;
+    item.key = format!("open:{}", item.url);
+    item.kind = "open".into();
+    item.team = team;
+    item
 }
 
 async fn github_project(workspace: String) -> Result<Vec<Found>, String> {

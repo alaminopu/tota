@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { aroundNow, brief, deskGroups, glance, greeting, itemState, moveDay, sortNeeds, span, weekOf } from '../src/lib/desk';
+import { aroundNow, brief, deskGroups, glance, greeting, itemState, listFor, moveDay, sortNeeds, span, weekOf } from '../src/lib/desk';
 import { needsYou, statusText } from '../src/lib/format';
 import type { CalEvent, DeskItem, Proposal, Run } from '../src/lib/types';
 
@@ -78,4 +78,17 @@ test('sums up the morning in one sentence', () => {
   expect(brief([], 0, 1, 0)).toBe('1 thing on your desk.');
   expect(glance([review, review, run({ proposals: [ready('slack_reply')] })], 0, 3, 2).map((p) => [p.kind, p.n])).toEqual([['review', 2], ['reply', 1], ['todo', 3], ['meeting', 2]]);
   expect(glance([], 0, 0, 0)).toEqual([]);
+});
+
+test('Team shows pull requests by who wrote them, and All shows every one', () => {
+  const pull = (kind: DeskItem['kind'], n: number, team: boolean) => ({ key: `${kind}:${n}`, kind, title: '', url: `u${n}`, team, at: n, source: { kind: 'github', id: String(n), label: '' } }) as unknown as DeskItem;
+  const desk = { items: [pull('review', 1, true), pull('review', 2, false), pull('pr', 3, true), pull('issue', 4, false)], open: [pull('open', 5, true), pull('open', 6, false)] };
+  const keys = (w: 'all' | 'mine' | 'team') => listFor(w, desk, []).flatMap((g) => g.items.map((i) => i.key));
+  expect(keys('all')).toHaveLength(6);
+  expect(keys('team')).toEqual(['review:1', 'pr:3', 'open:5']);
+  expect(keys('mine')).toEqual(['pr:3', 'issue:4']);
+  // While a review of it is busy or has something to say, that is where it is shown.
+  const review = (r: Partial<Run>) => [run({ source: { kind: 'github', id: '5', label: '', url: 'u5' } as Run['source'], ...r })];
+  const has = (runs: Run[]) => listFor('team', desk, runs).some((g) => g.kind === 'open');
+  expect([has(review({ status: 'running' })), has(review({ proposals: [ready('slack_reply')] })), has(review({}))]).toEqual([false, false, true]);
 });
