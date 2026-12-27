@@ -287,6 +287,20 @@ export function useMarker<T extends HTMLElement>() {
   return ref;
 }
 
+/** Arrow keys for a group of radio buttons, as the system's own have. Goes on the group. */
+export function radioKeys(e: React.KeyboardEvent<HTMLElement>) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const next = all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length];
+  next.focus();
+  next.click();
+}
+
+/** Only the chosen radio button is a tab stop. */
+export const radio = (on: boolean) => ({ role: 'radio', 'aria-checked': on, tabIndex: on ? 0 : -1 });
+
 /** Time since `from`, ticking while shown. */
 export function Elapsed({ from }: { from: number }) {
   const [now, setNow] = useState(Date.now);

@@ -362,6 +362,7 @@ impl Engine {
             autopilot: req.autopilot && edits,
             auto_rounds: 0,
             auto_sha: None,
+            reviewed_sha: None,
             desk_key: req.desk_key,
             auto_send: req.auto_send,
             proposals: vec![],
@@ -489,6 +490,11 @@ impl Engine {
         let me = self.clone();
         let id = id.to_string();
         tokio::spawn(async move { me.drive(id, rx).await });
+    }
+
+    /// Whether something still holds the task, even if its result is in.
+    pub fn held(&self, id: &str) -> bool {
+        self.live.lock().unwrap().contains_key(id)
     }
 
     fn reserve(&self, id: &str) -> Result<Reserved<'_>, String> {
@@ -623,10 +629,16 @@ impl Engine {
     /// Make sure the run has a place to work.
     async fn prepare(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<Option<End>, String> {
         let r = self.get_run(id)?;
+        let repo = PathBuf::from(&r.workspace);
+        // The desk knows the commit of what it starts itself.
+        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review" && r.desk_key.is_none() && r.reviewed_sha.is_none())
+            && let Some(sha) = crate::integrations::pr_head(&s.url, &repo).await
+        {
+            self.update(id, |r| r.reviewed_sha = Some(sha));
+        }
         if !r.edits() {
             return Ok(None);
         }
-        let repo = PathBuf::from(&r.workspace);
         if let (Some(wt), Some(branch)) = (&r.worktree, &r.branch) {
             if !Path::new(wt).exists() {
                 git::restore_worktree(&repo, Path::new(wt), branch).await?;

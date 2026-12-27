@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { LEVEL_NOTES, LEVELS } from '../lib/desk';
 import { baseName } from '../lib/format';
 import Picker from './Picker';
-import { SavedInput, Setting, Toggle, useMarker } from './ui';
+import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
 type Kind = 'reviews' | 'mentions' | 'ownPrs' | 'issues';
 const ROWS: { kind: Kind; title: string; icon: React.ReactNode }[] = [
@@ -34,9 +34,9 @@ function LevelPicker({ label, kind, value, onChange }: { label: string; kind: Ki
   // Explaining a failure is as far as it goes, so there is no last step to hand over.
   const levels = LEVELS.filter((l) => kind !== 'ownPrs' || l.value !== 'do');
   return (
-    <div className="segmented" role="radiogroup" aria-label={label} ref={ref}>
+    <div className="segmented" role="radiogroup" aria-label={label} ref={ref} onKeyDown={radioKeys}>
       {levels.map((l) => (
-        <button key={l.value} role="radio" aria-checked={value === l.value} onClick={() => onChange(l.value)}>
+        <button key={l.value} {...radio(value === l.value)} onClick={() => onChange(l.value)}>
           {l.label}
         </button>
       ))}

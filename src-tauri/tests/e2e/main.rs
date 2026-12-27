@@ -373,7 +373,13 @@ impl T {
     }
     async fn done(&self, id: &str) -> Run {
         let r = self.until(id, "finish", |r| !r.active()).await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // The result is in a moment before the task lets go.
+        for _ in 0..500 {
+            if !self.engine.held(id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         r
     }
     async fn gate(&self, id: &str, kind: &str, answer: Value) {

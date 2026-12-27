@@ -324,6 +324,9 @@ pub struct Run {
     pub auto_rounds: u32,
     #[serde(default)]
     pub auto_sha: Option<String>,
+    /// The pull request's commit when its review started.
+    #[serde(default)]
+    pub reviewed_sha: Option<String>,
     /// The desk item this task was started for by itself.
     #[serde(default)]
     pub desk_key: Option<String>,
