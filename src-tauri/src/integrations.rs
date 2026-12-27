@@ -1,4 +1,4 @@
-//! Slack, Linear and GitHub, for the inbox and routines.
+//! Slack, Linear and GitHub, for the inbox and routines. Jira has its own file.
 
 use crate::engine::Engine;
 use crate::store::{Channels, PullRequest, Source};
@@ -119,10 +119,11 @@ impl<T> Feed<T> {
 pub struct Inbox {
     pub slack: Feed<SlackMessage>,
     pub linear: Feed<Issue>,
+    pub jira: Feed<Issue>,
     pub github: Feed<Pr>,
 }
 
-fn client() -> &'static reqwest::Client {
+pub(crate) fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()
@@ -138,9 +139,9 @@ struct Endpoint {
     token: String,
 }
 
-/// Development builds only: `TOTA_EMULATOR=http://127.0.0.1:8000` sends Slack
-/// and Linear calls to a local Backlot container.
-fn emulated() -> Option<String> {
+/// Development builds only: `TOTA_EMULATOR=http://127.0.0.1:8000` sends Slack,
+/// Linear and Jira calls to a local Backlot container.
+pub(crate) fn emulated() -> Option<String> {
     let url = std::env::var("TOTA_EMULATOR").ok().filter(|u| cfg!(debug_assertions) && !u.is_empty())?;
     Some(url.trim_end_matches('/').to_string())
 }
@@ -153,6 +154,56 @@ fn slack(e: &Engine) -> Option<Endpoint> {
     (!token.is_empty()).then(|| Endpoint { url: "https://slack.com/api".into(), token })
 }
 
+/// Whose token it is: a personal one (`xoxp-`, or `xoxe.xoxp-` if it expires) or a bot's.
+pub fn slack_as(token: &str) -> &'static str {
+    match token {
+        "" => "",
+        t if t.contains("xoxp-") => "user",
+        _ => "bot",
+    }
+}
+
+/// Connect Slack, or disconnect it with an empty token. A personal token also gives
+/// tasks Slack's own tools, and says who the user is: their Slack id, or nothing for a bot.
+pub async fn slack_save(e: &Engine, token: &str) -> Result<String, String> {
+    let kind = slack_as(token);
+    if !token.is_empty() && !["xoxp-", "xoxb-", "xoxe.xoxp-", "xoxe.xoxb-"].iter().any(|p| token.starts_with(p)) {
+        return Err("That does not look like a Slack token. A personal one starts with `xoxp-`.".into());
+    }
+    let mut me = String::new();
+    if !token.is_empty() {
+        let url = emulated().map_or("https://slack.com/api".into(), |b| format!("{b}/slack/api"));
+        let who = Endpoint { url, token: token.into() }.slack_get("auth.test", &[]).await?;
+        if kind == "user" {
+            me = text(&who["user_id"]);
+        }
+    }
+    // The tools come and go with a personal token. First, so a problem leaves the connection as it was.
+    if kind == "user" {
+        use_slack_tools(e, token).await?;
+    } else if slack_as(&e.secrets().slack_token) == "user"
+        && let Some(tools) = e.mcp.preset("slack")
+    {
+        e.mcp.remove(&tools.id).await?;
+    }
+    e.update_secrets(|s| s.slack_token = token.into())?;
+    Ok(me)
+}
+
+/// Slack's MCP server, with the token that is already saved.
+pub async fn slack_tools(e: &Engine) -> Result<(), String> {
+    let token = e.secrets().slack_token;
+    if slack_as(&token) != "user" {
+        return Err("Slack's tools need your personal token. Connect Slack again.".into());
+    }
+    use_slack_tools(e, &token).await
+}
+
+async fn use_slack_tools(e: &Engine, token: &str) -> Result<(), String> {
+    let url = emulated().map_or("https://mcp.slack.com/mcp".into(), |b| format!("{b}/slack/mcp"));
+    e.mcp.use_token("slack", "Slack", &url, token).await
+}
+
 fn linear(e: &Engine) -> Option<Endpoint> {
     if let Some(base) = emulated() {
         return Some(Endpoint { url: format!("{base}/linear/graphql"), token: EMULATOR_TOKEN.into() });
@@ -161,7 +212,7 @@ fn linear(e: &Engine) -> Option<Endpoint> {
     (!token.is_empty()).then(|| Endpoint { url: "https://api.linear.app/graphql".into(), token })
 }
 
-fn net_error(service: &str, e: reqwest::Error) -> String {
+pub(crate) fn net_error(service: &str, e: reqwest::Error) -> String {
     if e.is_timeout() {
         format!("{service} did not respond in time.")
     } else if e.is_connect() {
@@ -187,9 +238,9 @@ impl Endpoint {
             return Ok(v);
         }
         Err(match v["error"].as_str().unwrap_or("unknown error") {
-            "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" => "Slack rejected the token. Paste a current bot token in Settings.".into(),
+            "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" => "Slack rejected the token. Paste a current one on the Integrations page.".into(),
             "missing_scope" => format!("The Slack token is missing the `{}` permission.", v["needed"].as_str().unwrap_or("?")),
-            "not_in_channel" | "channel_not_found" => "Invite the Slack bot to that channel first.".into(),
+            "not_in_channel" | "channel_not_found" => "Slack won't show that channel. Join it, or invite the bot, first.".into(),
             other => format!("Slack: {other}"),
         })
     }
@@ -217,7 +268,7 @@ impl Endpoint {
     }
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
@@ -670,6 +721,12 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
         }
         Feed::from(linear_issues(e).await)
     };
+    let jira_feed = async {
+        if !crate::jira::connected(e) {
+            return Feed::off();
+        }
+        Feed::from(crate::jira::issues(e).await)
+    };
     let github_feed = async {
         let cwd = Path::new(workspace);
         if !cwd.is_dir() {
@@ -684,8 +741,8 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
             }
         }
     };
-    let (slack, linear, github) = tokio::join!(slack_feed, linear_feed, github_feed);
-    Inbox { slack, linear, github }
+    let (slack, linear, jira, github) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed);
+    Inbox { slack, linear, jira, github }
 }
 
 pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) -> Result<(), String> {
@@ -773,6 +830,7 @@ pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), 
     match src.kind.as_str() {
         "slack" => slack_post(e, &src.channel, &src.ts, message).await,
         "linear" => linear_comment(e, &src.id, message).await.map(|_| ()),
+        "jira" => crate::jira::comment(e, &src.id, &src.label, message).await.map(|_| ()),
         _ => Ok(()),
     }
 }

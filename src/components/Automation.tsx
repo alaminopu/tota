@@ -5,7 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVEL_NOTES, LEVELS } from '../lib/desk';
 import { baseName } from '../lib/format';
-import { homeOf, projectFor } from '../lib/projects';
+import { homeName, homeOf, projectFor } from '../lib/projects';
 import Picker from './Picker';
 import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
@@ -160,8 +160,8 @@ function Projects({ tota }: { tota: Tota }) {
       <h2>Where the work belongs</h2>
       <div className="panel">
         {[...homes].sort().map((h) => (
-          <Setting key={h} title={h === 'slack' ? (homes.size > 1 && [...homes].some((x) => x.startsWith('#')) ? 'Other Slack messages' : 'Slack messages') : h.startsWith('#') ? `Slack channel ${h}` : `Linear team ${h}`}>
-            <ProjectPicker tota={tota} home={h} label={`Project for ${h}`} />
+          <Setting key={h} title={h === 'slack' && [...homes].some((x) => x.startsWith('#')) ? 'Other Slack messages' : homeName(h)}>
+            <ProjectPicker tota={tota} home={h} label={`Project for ${homeName(h)}`} />
           </Setting>
         ))}
       </div>

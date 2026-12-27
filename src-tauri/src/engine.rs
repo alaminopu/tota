@@ -1503,8 +1503,8 @@ impl Engine {
         if !untested.is_empty() {
             body.push(format!("**Not tested**\n{}", untested.join("\n")));
         }
-        if let Some(src) = r.source.as_ref().filter(|s| s.kind == "linear") {
-            body.push(format!("Linear: {}", if src.url.is_empty() { &src.label } else { &src.url }));
+        if let Some((src, name)) = r.source.as_ref().and_then(|s| Some((s, match s.kind.as_str() { "linear" => "Linear", "jira" => "Jira", _ => return None }))) {
+            body.push(format!("{name}: {}", if src.url.is_empty() { &src.label } else { &src.url }));
         }
         let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or_else(|| r.title.clone());
         let req = PublishRequest {
@@ -1966,6 +1966,8 @@ fn describe_args(tool: &str, args: &Value) -> String {
                 "slack_reply" => "Slack reply",
                 "linear_comment" => "Linear comment",
                 "linear_issue" => "Linear issue",
+                "jira_comment" => "Jira comment",
+                "jira_issue" => "Jira issue",
                 "github_issue" => "GitHub issue",
                 _ => "Draft",
             };

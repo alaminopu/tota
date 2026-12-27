@@ -5,6 +5,7 @@
 mod day;
 mod desk;
 mod howto;
+mod jira;
 mod proposals;
 #[cfg(target_os = "macos")]
 mod tryout;
@@ -24,6 +25,7 @@ static SLACK: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
 static POSTED: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// What Linear answers when asked for issues.
 static LINEAR: Mutex<Vec<Value>> = Mutex::new(vec![]);
+
 
 struct Env {
     root: PathBuf,
@@ -287,6 +289,8 @@ async fn serve(mut s: tokio::net::TcpStream) {
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let (code, kind, out) = if let Some(r) = service(&path, &head, &body) {
         r
+    } else if let Some(r) = jira::service(&path, &head, &body) {
+        r
     } else if let Some(v) = proposals::service(&path, &body) {
         (200, "application/json", v.to_string())
     } else if let Some(r) = day::calendar(&path) {
@@ -308,7 +312,7 @@ async fn serve(mut s: tokio::net::TcpStream) {
             if path.contains("postMessage") {
                 POSTED.lock().unwrap().push(body.to_string());
             }
-            json!({ "ok": true, "user": { "name": "maya" } })
+            json!({ "ok": true, "user": { "name": "maya" }, "user_id": "U1" })
         };
         (200, "application/json", v.to_string())
     } else if path.contains("/linear/graphql") {

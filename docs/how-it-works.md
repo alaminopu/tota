@@ -13,12 +13,12 @@ Every task has an access level, next to its type: **Read only**, **Plan first** 
 
 ## Projects
 
-**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear issues, pull requests and Slack messages to hand to an agent. The message box on a project's page always works in that project.
+**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear and Jira issues, pull requests and Slack messages to hand to an agent. The message box on a project's page always works in that project.
 
 Each project has its own **Settings**. What you don't set there follows the general settings.
 
 - **Automation**: how far Tota goes by itself in this project, for each kind of work, and whether Autopilot may merge.
-- **Work that belongs here**: its Linear teams and Slack channels. Work that no project has claimed shows in the inbox of each.
+- **Work that belongs here**: its Linear teams, Jira projects and Slack channels. Work that no project has claimed shows in the inbox of each.
 - **New tasks**: the access level Code tasks start with, the model, and a setup command for fresh copies.
 - **How to run it**: how the project is installed, checked and started. Tasks write down what really worked, so the next one doesn't have to search, and you can edit it. **Find out** lets Tota do it right away.
 - **Rules** for the agent, and the project's AGENTS.md. Rules for all projects are in the general settings.
@@ -27,13 +27,13 @@ A task that edits can also start the project's app in its own copy, on a free po
 
 If the change shows on a page, the task looks at it in a browser and fixes what looks wrong. You see the same pictures in the conversation and next to the changes. This needs Chrome, Chromium, Edge or, on a Mac or Linux, Brave. It uses a temporary profile, never yours, and only opens pages on this computer.
 
-Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams and Slack channels waits on Today until you choose another project for it.
+Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira projects and Slack channels waits on Today until you choose another project for it.
 
 **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
 
 ## Your day
 
-**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub. Pick another day to see what was worked on, decided and sent.
+**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub. Pick another day to see what was worked on, decided and sent.
 
 Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 
@@ -43,11 +43,11 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 | Slack mentions | Looks into it and writes a reply, which you send | Sends the reply |
 | Your own pull requests: failed checks | Explains the failure and how to fix it | Fixes it and pushes to your pull request |
 | Your own pull requests: review comments | Makes the changes, which you push | Makes the changes and pushes them |
-| Linear issues | Writes a plan, which you approve | Runs the issue on Autopilot |
+| Linear and Jira issues | Writes a plan, which you approve | Runs the issue on Autopilot |
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
-To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team or Slack belongs to, and you can set it in each project's settings.
+To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira project or Slack belongs to, and you can set it in each project's settings.
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Click a finding's place to see it in the code. Replies, comments and new issues wait as drafts you can edit before sending.
 
@@ -57,7 +57,7 @@ A review opens on its report: the verdict, the findings with a fix for each, and
 
 **Commenting on lines:** click a line number in a pull request to write about that line, or turn one of the review's findings into your own comment. Comments stay on this computer until you choose **Post review**. Then they go out together, from your GitHub account, as one review with the written summary. It is always a comment: approving is something you do on GitHub. If new commits arrive first, each comment follows its line, and one whose line is gone is set aside instead of posted in the wrong place. On a review task you can also send a question about a line to the agent with **Ask Tota**.
 
-A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear issue, a new Linear or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
+A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear or Jira issue, a new Linear, Jira or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
 
 ## Autopilot
 

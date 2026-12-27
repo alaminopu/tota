@@ -403,6 +403,8 @@ export default function (pi: any) {
 			slack_reply: "a reply in the Slack thread this task came from, in",
 			linear_comment: "a comment on the Linear issue this task came from,",
 			linear_issue: "a new Linear issue, team",
+			jira_comment: "a comment on the Jira issue this task came from,",
+			jira_issue: "a new Jira issue, project",
 			github_issue: "a new GitHub issue in",
 		};
 		const kinds = policy.proposals.map((o) => `- ${o.kind}: ${about[o.kind]} ${o.target}`).join("\n");

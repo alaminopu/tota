@@ -2,56 +2,37 @@ import React, { useState } from 'react';
 import { ExternalLink, Link2 } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { baseName } from '../lib/format';
+import { SLACK_APP_LINK } from '../lib/catalog';
+import { baseName, plural } from '../lib/format';
 import { SlackIdentity } from './Automation';
 import Logo from './Logo';
 import { openLink, SavedInput, Setting, Toggle, radio, radioKeys } from './ui';
 
-export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'linear' }) {
-  const c = tota.config!;
+export function LinearSource({ tota }: { tota: Tota }) {
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
-  const name = kind === 'slack' ? 'Slack' : 'Linear';
-  const saved = tota.secrets[kind];
-  const feed = tota.inbox?.[kind];
-
+  const feed = tota.inbox?.linear;
   const save = async (value: string) => {
     setBusy(true);
     await tota.attempt(async () => {
-      tota.setSecrets(await api.saveSecret(kind, value));
+      tota.setSecrets(await api.saveSecret('linear', value));
       setToken('');
       await tota.refreshInbox();
     });
     setBusy(false);
   };
-  const set = async (change: Parameters<Tota['updateConfig']>[0]) => {
-    if (await tota.updateConfig(change)) await tota.refreshInbox();
-  };
-
-  const status = tota.inboxLoading || busy
-    ? 'Checking…'
-    : feed?.error ?? (feed?.configured ? `Connected${feed.account ? ` to ${feed.account}` : ''}` : 'Not connected');
-
   return (
     <div className="panel">
       <Setting title="Status">
-        <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>{status}</span>
+        <Status tota={tota} feed={feed} busy={busy} />
       </Setting>
       <Setting
-        title={kind === 'slack' ? 'Bot token' : 'API key'}
+        title="API key"
         help={
-          kind === 'slack' ? (
-            <>
-              Create an app at{' '}
-              <button className="link" onClick={() => openLink('https://api.slack.com/apps')}>api.slack.com/apps</button> with the
-              scopes channels:read, channels:history, users:read and chat:write. Install it, then invite the bot to your channels.
-            </>
-          ) : (
-            <>
-              Create one in{' '}
-              <button className="link" onClick={() => openLink('https://linear.app/settings/account/security')}>Linear’s security settings</button>.
-            </>
-          )
+          <>
+            Create one in{' '}
+            <button className="link" onClick={() => openLink('https://linear.app/settings/account/security')}>Linear’s security settings</button>.
+          </>
         }
       >
         <form
@@ -61,27 +42,219 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
             void save(token);
           }}
         >
-          <input className="field" type="password" autoComplete="off" aria-label={`${name} token`} placeholder={saved ? '••••••••' : kind === 'slack' ? 'xoxb-…' : 'lin_api_…'} value={token} onChange={(e) => setToken(e.target.value)} />
+          <input className="field" type="password" autoComplete="off" aria-label="Linear token" placeholder={tota.secrets.linear ? '••••••••' : 'lin_api_…'} value={token} onChange={(e) => setToken(e.target.value)} />
           <button className="btn primary" disabled={busy || !token.trim()}>
             Save
           </button>
-          {saved && (
+          {tota.secrets.linear && (
             <button type="button" className="btn" disabled={busy} onClick={() => void save('')}>
               Disconnect
             </button>
           )}
         </form>
       </Setting>
-      {kind === 'slack' && saved && <SlackIdentity tota={tota} />}
-      {kind === 'slack' ? (
-        <Setting title="Channels in your inbox" help="Separate with commas. Leave empty for channels the bot has joined.">
-          <SavedInput aria-label="Channels" placeholder="#engineering, #incidents" value={c.slackChannels} onSave={(slackChannels) => void set({ slackChannels })} />
+      <Setting title="Team" help="Team key, such as ENG. Leave empty for all teams.">
+        <SavedInput aria-label="Team key" placeholder="ENG" value={tota.config!.linearTeam} onSave={async (linearTeam) => void ((await tota.updateConfig({ linearTeam })) && (await tota.refreshInbox()))} />
+      </Setting>
+    </div>
+  );
+}
+
+function Status({ tota, feed, busy }: { tota: Tota; feed?: { configured: boolean; account?: string; error?: string | null }; busy: boolean }) {
+  const text = tota.inboxLoading || busy ? 'Checking…' : feed?.error ?? (feed?.configured ? `Connected${feed.account ? ` to ${feed.account}` : ''}` : 'Not connected');
+  return <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>{text}</span>;
+}
+
+export function SlackSource({ tota }: { tota: Tota }) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const { slack: saved, slackAs } = tota.secrets;
+  const personal = slackAs === 'user';
+  const tools = tota.integrations.find((s) => s.preset === 'slack');
+  const save = async (value: string) => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => {
+      const { slackMe, ...secrets } = await api.saveSecret('slack', value);
+      tota.setSecrets(secrets);
+      // Who you are goes with a personal token, and with the workspace.
+      if (slackMe || personal || !value) await tota.updateConfig((c) => ({ desk: { ...c.desk, slackUser: slackMe ?? '' } }));
+    }, value ? 'Slack is connected' : 'Slack is disconnected');
+    if (ok) {
+      setToken('');
+      setChanging(false);
+      void tota.refreshInbox().catch(() => {});
+      void api.refreshDesk().catch(() => {});
+    }
+    setBusy(false);
+  };
+
+  if (saved && !changing) {
+    return (
+      <div className="panel">
+        <Setting title="Status" help={personal ? 'Tota sees Slack as you, and what you send from here is posted under your name.' : 'Connected as a bot, which only sees channels it was invited to.'}>
+          <Status tota={tota} feed={tota.inbox?.slack} busy={busy} />
+          <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
+            {personal ? 'Change token' : 'Connect as yourself'}
+          </button>
+          <button className="btn" disabled={busy} onClick={() => void save('')}>
+            Disconnect
+          </button>
         </Setting>
-      ) : (
-        <Setting title="Team" help="Team key, such as ENG. Leave empty for all teams.">
-          <SavedInput aria-label="Team key" placeholder="ENG" value={c.linearTeam} onSave={(linearTeam) => void set({ linearTeam })} />
+        <Setting
+          title="Slack tools for tasks"
+          help={personal || tools ? 'Tasks can search and read conversations. They ask you before they post or change anything.' : 'Lets tasks search and read conversations, over MCP. Connect as yourself to get them: Slack doesn’t offer them to this bot.'}
+        >
+          {!tools ? (
+            personal ? (
+              <button className="btn" onClick={() => void tota.attempt(api.addSlackTools)}>
+                Add
+              </button>
+            ) : (
+              <span className="dim">Not available</span>
+            )
+          ) : tools.status === 'connected' && tools.enabled ? (
+            <span className="plus">{plural(tools.tools.length, 'tool')}</span>
+          ) : tools.enabled && tools.status !== 'connecting' ? (
+            <>
+              <span className="minus">{tools.status === 'signin' ? 'Slack did not accept the token' : tools.error ?? 'Not connected'}</span>
+              <button className="btn" onClick={() => void tota.attempt(() => api.connectIntegration(tools.id))}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <span className="dim">{tools.enabled ? 'Connecting…' : 'Off'}</span>
+          )}
         </Setting>
-      )}
+        {!personal && <SlackIdentity tota={tota} />}
+        <Setting title="Channels in your inbox" help={`Separate with commas. Leave empty for public channels ${personal ? 'you are in' : 'the bot has joined'}.`}>
+          <SavedInput
+            aria-label="Channels"
+            placeholder="#engineering, #incidents"
+            value={tota.config!.slackChannels}
+            onSave={async (slackChannels) => void ((await tota.updateConfig({ slackChannels })) && (await tota.refreshInbox()))}
+          />
+        </Setting>
+      </div>
+    );
+  }
+  return (
+    <div className="connect">
+      <div className="connect-steps">
+        <ol>
+          <li><span>Create the app. Everything is filled in: choose your workspace, then click <b>Next</b> and <b>Create</b>.</span></li>
+          <li><span>Click <b>Install to Workspace</b> and allow it. Some workspaces ask an administrator first.</span></li>
+          <li><span>In <b>OAuth &amp; Permissions</b>, copy the <b>User OAuth Token</b> and paste it here.</span></li>
+        </ol>
+        <button className="btn" onClick={() => openLink(SLACK_APP_LINK)}>
+          Create the Slack app
+          <ExternalLink size={13} />
+        </button>
+        <p>This fills Today and your inbox, and gives tasks Slack’s own tools over MCP. It covers the channels you are in, not your direct messages.</p>
+      </div>
+      <form
+        className="connect-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(token.trim());
+        }}
+      >
+        <label htmlFor="slack-token">User OAuth Token</label>
+        <div>
+          <input id="slack-token" className="field" type="password" autoComplete="off" placeholder="xoxp-…" value={token} onChange={(e) => setToken(e.target.value)} />
+          {changing && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setChanging(false)}>
+              Cancel
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || !token.trim()}>
+            {busy ? 'Checking…' : 'Connect'}
+          </button>
+        </div>
+        <p>Slack lets no app sign you in without one of its own in your workspace. The token stays on this computer. A bot token (xoxb-…) works too, without the tools.</p>
+      </form>
+    </div>
+  );
+}
+
+export function JiraSource({ tota }: { tota: Tota }) {
+  const c = tota.config!;
+  const [form, setForm] = useState({ site: '', email: '', token: '' });
+  const [busy, setBusy] = useState(false);
+  const saved = tota.secrets.jira;
+  const feed = tota.inbox?.jira;
+  const [changing, setChanging] = useState(false);
+  const save = async (value: string) => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => tota.setSecrets(await api.saveSecret('jira', value)), value ? 'Jira is connected' : 'Jira is disconnected');
+    if (ok) {
+      setForm({ site: '', email: '', token: '' });
+      setChanging(false);
+      void tota.refreshInbox().catch(() => {});
+      void api.refreshDesk().catch(() => {});
+    }
+    setBusy(false);
+  };
+  const field = (key: keyof typeof form, label: string, placeholder: string, type = 'text') => (
+    <label>
+      {label}
+      <input className="field" type={type} autoComplete="off" spellCheck={false} placeholder={placeholder} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+    </label>
+  );
+  if (saved && !changing) {
+    return (
+      <div className="panel">
+        <Setting title="Status">
+          <span className={feed?.error ? 'minus' : 'plus'}>{tota.inboxLoading ? 'Checking…' : feed?.error ?? `Connected${feed?.account ? ` to ${feed.account}` : ''}`}</span>
+          <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
+            Change token
+          </button>
+          <button className="btn" disabled={busy} onClick={() => void save('')}>
+            Disconnect
+          </button>
+        </Setting>
+        <Setting title="Projects" help="Their keys, for project inboxes and routines. If it is one, new issues go there. Leave empty for all projects.">
+          <SavedInput aria-label="Jira project keys" placeholder="ENG, SHOP" value={c.jiraProject ?? ''} onSave={async (jiraProject) => void ((await tota.updateConfig({ jiraProject })) && (await tota.refreshInbox()))} />
+        </Setting>
+      </div>
+    );
+  }
+  return (
+    <div className="connect">
+      <div className="connect-steps">
+        <ol>
+          <li><span>Open your Atlassian account’s API tokens and click <b>Create API token</b>.</span></li>
+          <li><span>Choose how long it lasts, up to a year, and copy it.</span></li>
+          <li><span>Paste it here, with your Jira address and the email address of that account.</span></li>
+        </ol>
+        <button className="btn" onClick={() => openLink('https://id.atlassian.com/manage-profile/security/api-tokens')}>
+          Open API tokens
+          <ExternalLink size={13} />
+        </button>
+        <p>For a token with scopes, choose <b>read:jira-work</b> and <b>write:jira-work</b>. Jira Cloud only.</p>
+      </div>
+      <form
+        className="connect-form jira-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(JSON.stringify(form));
+        }}
+      >
+        {field('site', 'Jira address', 'acme.atlassian.net')}
+        {field('email', 'Email', 'you@acme.com', 'email')}
+        {field('token', 'API token', 'ATATT…', 'password')}
+        <div>
+          {changing && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setChanging(false)}>
+              Cancel
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || !form.site.trim() || !form.email.trim() || !form.token.trim()}>
+            {busy ? 'Checking…' : 'Connect'}
+          </button>
+        </div>
+        <p>Tota reads issues, and writes only what you send or let it send. The token stays on this computer, and the agent never sees it.</p>
+      </form>
     </div>
   );
 }

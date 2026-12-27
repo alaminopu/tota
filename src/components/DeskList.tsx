@@ -15,7 +15,7 @@ import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
 const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot };
-const SERVICES = { github: 'GitHub', linear: 'Linear', slack: 'Slack' };
+const SERVICES = { github: 'GitHub', linear: 'Linear', jira: 'Jira', slack: 'Slack' };
 const FEW = 5;
 
 type OnPr = (pr: PrPageOf) => void;
