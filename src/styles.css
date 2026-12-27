@@ -286,6 +286,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .run-time { width: 66px; text-align: right; flex-shrink: 0; }
 .run-chev { color: var(--ink-3); transition: transform 0.2s var(--ease); }
 .run-row:hover .run-chev { transform: translateX(3px); }
+.seen-mark { display: block; height: 1px; margin-top: -1px; }
 .run-with-gate { margin-bottom: 14px; }
 
 .feed-row { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); }

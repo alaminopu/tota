@@ -49,3 +49,10 @@ test('the same PR number in another project is a different PR', () => {
 test('filters by source', () => {
   expect(keys(sortInbox(collect(inbox()), [], {}, '/a', 'slack').todo)).toEqual(['slack']);
 });
+
+test('a Slack message is dismissed with a whole number, which is all the app can save', () => {
+  const off = { configured: false, account: '', items: [] };
+  const [item] = collect({ linear: off, github: off, slack: { ...off, items: [{ channelId: 'C1', channel: 'help', ts: '1767225600.000123', user: 'Sam', text: 'Hi', isBot: false }] } });
+  expect(Number.isInteger(dismissItems({}, [item])[item.key])).toBe(true);
+  expect(sortInbox([item], [], dismissItems({}, [item])).dismissed).toHaveLength(1);
+});
