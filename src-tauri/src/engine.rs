@@ -628,16 +628,22 @@ impl Engine {
         None
     }
 
+    /// Remember which commit of the pull request this review is about.
+    async fn note_commit(&self, r: &Run) {
+        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review")
+            && let Some(sha) = crate::integrations::pr_head(&s.url, Path::new(&r.workspace)).await
+        {
+            self.update(&r.id, |r| r.reviewed_sha = Some(sha));
+        }
+    }
+
     /// Make sure the run has a place to work.
     async fn prepare(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<Option<End>, String> {
         let r = self.get_run(id)?;
         let repo = PathBuf::from(&r.workspace);
-        // Asked even if known: a commit may have landed since the desk last looked. Only
-        // before the first turn, because later ones may not read the changes again.
-        if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review" && r.session_file.is_none())
-            && let Some(sha) = crate::integrations::pr_head(&s.url, &repo).await
-        {
-            self.update(id, |r| r.reviewed_sha = Some(sha));
+        // A first guess. Reading the changes says which commit it really was.
+        if r.session_file.is_none() {
+            self.note_commit(&r).await;
         }
         if !r.edits() {
             return Ok(None);
@@ -883,6 +889,7 @@ impl Engine {
             engine: self,
             id,
             offers,
+            source_pr: r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review").map(|s| s.id.clone()),
             streaming: None,
             last_emit: Instant::now(),
             running: false,
@@ -938,6 +945,7 @@ impl Engine {
                         match w.handle(&v) {
                             Flow::Continue => {}
                             Flow::Reply(reply) => send(&mut stdin, reply).await,
+                            Flow::ReadsPr => self.note_commit(&r).await,
                             Flow::Integration(call, request) => {
                                 let (mcp, bridge, writes) = (self.mcp.clone(), bridge.clone(), r.edits());
                                 let key = call.clone();
@@ -1479,6 +1487,8 @@ impl Engine {
 
 enum Flow {
     Continue,
+    /// It is about to read the changes of a pull request.
+    ReadsPr,
     Reply(Value),
     Integration(String, Value),
     End(End),
@@ -1490,6 +1500,8 @@ struct Worker<'a> {
     id: &'a str,
     /// What the agent may prepare for sending.
     offers: Vec<Offer>,
+    /// The number of the pull request the task is about.
+    source_pr: Option<String>,
     streaming: Option<String>,
     last_emit: Instant,
     running: bool,
@@ -1568,6 +1580,9 @@ impl Worker<'_> {
                     r.messages.push(m.clone());
                 });
                 e.emit_message(self.id, &m);
+                if tool == "pr_read" && v["args"]["part"] == "diff" && self.source_pr.as_deref() == Some(&v["args"]["number"].to_string()) {
+                    return Flow::ReadsPr;
+                }
             }
             "tool_execution_end" => {
                 let out: Vec<&str> = v["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();

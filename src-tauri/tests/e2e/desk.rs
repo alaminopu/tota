@@ -1,6 +1,7 @@
 //! The user's own work, collected from every service, and the tasks started for it.
 
 use super::*;
+use super::proposals::tools;
 use tota_lib::desk::{self, Desk, DeskItem};
 use tota_lib::integrations::slack_people;
 
@@ -536,4 +537,24 @@ async fn live_pr() {
     assert_eq!(v.diff.lines().filter(|l| l.starts_with("diff --git ")).count(), v.files.len());
     let f = v.files.iter().find(|f| f.status != "D" && f.additions > 0).unwrap();
     println!("{}: {} characters", f.path, tota_lib::pr::file(&url, &v.head, &f.path, &here).await.unwrap().len());
+}
+
+/// A review is about the commit whose changes it read last, whatever was pushed or said since.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_knows_which_commit_it_read() {
+    let Some(d) = desk("desk-read").await else { return };
+    let url = format!("{APP}/91");
+    let head = |sha: &str| github(&d.t.repo, "pr-view", pr(&url, sha, "", T1));
+    let read = |number: u32, part: &str| tools(&[("pr_read", json!({ "number": number, "part": part }))]);
+    let sha = async |id: &str| d.t.done(id).await.reviewed_sha.unwrap();
+    head("a");
+    let source = Source { kind: "github".into(), id: "91".into(), url: url.clone(), ..Default::default() };
+    let id = d.t.start_with(&read(91, "diff"), "review", |r| r.source = Some(source)).await;
+    assert_eq!(sha(&id).await, "a");
+    head("b");
+    for (say, now) in [("ECHO".to_string(), "a"), (read(91, "checks"), "a"), (read(90, "diff"), "a"), (read(91, "diff"), "b")] {
+        d.t.engine.send(&id, &say).unwrap();
+        assert_eq!(sha(&id).await, now, "{say}");
+    }
 }
