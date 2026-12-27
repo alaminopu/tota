@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Code2, ExternalLink, X } from 'lucide-react';
 import { errorText } from '../lib/api';
 import { plural } from '../lib/format';
+import { hostOf } from '../lib/pr';
 import { highlight, languageOf } from '../lib/highlight';
 import { Tokens } from './Code';
 import { openLink, still } from './ui';
@@ -23,7 +24,7 @@ export default function CodeFile({
 }: {
   file: OpenFile;
   read: (path: string) => Promise<string>;
-  /** Its page on GitHub. */
+  /** Its page on GitHub or GitLab. */
   link?: (path: string, line?: number | null) => string;
   onEditor?: (path: string, line?: number | null) => void;
   onClose: () => void;
@@ -66,7 +67,7 @@ export default function CodeFile({
           )}
           {link && (
             <button className="btn" onClick={() => openLink(link(file.path, file.line))}>
-              GitHub
+              {hostOf(link(file.path))}
               <ExternalLink size={13} />
             </button>
           )}

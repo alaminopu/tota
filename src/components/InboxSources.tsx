@@ -369,6 +369,91 @@ export function CalendarSource({ tota }: { tota: Tota }) {
   );
 }
 
+export function GitlabSource({ tota }: { tota: Tota }) {
+  const [form, setForm] = useState({ host: 'gitlab.com', token: '' });
+  // A new token is for the same server, unless the user says otherwise.
+  const change = () => {
+    setForm({ host: tota.secrets.gitlabHost || 'gitlab.com', token: '' });
+    setChanging(true);
+  };
+  const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const feed = tota.inbox?.gitlab;
+  const save = async (value: string) => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => tota.setSecrets(await api.saveSecret('gitlab', value)), value ? 'GitLab is connected' : 'GitLab is disconnected');
+    if (ok) {
+      setForm({ host: 'gitlab.com', token: '' });
+      setChanging(false);
+      void tota.refreshInbox().catch(() => {});
+      void api.refreshDesk().catch(() => {});
+    }
+    setBusy(false);
+  };
+  if (tota.secrets.gitlab && !changing) {
+    return (
+      <div className="panel">
+        <Setting title="Status">
+          <span className={feed?.error ? 'minus' : 'plus'}>{tota.inboxLoading ? 'Checking…' : feed?.error ?? `Connected${feed?.account ? ` as ${feed.account}` : ''}`}</span>
+          <button className="btn" disabled={busy} onClick={change}>
+            Change token
+          </button>
+          <button className="btn" disabled={busy} onClick={() => void save('')}>
+            Disconnect
+          </button>
+        </Setting>
+        <Setting title="Open merge requests as drafts">
+          <Toggle on={tota.config!.githubDraftDefault} label="Open as drafts" onChange={(v) => void tota.updateConfig({ githubDraftDefault: v })} />
+        </Setting>
+      </div>
+    );
+  }
+  const host = form.host.trim().replace(/^https?:\/\//, '').split('/')[0] || 'gitlab.com';
+  return (
+    <div className="connect">
+      <div className="connect-steps">
+        <ol>
+          <li><span>Open your access tokens on GitLab. The name and the <b>api</b> scope are filled in.</span></li>
+          <li><span>Choose how long it lasts, create it and copy it.</span></li>
+          <li><span>Paste it here.</span></li>
+        </ol>
+        <button className="btn" onClick={() => openLink(`https://${host}/-/user_settings/personal_access_tokens?name=Tota&scopes=api`)}>
+          Open access tokens
+          <ExternalLink size={13} />
+        </button>
+        <p>For a GitLab of your own, enter its address first.</p>
+      </div>
+      <form
+        className="connect-form jira-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(JSON.stringify(form));
+        }}
+      >
+        <label>
+          GitLab address
+          <input className="field" autoComplete="off" spellCheck={false} placeholder="gitlab.com" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+        </label>
+        <label>
+          Access token
+          <input className="field" type="password" autoComplete="off" placeholder="glpat-…" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} />
+        </label>
+        <div>
+          {changing && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setChanging(false)}>
+              Cancel
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || !form.token.trim()}>
+            {busy ? 'Checking…' : 'Connect'}
+          </button>
+        </div>
+        <p>Projects whose <code>origin</code> is on this GitLab then work like those on GitHub. Pushing still uses your own git login. The token stays on this computer, and the agent never sees it.</p>
+      </form>
+    </div>
+  );
+}
+
 export function GithubSource({ tota }: { tota: Tota }) {
   const gh = tota.inbox?.github;
   const ws = tota.workspace;

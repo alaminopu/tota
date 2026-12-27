@@ -10,7 +10,7 @@
 
 Tota is a desktop app for macOS, Linux and Windows. It gathers the reviews, issues, mentions and meetings that are yours, and has a coding agent prepare the work. The agent is [`pi`](https://github.com/earendil-works/pi), which is open source, and it works in its own copy of your project.
 
-- **Start the day with it.** Pull requests waiting for you get a written review, Slack mentions a drafted reply, and Linear and Jira issues a plan. On macOS, a review can run the code and add pictures. For each kind you choose [off, prepare or do it](docs/how-it-works.md#your-day). Nothing starts until you turn it on.
+- **Start the day with it.** Pull requests on GitHub or GitLab waiting for you get a written review, Slack mentions a drafted reply, and Linear and Jira issues a plan. On macOS, a review can run the code and add pictures. For each kind you choose [off, prepare or do it](docs/how-it-works.md#your-day). Nothing starts until you turn it on.
 - **Hand off a change.** Describe it, answer when it needs you, and read the diff and the checks that ran. Then apply it to your files, open a pull request, ask for changes or discard it.
 - **Let it finish.** On [Autopilot](docs/how-it-works.md#autopilot), Tota opens the pull request and fixes failed checks. It merges only if you allow that for the project.
 
@@ -37,6 +37,6 @@ Then open **Settings, Agent** and add an API key for Claude or another provider,
 ## Docs
 
 - [How it works](docs/how-it-works.md): tasks, projects and their settings, your day, Autopilot
-- [Integrations](docs/integrations.md): GitHub, Linear, Jira, Slack, calendars, Sentry and any MCP server
+- [Integrations](docs/integrations.md): GitHub, GitLab, Linear, Jira, Slack, calendars, Sentry and any MCP server
 - [Safety](docs/safety.md): the sandbox, approvals and their limits
 - [Development](docs/development.md): running, testing and finding your way around the code

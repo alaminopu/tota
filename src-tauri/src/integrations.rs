@@ -1,5 +1,6 @@
-//! Slack, Linear and GitHub, for the inbox and routines. Jira has its own file.
+//! Slack, Linear and GitHub, for the inbox and routines. Jira and GitLab have their own files.
 
+use crate::gitlab;
 use crate::engine::Engine;
 use crate::store::{Channels, PullRequest, Source};
 use crate::util::{now_ms, run};
@@ -121,6 +122,7 @@ pub struct Inbox {
     pub linear: Feed<Issue>,
     pub jira: Feed<Issue>,
     pub github: Feed<Pr>,
+    pub gitlab: Feed<Pr>,
 }
 
 pub(crate) fn client() -> &'static reqwest::Client {
@@ -470,7 +472,10 @@ fn checks(rollup: &Value) -> String {
     state.into()
 }
 
-pub async fn pull_requests(workspace: &str) -> Result<Vec<Pr>, String> {
+pub async fn pull_requests(e: &Engine, workspace: &str) -> Result<Vec<Pr>, String> {
+    if let Some(repo) = gitlab::here(e, Path::new(workspace)).await {
+        return repo.open().await;
+    }
     let raw = run(
         "gh",
         &["pr", "list", "--limit", "30", "--json", "number,title,headRefName,url,author,isDraft,statusCheckRollup,updatedAt"],
@@ -617,7 +622,10 @@ async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>
     Ok(v.as_array().into_iter().flatten().map(one).collect())
 }
 
-pub async fn pr_status(url: &str, cwd: &Path) -> Result<PullRequest, String> {
+pub async fn pr_status(e: &Engine, url: &str, cwd: &Path) -> Result<PullRequest, String> {
+    if let Some(mr) = gitlab::at(e, url)? {
+        return mr.status().await;
+    }
     let raw = run("gh", &["pr", "view", url, "--json", "url,number,state,isDraft,statusCheckRollup,reviewDecision"], cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     Ok(PullRequest {
@@ -640,8 +648,11 @@ pub enum Checks {
     Failed(String),
 }
 
-/// The newest commit of a pull request, if GitHub says so soon.
-pub async fn pr_head(url: &str, cwd: &Path) -> Option<String> {
+/// The newest commit of a pull request, if its service says so soon.
+pub async fn pr_head(e: &Engine, url: &str, cwd: &Path) -> Option<String> {
+    if let Some(mr) = gitlab::at(e, url).ok()? {
+        return mr.head().await;
+    }
     if !url.starts_with("https://") {
         return None;
     }
@@ -651,8 +662,11 @@ pub async fn pr_head(url: &str, cwd: &Path) -> Option<String> {
 }
 
 /// Names and logs of the checks that failed on commit `sha`, or nothing if
-/// GitHub's answer is about another commit or some checks are still running.
-pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Checks, String> {
+/// the answer is about another commit or some checks are still running.
+pub async fn failed_checks(e: &Engine, url: &str, sha: &str, cwd: &Path) -> Result<Checks, String> {
+    if let Some(mr) = gitlab::at(e, url)? {
+        return mr.failed_checks(sha, cwd).await;
+    }
     let raw = run("gh", &["pr", "view", url, "--json", "headRefOid,statusCheckRollup"], cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let rollup = v["statusCheckRollup"].as_array().cloned().unwrap_or_default();
@@ -682,7 +696,10 @@ pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Checks, S
 }
 
 /// Merge a pull request, only if it still points at `sha`, in a way the repository allows.
-pub async fn merge(pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String> {
+pub async fn merge(e: &Engine, pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String> {
+    if let Some(mr) = gitlab::at(e, &pr.url)? {
+        return mr.merge(sha).await;
+    }
     let raw = run("gh", &["repo", "view", "--json", "mergeCommitAllowed,squashMergeAllowed"], cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let how = if v["squashMergeAllowed"] == true {
@@ -736,13 +753,23 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
             Err(m) if !github_connected(&m) => Feed::off(),
             Err(m) => Feed::from(Err(m)),
             Ok(login) => {
-                let prs = if has_github_remote(cwd).await { pull_requests(workspace).await } else { Ok(vec![]) };
+                let prs = if has_github_remote(cwd).await { pull_requests(e, workspace).await } else { Ok(vec![]) };
                 Feed::from(prs.map(|p| (login.trim().to_string(), p)))
             }
         }
     };
-    let (slack, linear, jira, github) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed);
-    Inbox { slack, linear, jira, github }
+    let gitlab_feed = async {
+        if !gitlab::connected(e) {
+            return Feed::off();
+        }
+        let items = match gitlab::here(e, Path::new(workspace)).await {
+            Some(repo) => repo.open().await,
+            None => Ok(vec![]),
+        };
+        Feed::from(items.map(|p| (gitlab::account(e), p)))
+    };
+    let (slack, linear, jira, github, gitlab) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed, gitlab_feed);
+    Inbox { slack, linear, jira, github, gitlab }
 }
 
 pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) -> Result<(), String> {
@@ -822,7 +849,24 @@ pub async fn github_issue(repo: &str, title: &str, body: &str, cwd: &Path) -> Re
     Ok(out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or("").trim().to_string())
 }
 
-pub async fn review_pr(number: &str, body: &str, cwd: &Path) -> Result<(), String> {
+/// Open a pull request for a branch that was pushed. Returns its address.
+pub async fn open_pr(e: &Engine, title: &str, body: &str, base: &str, branch: &str, draft: bool, cwd: &Path) -> Result<String, String> {
+    if let Some(repo) = gitlab::here(e, cwd).await {
+        return repo.create(title, body, base, branch, draft).await.map_err(|why| format!("The branch was pushed, but the merge request could not be opened. {why}"));
+    }
+    let mut args = vec!["pr", "create", "--title", title, "--body", body, "--base", base, "--head", branch];
+    if draft {
+        args.push("--draft");
+    }
+    let out = run("gh", &args, cwd).await.map_err(|e| format!("The branch was pushed, but GitHub refused the pull request: {e}"))?;
+    Ok(out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or(out.trim()).trim().to_string())
+}
+
+pub async fn review_pr(e: &Engine, src: &Source, body: &str, cwd: &Path) -> Result<(), String> {
+    if let Some(mr) = gitlab::at(e, &src.url)? {
+        return mr.comment(body).await;
+    }
+    let number = src.id.as_str();
     gh(&["pr", "review", number, "--comment", "--body", body], cwd).await.map(|_| ())
 }
 

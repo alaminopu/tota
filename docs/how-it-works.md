@@ -33,7 +33,7 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 ## Your day
 
-**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub. Pick another day to see what was worked on, decided and sent.
+**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
 
 Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 
@@ -57,7 +57,7 @@ A review opens on its report: the verdict, the findings with a fix for each, and
 
 **Commenting on lines:** click a line number in a pull request to write about that line, or turn one of the review's findings into your own comment. Comments stay on this computer until you choose **Post review**. Then they go out together, from your GitHub account, as one review with the written summary. It is always a comment: approving is something you do on GitHub. If new commits arrive first, each comment follows its line, and one whose line is gone is set aside instead of posted in the wrong place. On a review task you can also send a question about a line to the agent with **Ask Tota**.
 
-A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear or Jira issue, a new Linear, Jira or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
+A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear or Jira issue, a new Linear, Jira, GitHub or GitLab issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
 
 ## Autopilot
 

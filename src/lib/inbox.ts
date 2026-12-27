@@ -1,3 +1,4 @@
+import { isMr, prLabel } from './pr';
 import { projectFor } from './projects';
 import type { Inbox, Run, SlackMessage, StartRequest } from './types';
 
@@ -24,10 +25,16 @@ export interface Item {
 /** What to ask for when reviewing a pull request by hand. */
 export const reviewRequest = (number: string, title: string, url: string): Omit<StartRequest, 'workspace'> => ({
   mode: 'review',
-  title: `Review PR #${number}: ${title}`,
-  source: { kind: 'github', id: number, label: `PR #${number}`, url },
+  title: `Review ${prLabel(url, number)}: ${title}`,
+  source: { kind: isMr(url) ? 'gitlab' : 'github', id: number, label: prLabel(url, number), url },
   prompt: `Review pull request #${number}. Read its description and diff with pr_read. The checked-out branch may differ from the PR's, so trust the diff.`,
 });
+
+/** A project's code is in one place, so the other is not worth offering. A server of one's own can be either. */
+export function otherHost(remote?: string): 'github' | 'gitlab' | null {
+  if (!remote || /(^|[@/.])github\.com[:/]/i.test(remote)) return 'gitlab';
+  return /gitlab/i.test(remote) ? 'github' : null;
+}
 
 /** Everything waiting in the connected services, newest first. */
 export function collect(inbox: Inbox): Item[] {
@@ -47,14 +54,14 @@ export function collect(inbox: Inbox): Item[] {
       prompt: `Resolve ${name} issue ${i.identifier}.\n\n${quote(`${name} issue ${i.identifier}`, `${i.title}\n\n${i.description}`)}`,
     },
   }));
-  const github = inbox.github.items.map((p): Item => ({
-    key: `github:${p.url}`,
-    source: 'github',
+  const pulls = (['github', 'gitlab'] as const).flatMap((kind) => inbox[kind].items.map((p) => ({ p, kind }))).map(({ p, kind }): Item => ({
+    key: `${kind}:${p.url}`,
+    source: kind,
     at: Date.parse(p.updatedAt) || 0,
     title: p.title,
-    details: [`#${p.number}`, p.author, p.branch, p.isDraft && 'draft'],
+    details: [`${kind === 'gitlab' ? '!' : '#'}${p.number}`, p.author, p.branch, p.isDraft && 'draft'],
     failed: p.checks === 'fail',
-    mine: !!inbox.github.account && p.author.toLowerCase() === inbox.github.account.toLowerCase(),
+    mine: !!inbox[kind].account && p.author.toLowerCase() === inbox[kind].account.toLowerCase(),
     url: p.url,
     action: 'Review',
     request: reviewRequest(String(p.number), p.title, p.url),
@@ -77,13 +84,16 @@ export function collect(inbox: Inbox): Item[] {
         prompt: `Look into this Slack message against the code. Explain what is going on and suggest next steps.\n\n${quote(`${m.user} in #${m.channel}`, m.text)}`,
       },
     }));
-  return [...issues, ...github, ...slack].sort((a, b) => b.at - a.at);
+  return [...issues, ...pulls, ...slack].sort((a, b) => b.at - a.at);
 }
+
+/** Whether pull requests come from there. */
+export const isPull = (source?: string) => source === 'github' || source === 'gitlab';
 
 /** The newest task that was started from this item. */
 export const findTask = (i: Item, runs: Run[], workspace?: string) =>
   // PR numbers repeat across repositories.
-  runs.find((r) => r.source?.kind === i.source && r.source.id === i.request.source!.id && (i.source !== 'github' || r.workspace === workspace));
+  runs.find((r) => r.source?.kind === i.source && r.source.id === i.request.source!.id && (!isPull(i.source) || r.workspace === workspace));
 
 /** Splits items into what still needs a decision, what has a task, and what was put away. */
 export function sortInbox(items: Item[], runs: Run[], dismissed: Record<string, number>, workspace?: string, only?: keyof Inbox | null) {
@@ -102,7 +112,7 @@ export function sortInbox(items: Item[], runs: Run[], dismissed: Record<string, 
  */
 export function inboxOf(inbox: Inbox, homes: Record<string, string>, path: string, runs: Run[], dismissed: Record<string, number>, only?: keyof Inbox | null) {
   const here = collect(inbox).filter((i) => {
-    const home = i.source === 'github' ? path : projectFor(homes, i.source, i.request.source!.label);
+    const home = isPull(i.source) ? path : projectFor(homes, i.source, i.request.source!.label);
     return home === undefined || home === path;
   });
   return sortInbox(here, runs, dismissed, path, only);

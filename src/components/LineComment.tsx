@@ -123,7 +123,7 @@ export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comme
             </div>
           )}
           <div className="pr-form-foot">
-            <span className="dim">Goes to {label} from your GitHub account, as a comment. It does not approve anything.</span>
+            <span className="dim">Goes to {label} from your {label.startsWith('MR') ? 'GitLab' : 'GitHub'} account, as a comment. It does not approve anything.</span>
             <span className="btns">
               <button type="button" className="btn" disabled={busy} onClick={() => {
                 setForm(false);

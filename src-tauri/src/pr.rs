@@ -1,14 +1,16 @@
-//! Pull requests as GitHub has them: what changed, and files at their commit.
-//! Read through the GitHub CLI, so nothing is fetched into the user's repository.
+//! Pull requests as GitHub or GitLab has them: what changed, and files at their commit.
+//! Read through the GitHub CLI or GitLab's API, so nothing is fetched into the user's repository.
 
+use crate::engine::Engine;
 use crate::git::FileChange;
+use crate::gitlab;
 use crate::util::{run_env, run_input};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
 /// More than this is not readable, and slows the window down.
-const MAX_DIFF: usize = 4_000_000;
+pub(crate) const MAX_DIFF: usize = 4_000_000;
 const MAX_FILE: usize = 2_000_000;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -96,7 +98,10 @@ async fn api(at: &Place, args: &[&str], cwd: &Path) -> Result<String, String> {
 }
 
 /// A pull request and everything it changes.
-pub async fn view(url: &str, cwd: &Path) -> Result<PrView, String> {
+pub async fn view(e: &Engine, url: &str, cwd: &Path) -> Result<PrView, String> {
+    if let Some(mr) = gitlab::at(e, url)? {
+        return mr.view().await;
+    }
     let at = place(url)?;
     let path = format!("repos/{}/pulls/{}", at.repo, at.number);
     let list = format!("{path}/files?per_page=100");
@@ -155,15 +160,19 @@ fn read_files(out: &mut PrView, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Post a review with comments on lines. Always a comment: approving stays on GitHub.
-pub async fn post(req: &ReviewPost, cwd: &Path) -> Result<String, String> {
-    let at = place(&req.url)?;
+/// Post a review with comments on lines. Always a comment: approving stays on GitHub or GitLab.
+pub async fn post(e: &Engine, req: &ReviewPost, cwd: &Path) -> Result<String, String> {
+    let mr = gitlab::at(e, &req.url)?;
     if !is_sha(&req.sha) {
         return Err("Refresh the changes first.".into());
     }
     if req.comments.iter().any(|c| c.body.trim().is_empty() || c.line == 0 || !matches!(c.side.as_str(), "LEFT" | "RIGHT")) {
         return Err("One of the comments is empty.".into());
     }
+    if let Some(mr) = mr {
+        return mr.post(req).await;
+    }
+    let at = place(&req.url)?;
     let comments: Vec<Value> = req.comments.iter().map(|c| json!({ "path": c.path, "line": c.line, "side": c.side, "body": c.body.trim() })).collect();
     let review = json!({ "commit_id": req.sha, "event": "COMMENT", "body": req.body.trim(), "comments": comments }).to_string();
     let path = format!("repos/{}/pulls/{}/reviews", at.repo, at.number);
@@ -183,14 +192,17 @@ pub async fn post(req: &ReviewPost, cwd: &Path) -> Result<String, String> {
 }
 
 /// A file as it is at one commit of the pull request.
-pub async fn file(url: &str, sha: &str, path: &str, cwd: &Path) -> Result<String, String> {
-    let at = place(url)?;
+pub async fn file(e: &Engine, url: &str, sha: &str, path: &str, cwd: &Path) -> Result<String, String> {
     if !is_sha(sha) {
         return Err("That is not a commit.".into());
     }
     if path.split('/').any(|p| matches!(p, "" | "." | "..")) {
         return Err("That is not a file in the project.".into());
     }
+    if let Some(mr) = gitlab::at(e, url)? {
+        return readable(mr.file(sha, path).await?);
+    }
+    let at = place(url)?;
     let place = format!("repos/{}/contents/{}?ref={sha}", at.repo, encode(path));
     readable(api(&at, &["-H", "Accept: application/vnd.github.raw", &place], cwd).await?)
 }

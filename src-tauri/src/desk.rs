@@ -3,6 +3,7 @@
 
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
+use crate::gitlab;
 use crate::integrations as api;
 use crate::store::{Channels, Config, Level, Onto, Paths, Run, Source, Status, load, save};
 use crate::util::{is_today, now_ms, truncate};
@@ -62,7 +63,7 @@ pub struct DeskItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeskError {
-    /// github | linear | jira | slack
+    /// github | gitlab | linear | jira | slack
     pub source: String,
     pub message: String,
 }
@@ -83,7 +84,7 @@ pub struct Desk {
 #[serde(rename_all = "camelCase", default)]
 struct Found {
     item: DeskItem,
-    /// What was asked: `linear`, `jira`, `slack`, or a project's folder for GitHub.
+    /// What was asked: `linear`, `jira`, `slack`, or a project's folder for GitHub and GitLab.
     place: String,
     /// The whole description or message.
     text: String,
@@ -317,8 +318,8 @@ fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
     }
     match s.kind.as_str() {
         // PR numbers repeat across repositories.
-        "github" if s.url.is_empty() => workspace == item.workspace,
-        "github" => s.url == i.url,
+        "github" | "gitlab" if s.url.is_empty() => workspace == item.workspace,
+        "github" | "gitlab" => s.url == i.url,
         "slack" => s.channel == i.channel,
         _ => true,
     }
@@ -334,7 +335,7 @@ fn team(f: &Found) -> &str {
 
 fn workspace(cfg: &Config, f: &Found) -> String {
     let s = &f.item.source;
-    if s.kind == "github" {
+    if s.is_pull() {
         return f.item.workspace.clone();
     }
     if let Some(p) = cfg.project_for(&s.kind, &s.label) {
@@ -356,7 +357,7 @@ fn projects(cfg: &Config) -> Vec<String> {
 /// Look at every service again, then start what the settings allow.
 pub async fn refresh(e: &Arc<Engine>) {
     let _one = e.desk.collecting.lock().await;
-    let (mut batches, linear, jira, slack) = tokio::join!(github(e), linear(e), jira(e), slack(e));
+    let (mut batches, linear, jira, slack) = tokio::join!(pulls(e), linear(e), jira(e), slack(e));
     batches.extend([linear, jira, slack]);
     let runs = e.list_runs();
     if let Err(why) = change(e, |s| s.take(batches, &runs)) {
@@ -421,12 +422,26 @@ fn forget_oldest<T>(map: &mut BTreeMap<String, T>, at: impl Fn(&T) -> u64) {
     }
 }
 
-async fn github(e: &Engine) -> Vec<Batch> {
-    let asked: Vec<_> = projects(&e.config()).into_iter().map(|w| (w.clone(), tokio::spawn(github_project(w)))).collect();
+/// The pull requests of every project, from GitHub or GitLab.
+async fn pulls(e: &Engine) -> Vec<Batch> {
+    let mut asked = vec![];
+    for w in projects(&e.config()) {
+        let gitlab = gitlab::here(e, Path::new(&w)).await;
+        let source = if gitlab.is_some() { "gitlab" } else { "github" };
+        asked.push((w.clone(), source, tokio::spawn(async move {
+            match gitlab {
+                Some(repo) => {
+                    let name = base_name(Path::new(&w));
+                    repo.mine().await.map(|all| all.into_iter().map(|p| from_pr(p, &w)).collect()).map_err(|why| if why.starts_with("GitLab") { format!("{name}: {why}") } else { why })
+                }
+                None => github_project(w).await,
+            }
+        })));
+    }
     let mut out = vec![];
-    for (place, task) in asked {
-        let result = task.await.unwrap_or_else(|_| Err("GitHub could not be checked.".into()));
-        out.push(Batch { source: "github", place, result });
+    for (place, source, task) in asked {
+        let result = task.await.unwrap_or_else(|_| Err("Pull requests could not be checked.".into()));
+        out.push(Batch { source, place, result });
     }
     out
 }
@@ -501,7 +516,7 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
             detail: excerpt(&body),
             who: pr.author,
             url: pr.url.clone(),
-            source: Source { kind: "github".into(), id: pr.number.to_string(), label: format!("PR #{}", pr.number), url: pr.url, ..Default::default() },
+            source: Source::pull(pr.url, pr.number),
             workspace: workspace.into(),
             at: iso_time(&pr.updated_at),
             checks: pr.checks,
@@ -615,7 +630,7 @@ async fn start_due(e: &Arc<Engine>) {
             let rounds = before.map_or(0, |b| b.rounds) + 1;
             answer(e, &now.runs, &f, level, place, rounds, true).await.map(|_| ())
         } else {
-            match request(&f, level, place, &now.cfg).await {
+            match request(e, &f, level, place, &now.cfg).await {
                 Ok(Some(mut req)) => {
                     req.desk_key = Some(f.item.key.clone());
                     launch(e, &f, req).await.map(|_| ())
@@ -710,7 +725,7 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
         announce(e);
         return Ok(run);
     }
-    let req = match request(&f, level, place.clone(), &now.cfg).await? {
+    let req = match request(e, &f, level, place.clone(), &now.cfg).await? {
         Some(req) => req,
         None => own_pr_request(&f, place, None),
     };
@@ -735,7 +750,7 @@ pub fn dismiss(e: &Engine, key: &str, away: bool) -> Result<(), String> {
 // ---- what the agent is asked ------------------------------------------------
 
 /// The work for one item, or nothing while its failing checks can't be told yet.
-async fn request(f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
+async fn request(e: &Engine, f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
     // Anyone can open a pull request from a fork, but not from a branch of this repository.
     let runs = cfg.workspaces.get(&workspace).is_some_and(|w| w.run_reviews) && crate::tryout::possible(cfg) && !f.fork && !f.head.is_empty();
     let act = level == Level::Do;
@@ -745,7 +760,7 @@ async fn request(f: &Found, level: Level, workspace: String, cfg: &Config) -> Re
         "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
         _ if f.item.checks != "fail" => return Ok(None),
         _ => {
-            let log = api::failed_checks(&f.item.url, &f.head, Path::new(&workspace)).await;
+            let log = api::failed_checks(e, &f.item.url, &f.head, Path::new(&workspace)).await;
             let log = log.map_err(|why| format!("The failing checks could not be read: {}", why.lines().next().unwrap_or_default()))?;
             return Ok(match log {
                 // A branch in someone's fork can't be pushed to from here.
@@ -804,7 +819,7 @@ A great review lets the user decide in two minutes: a clear verdict, what the ch
 {ALONE}
 
 {}",
-        quoted(&format!("GitHub pull request #{n} by {}", f.item.who), &[&f.item.title, &f.text])
+        quoted(&format!("{} by {}", f.item.source.pull_name(), f.item.who), &[&f.item.title, &f.text])
     )
 }
 
@@ -844,7 +859,7 @@ Once approved, make the smallest change that fully resolves the issue, with a te
 
 fn own_pr_prompt(f: &Found, log: Option<&str>) -> String {
     let n = &f.item.source.id;
-    let about = quoted(&format!("GitHub pull request #{n}"), &[&f.item.title, &f.text]);
+    let about = quoted(&f.item.source.pull_name(), &[&f.item.title, &f.text]);
     let Some(log) = log else {
         return format!(
             "Tell the user where their own pull request #{n} stands and what it still needs before it can be merged.
@@ -887,7 +902,7 @@ What you change is pushed to the pull request as one commit, so the title in sub
 {}
 
 {}",
-        quoted(&format!("the user's GitHub pull request #{n}"), &[&f.item.title, &f.text]),
+        quoted(&format!("the user's {}", f.item.source.pull_name()), &[&f.item.title, &f.text]),
         untrusted_block("the review comments", &truncate(&f.asked, 40_000))
     )
 }
@@ -906,7 +921,7 @@ If the failure comes from outside this change, such as a check that fails at ran
 {}
 
 {}",
-        quoted(&format!("the user's GitHub pull request #{n}"), &[&f.item.title, &f.text]),
+        quoted(&format!("the user's {}", f.item.source.pull_name()), &[&f.item.title, &f.text]),
         untrusted_block("the failed checks", log)
     )
 }

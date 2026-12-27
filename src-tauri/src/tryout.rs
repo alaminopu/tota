@@ -99,7 +99,7 @@ impl Place {
             return Ok(false);
         }
         if sha.len() < 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("GitHub did not say which commit it is".into());
+            return Err("Nobody said which commit it is".into());
         }
         self.clear().await;
         for d in [&self.app, &self.home, &self.tmp] {

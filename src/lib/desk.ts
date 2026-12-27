@@ -147,6 +147,7 @@ export const PROPOSALS: Record<Proposal['kind'], { name: string; send: string; s
   jira_issue: { name: 'New Jira issue in', send: 'Create issue', sent: 'Issue created' },
   jira_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
   linear_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
+  gitlab_issue: { name: 'New GitLab issue in', send: 'Create issue', sent: 'Issue created' },
   github_issue: { name: 'New GitHub issue in', send: 'Create issue', sent: 'Issue created' },
   pr_review: { name: 'Review of', send: 'Post review', sent: 'Review posted' },
 };
