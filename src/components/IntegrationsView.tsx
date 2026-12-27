@@ -1,0 +1,306 @@
+import React, { useEffect, useState } from 'react';
+import { ChevronRight, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import type { Integration } from '../lib/types';
+import type { Tota } from '../lib/useTota';
+import { api } from '../lib/api';
+import { CATALOG, type Preset } from '../lib/catalog';
+import { plural } from '../lib/format';
+import { GithubSource, ServiceSource } from './InboxSources';
+import { Menu, openLink, Toggle } from './ui';
+
+export type InboxSource = 'slack' | 'linear' | 'github';
+type Draft = { preset?: Preset; edit?: Integration };
+
+export default function IntegrationsView({ tota, source, onSource }: { tota: Tota; source: InboxSource | null; onSource: (s: InboxSource | null) => void }) {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [signing, setSigning] = useState<string[]>([]);
+  const all = tota.integrations;
+  const left = CATALOG.filter((p) => !all.some((s) => s.preset === p.id));
+
+  const signIn = async (s: { id: string; name: string }) => {
+    setSigning((x) => [...x, s.id]);
+    await tota.attempt(() => api.signInIntegration(s.id), `${s.name} is connected`);
+    setSigning((x) => x.filter((id) => id !== s.id));
+  };
+
+  const add = (p: Preset) => {
+    if (p.token || p.env) return setDraft({ preset: p });
+    setDraft(null);
+    void tota.attempt(async () => {
+      const s = await api.saveIntegration({ id: '', name: p.name, preset: p.id, url: p.url ?? '', command: '', enabled: true });
+      void signIn(s);
+    });
+  };
+
+  return (
+    <section className="settings">
+      <header className="page-head">
+        <div>
+          <h1>Integrations</h1>
+          <p>Connect the services your tasks need to look things up and act on them.</p>
+        </div>
+        <button className="btn" onClick={() => setDraft({})}>
+          <Plus size={14} />
+          Add your own
+        </button>
+      </header>
+
+      {draft && !draft.edit && <Form key={draft.preset?.id ?? 'own'} draft={draft} tota={tota} onClose={() => setDraft(null)} />}
+
+      {all.length > 0 && (
+        <>
+          <h2>Tools for your tasks</h2>
+          <div className="panel">
+            {all.map((s) =>
+              draft?.edit?.id === s.id ? (
+                <Form key={s.id} draft={draft} tota={tota} onClose={() => setDraft(null)} />
+              ) : (
+                <Row key={s.id} server={s} tota={tota} signing={signing.includes(s.id)} onSignIn={() => void signIn(s)} onEdit={() => setDraft({ edit: s })} />
+              ),
+            )}
+          </div>
+          <p className="foot-note">
+            Tasks can look things up freely. Anything that makes a change asks you first, and Review and Ask tasks can’t make changes at all. Your sign-ins stay in Tota: the agent sees results, never tokens.
+          </p>
+        </>
+      )}
+
+      {left.length > 0 && (
+        <>
+          <h2>{all.length ? 'Add more' : 'Pick one to start'}</h2>
+          <div className="catalog">
+            {left.map((p) => (
+              <button key={p.id} className="catalog-item" onClick={() => add(p)}>
+                <span className="monogram">{p.name[0]}</span>
+                <span className="catalog-text">
+                  <span className="setting-title">{p.name}</span>
+                  <span className="setting-help">{p.about}</span>
+                </span>
+                <Plus size={14} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      <h2>Inbox and routines</h2>
+      <p className="dim">These fill your inbox and start routines. They are set up separately from the tools above.</p>
+      <div className="panel">
+        {(['slack', 'linear', 'github'] as const).map((id) => {
+          const feed = tota.inbox?.[id];
+          const open = source === id;
+          return (
+            <div key={id} className="source">
+              <button className="source-head" aria-expanded={open} onClick={() => onSource(open ? null : id)}>
+                <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
+                <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', github: 'GitHub' }[id]}</span>
+                <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>
+                  {feed?.error ? 'Problem' : feed?.configured ? 'Connected' : tota.inboxLoading ? 'Checking…' : 'Not connected'}
+                </span>
+              </button>
+              {open && <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : <ServiceSource tota={tota} kind={id} />}</div>}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integration; tota: Tota; signing: boolean; onSignIn: () => void; onEdit: () => void }) {
+  const [open, setOpen] = useState(false);
+  const { id, name, preset, url, command } = s;
+  const connect = () => void tota.attempt(() => api.connectIntegration(id));
+  const usesSignIn = !!url && !s.hasToken;
+  const reads = s.tools.filter((t) => t.readOnly).length;
+  const status = signing
+    ? 'Finish signing in in your browser…'
+    : !s.enabled
+      ? 'Off'
+      : s.status === 'connected'
+        ? `${plural(s.tools.length, 'tool')}, ${reads} read-only`
+        : s.status === 'connecting'
+          ? 'Connecting…'
+          : s.status === 'signin'
+            ? s.hasToken ? 'The token was not accepted' : 'Needs you to sign in'
+            : s.error ?? 'Not connected';
+  const bad = !signing && s.enabled && (s.status === 'error' || s.status === 'signin');
+
+  return (
+    <div className="source">
+      <div className="integration">
+        <span className="monogram">{name[0]?.toUpperCase()}</span>
+        <div className="setting-text">
+          <div className="setting-title">{name}</div>
+          {s.enabled && s.status === 'connected' && !signing ? (
+            <button className="setting-help link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {status} <ChevronRight size={11} className={`chev ${open ? 'open' : ''}`} />
+            </button>
+          ) : (
+            <div className={`setting-help ${bad ? 'minus' : ''}`}>{status}</div>
+          )}
+        </div>
+        {signing ? (
+          <button className="btn" onClick={() => void api.cancelIntegrationSignIn(id)}>
+            Cancel
+          </button>
+        ) : (
+          <>
+            {s.enabled && s.status === 'signin' && (
+              <button className="btn primary" onClick={usesSignIn ? onSignIn : onEdit}>
+                {usesSignIn ? 'Sign in' : 'Change token'}
+              </button>
+            )}
+            {s.enabled && (s.status === 'error' || s.status === 'off') && (
+              <button className="btn" onClick={connect}>
+                Try again
+              </button>
+            )}
+            <Toggle
+              on={s.enabled}
+              label={`Use ${name}`}
+              onChange={(enabled) =>
+                void tota.attempt(async () => {
+                  await api.saveIntegration({ id, name, preset, url, command, enabled });
+                  // The row itself shows a failed connection.
+                  if (enabled) void api.connectIntegration(id).catch(() => {});
+                })
+              }
+            />
+            <Menu
+              label={`More for ${name}`}
+              items={[
+                { label: 'Reconnect', icon: <RefreshCw size={14} />, run: connect },
+                ...(usesSignIn ? [{ label: 'Sign in again', icon: <KeyRound size={14} />, run: onSignIn }] : []),
+                { label: 'Edit', icon: <KeyRound size={14} />, run: onEdit },
+                { label: 'Remove', icon: <Trash2 size={14} />, danger: true, confirm: 'Remove and forget sign-in?', run: () => void tota.attempt(() => api.removeIntegration(id), `${name} removed`) },
+              ]}
+            />
+          </>
+        )}
+      </div>
+      {open && s.status === 'connected' && (
+        <ul className="tool-list">
+          {s.tools.map((t) => (
+            <li key={t.name} title={t.description}>
+              <code>{t.name}</code>
+              <span>{t.description.split('\n')[0]}</span>
+              {!t.readOnly && <span className="tag amber">Asks first</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Add or change a server that needs more than one click. */
+function Form({ draft, tota, onClose }: { draft: Draft; tota: Tota; onClose: () => void }) {
+  const { edit } = draft;
+  const preset = draft.preset ?? CATALOG.find((p) => p.id === edit?.preset);
+  const [name, setName] = useState(edit?.name ?? preset?.name ?? '');
+  const [where, setWhere] = useState(edit ? edit.url || edit.command : preset?.url ?? preset?.command ?? '');
+  const [token, setToken] = useState('');
+  const [env, setEnv] = useState<Record<string, string>>({});
+  const [envText, setEnvText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const local = !!where.trim() && !/^https?:\/\//i.test(where.trim());
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
+
+  const fields = preset?.env ?? [];
+  const typed = Object.fromEntries(
+    envText.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]),
+  );
+  const secrets = local ? { env: preset ? env : typed } : { token };
+  const given = local ? Object.values(secrets.env ?? {}).some((v) => v.trim()) : !!token.trim();
+  const filled = fields.filter((f) => env[f.name]?.trim()).length;
+  // When editing, leave everything empty to keep what is saved, or fill in all of it.
+  const complete = edit ? filled === 0 || filled === fields.length : filled === fields.length && (!preset?.token || !!token.trim());
+  const ready = !!name.trim() && !!where.trim() && complete;
+
+  const save = async () => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => {
+      const at = where.trim();
+      const s = await api.saveIntegration(
+        { id: edit?.id ?? '', name, preset: preset?.id ?? '', url: local ? '' : at, command: local ? at : '', enabled: true },
+        given ? secrets : undefined,
+      );
+      void api.connectIntegration(s.id).catch(() => {});
+    });
+    setBusy(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      {!preset && (
+        <div className="form-row">
+          <label>
+            Name
+            <input className="field" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Internal docs" />
+          </label>
+          <label className="wide">
+            Web address or command
+            <input className="field mono" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="https://example.com/mcp or npx -y some-mcp-server" />
+          </label>
+        </div>
+      )}
+      {preset && <div className="setting-title">{edit ? `Change ${preset.name}` : `Connect ${preset.name}`}</div>}
+      {preset?.token && (
+        <p className="setting-help">
+          {preset.token.help}{' '}
+          <button type="button" className="link" onClick={() => openLink(preset.token!.link)}>
+            Open the page
+          </button>
+        </p>
+      )}
+      {!local && (!preset || preset.token) && (
+        <label>
+          {preset?.token?.label ?? 'Access token (leave empty to sign in with your browser)'}
+          <input className="field" type="password" autoComplete="off" autoFocus={!!preset} value={token} onChange={(e) => setToken(e.target.value)} placeholder={edit?.hasToken ? 'Leave empty to keep the saved one' : ''} />
+        </label>
+      )}
+      {local && fields.map((f) => (
+        <label key={f.name}>
+          {f.label}
+          <input
+            className="field"
+            type={f.secret ? 'password' : 'text'}
+            autoComplete="off"
+            value={env[f.name] ?? ''}
+            onChange={(e) => setEnv({ ...env, [f.name]: e.target.value })}
+            placeholder={edit?.envNames.includes(f.name) ? 'Enter all fields again to change' : ''}
+          />
+        </label>
+      ))}
+      {local && !preset && (
+        <label>
+          Settings for it, one NAME=value per line (optional)
+          <textarea className="field mono" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder={edit?.envNames.length ? `Saved: ${edit.envNames.join(', ')}. Enter all again to change.` : 'API_KEY=…'} />
+        </label>
+      )}
+      <div className="form-foot">
+        <span className="setting-help">{local ? 'This runs a program on your computer with your own permissions. Only add ones you trust.' : 'Only add servers you trust. Tasks send them the text of each request.'}</span>
+        <span className="btns">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!ready || busy}>
+            {edit ? 'Save' : 'Connect'}
+          </button>
+        </span>
+      </div>
+    </form>
+  );
+}

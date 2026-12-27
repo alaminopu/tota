@@ -1,23 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, ChevronsUpDown, FolderOpen, GitBranch, Inbox, Pause, Play, Plus, Repeat, Settings, Sun } from 'lucide-react';
+import { Activity, Folder, FolderOpen, FolderPlus, Inbox, Pause, Play, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
 import { baseName, isActive, money, needsYou } from './lib/format';
 import { useTota } from './lib/useTota';
 import ActivityView from './components/ActivityView';
 import Composer from './components/Composer';
 import InboxView from './components/InboxView';
+import IntegrationsView, { type InboxSource } from './components/IntegrationsView';
 import RoutinesView from './components/RoutinesView';
 import RunView from './components/RunView';
 import SettingsView, { type SettingsTab } from './components/SettingsView';
 import Today from './components/Today';
 
-type View = 'today' | 'inbox' | 'routines' | 'activity' | 'settings';
+type View = 'today' | 'inbox' | 'routines' | 'integrations' | 'activity' | 'settings';
 
 export default function App() {
   const tota = useTota();
   const [view, setView] = useState<View>('today');
   const [runId, setRunId] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('agent');
+  const [source, setSource] = useState<InboxSource | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const { config, workspace: ws, runs, paused } = tota;
@@ -26,13 +28,13 @@ export default function App() {
     setView(v);
     setRunId(null);
   };
-  const settings = (tab: SettingsTab) => {
-    setSettingsTab(tab);
+  const agentSettings = () => {
+    setSettingsTab('agent');
     go('settings');
   };
   const newTask = () => {
     setRunId(null);
-    setView((v) => (v === 'settings' || v === 'routines' ? 'today' : v));
+    setView((v) => (v === 'inbox' ? v : 'today'));
     // After the reply box, if any, has turned back into the new-task box.
     window.setTimeout(() => input.current?.focus(), 0);
   };
@@ -46,7 +48,8 @@ export default function App() {
       else if (k === '1') go('today');
       else if (k === '2') go('inbox');
       else if (k === '3') go('routines');
-      else if (k === '4') go('activity');
+      else if (k === '4') go('integrations');
+      else if (k === '5') go('activity');
       else return;
       e.preventDefault();
     };
@@ -69,7 +72,11 @@ export default function App() {
   const run = runs.find((r) => r.id === runId) ?? null;
   const needs = runs.filter(needsYou).length;
   const active = runs.filter((r) => isActive(r.status));
-  const recent = config.recentWorkspaces.filter((p) => p !== ws?.path);
+  const projects = config.recentWorkspaces;
+  const open = (path: string) => {
+    setRunId(null);
+    if (path !== ws?.path) void tota.attempt(() => tota.openWorkspace(path));
+  };
 
   const nav = (id: View, name: string, icon: React.ReactNode, count?: number) => (
     <button className="nav" aria-current={view === id && !run ? 'page' : undefined} onClick={() => go(id)}>
@@ -83,37 +90,6 @@ export default function App() {
     <div className="shell">
       <aside className="sidebar">
         <div className="drag" data-tauri-drag-region />
-        <div className="ws">
-          <div className="ws-text">
-            <div className="ws-name">{ws?.exists ? ws.name : 'No project open'}</div>
-            {ws?.exists && (
-              <div className="ws-branch">
-                {ws.isGit && <GitBranch size={11} />}
-                {ws.isGit ? ws.branch : 'Not a git repository'}
-              </div>
-            )}
-          </div>
-          <ChevronsUpDown size={14} />
-          <select
-            aria-label="Switch project"
-            value=""
-            onChange={(e) => {
-              if (e.target.value === '+') pick();
-              else if (e.target.value) void tota.attempt(() => tota.openWorkspace(e.target.value));
-              setRunId(null);
-            }}
-          >
-            <option value="" disabled>
-              Switch project
-            </option>
-            {recent.map((p) => (
-              <option key={p} value={p}>
-                {baseName(p)}
-              </option>
-            ))}
-            <option value="+">Open folder…</option>
-          </select>
-        </div>
         <button className="new-task" onClick={newTask}>
           <Plus size={16} />
           New task
@@ -123,15 +99,53 @@ export default function App() {
           {nav('today', 'Today', <Sun size={16} />, needs)}
           {nav('inbox', 'Inbox', <Inbox size={16} />)}
           {nav('routines', 'Routines', <Repeat size={16} />)}
+          {nav('integrations', 'Integrations', <Plug size={16} />, tota.integrations.filter((s) => s.enabled && s.status === 'signin').length)}
           {nav('activity', 'Activity', <Activity size={16} />)}
         </nav>
+        <div className="side-projects">
+          <div className="side-label">
+            Projects
+            <button aria-label="Open a folder" title="Open a folder" onClick={pick}>
+              <FolderPlus size={14} />
+            </button>
+          </div>
+          {projects.map((p) => {
+            const here = active.filter((r) => r.workspace === p);
+            const waiting = runs.filter((r) => r.workspace === p && needsYou(r)).length;
+            return (
+              <div key={p} className="project">
+                <button className="side-run" aria-current={ws?.path === p ? 'true' : undefined} title={p} onClick={() => open(p)}>
+                  <Folder size={14} />
+                  <span>{baseName(p)}</span>
+                  {waiting > 0 ? <span className="nav-count">{waiting}</span> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
+                </button>
+                {ws?.path !== p && here.length === 0 && (
+                  <button
+                    className="project-hide"
+                    aria-label={`Hide ${baseName(p)}`}
+                    title="Hide from this list. Nothing is deleted"
+                    onClick={() => void tota.updateConfig({ recentWorkspaces: projects.filter((x) => x !== p) })}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {projects.length === 0 && (
+            <button className="side-run" onClick={pick}>
+              <FolderPlus size={14} />
+              <span>Open a folder…</span>
+            </button>
+          )}
+        </div>
         {active.length > 0 && (
           <div className="side-runs">
             <div className="side-label">In progress</div>
             {active.slice(0, 6).map((r) => (
               <button key={r.id} className="side-run" aria-current={runId === r.id ? 'page' : undefined} onClick={() => setRunId(r.id)}>
                 {r.status === 'waiting' ? <span className="dot amber" /> : <span className="spinner" />}
-                <span>{r.title}</span>
+                <span title={`${r.title} (${baseName(r.workspace)})`}>{r.title}</span>
               </button>
             ))}
           </div>
@@ -170,13 +184,22 @@ export default function App() {
               {ws && ws.path && <p className="dim">The last project, {ws.path}, was not found.</p>}
             </div>
           ) : run ? (
-            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSettings={() => settings('agent')} />
+            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSettings={agentSettings} />
           ) : view === 'today' ? (
-            <Today tota={tota} onOpen={setRunId} onStarted={setRunId} onSettings={() => settings('agent')} />
+            <Today tota={tota} onOpen={setRunId} onStarted={setRunId} onSettings={agentSettings} />
           ) : view === 'inbox' ? (
-            <InboxView tota={tota} onStarted={setRunId} onSettings={settings} />
+            <InboxView
+              tota={tota}
+              onStarted={setRunId}
+              onSettings={(id) => {
+                setSource(id);
+                go('integrations');
+              }}
+            />
           ) : view === 'routines' ? (
             <RoutinesView tota={tota} onShowToday={() => go('today')} />
+          ) : view === 'integrations' ? (
+            <IntegrationsView tota={tota} source={source} onSource={setSource} />
           ) : view === 'activity' ? (
             <ActivityView tota={tota} onOpen={setRunId} />
           ) : (

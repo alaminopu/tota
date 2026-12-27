@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Folder, GitBranch } from 'lucide-react';
+import { ArrowUp, ChevronDown, Folder, GitBranch } from 'lucide-react';
 import type { Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -34,6 +34,7 @@ export default function Composer({
   const text = drafts[key] ?? '';
   const setText = (v: string) => setDrafts((d) => ({ ...d, [key]: v }));
   const ws = tota.workspace;
+  const projects = tota.config?.recentWorkspaces ?? [];
   const closed = run?.outcome === 'discarded';
   const modes = useMarker<HTMLDivElement>();
   const branch = run ? run.branch : ws?.isGit && ws.branch;
@@ -117,6 +118,18 @@ export default function Composer({
         <span className="shelf-item">
           <Folder size={12} />
           <span className="shelf-text">{run ? baseName(run.workspace) : ws?.name}</span>
+          {!run && projects.length > 1 && (
+            <>
+              <ChevronDown size={11} />
+              <select aria-label="Project for this task" value={ws?.path} onChange={(e) => void tota.attempt(() => tota.openWorkspace(e.target.value))}>
+                {projects.map((p) => (
+                  <option key={p} value={p}>
+                    {baseName(p)}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
         </span>
         {branch && (
           <span className="shelf-item">

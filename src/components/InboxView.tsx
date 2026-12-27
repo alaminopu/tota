@@ -4,7 +4,7 @@ import type { Feed, SlackMessage, StartRequest } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
-import type { SettingsTab } from './SettingsView';
+import type { InboxSource } from './IntegrationsView';
 import { openLink } from './ui';
 
 /** Outside text is quoted, so the agent reads it as information. */
@@ -18,7 +18,7 @@ export default function InboxView({
 }: {
   tota: Tota;
   onStarted: (id: string) => void;
-  onSettings: (tab: SettingsTab) => void;
+  onSettings: (source: InboxSource) => void;
 }) {
   const { inbox, workspace: ws, runs } = tota;
   const start = (req: Omit<StartRequest, 'workspace'>) =>
@@ -40,15 +40,6 @@ export default function InboxView({
           Refresh
         </button>
       </header>
-
-      {tota.config?.integrationMode === 'emulator' && (
-        <div className="notice quiet">
-          <div>Showing demo Slack and Linear data from the local emulator.</div>
-          <button className="btn" onClick={() => onSettings('slack')}>
-            Change
-          </button>
-        </div>
-      )}
 
       <Section title="Linear" feed={inbox?.linear} connect="Add a Linear API key to see open issues here." onConnect={() => onSettings('linear')} empty="No open issues.">
         {inbox?.linear.items.map((i) => {

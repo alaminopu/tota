@@ -106,6 +106,15 @@ pub fn command(bin: &str) -> Command {
     Command::new(bin)
 }
 
+/// The folder with pi's own modules, when it was installed with npm.
+pub fn pi_dist() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let script = pi_script();
+    #[cfg(not(windows))]
+    let script = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("pi")).find(|p| p.is_file()).and_then(|p| real_path(&p).ok());
+    script?.parent().filter(|d| d.join("index.js").is_file()).map(Path::to_path_buf)
+}
+
 #[cfg(windows)]
 fn pi_script() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
