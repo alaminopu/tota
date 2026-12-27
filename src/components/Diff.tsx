@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { highlight, languageOf, type Token } from '../lib/highlight';
 import { Tokens } from './Code';
@@ -89,7 +89,10 @@ const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: File
   const [shown, setShown] = useState(open);
   const [all, setAll] = useState(false);
   const visible = useMemo(() => (all ? rows : rows.slice(0, LIMIT)), [all, rows]);
-  const colors = useMemo(() => (shown ? colorRows(visible, languageOf(file.path)) : []), [shown, visible, file.path]);
+  // Kept once opened, so the rows stay colored while they fold away.
+  const seen = useRef(false);
+  if (shown) seen.current = true;
+  const colors = useMemo(() => (seen.current ? colorRows(visible, languageOf(file.path)) : []), [shown, visible, file.path]);
   const slash = file.path.lastIndexOf('/') + 1;
   return (
     <section className="diff-file">

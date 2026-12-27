@@ -140,7 +140,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'path') {
     return (
       <Shell icon={<FileWarning size={16} />} title={`Allow editing ${p.path}?`} sub="This matches your sensitive paths">
-        {p.preview && <pre className="gate-code"><Code text={String(p.preview)} language={languageOf(String(p.path))} /></pre>}
+        {p.preview && <pre className="gate-code"><Code text={String(p.preview)} language={p.tool === 'edit' ? 'json' : languageOf(String(p.path))} /></pre>}
         {noteField('If you decline, say why (optional)')}
         {buttons(
           'Allow once',
