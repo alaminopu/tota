@@ -97,6 +97,7 @@ pub struct Engine {
     seq: AtomicU64,
     io: Mutex<()>,
     pub slack_names: Mutex<HashMap<String, String>>,
+    pub(crate) desk: crate::desk::State,
 }
 
 enum Owner {
@@ -153,6 +154,7 @@ impl Engine {
             seq: AtomicU64::new(0),
             io: Mutex::new(()),
             slack_names: Default::default(),
+            desk: crate::desk::State::load(&paths),
             emit,
             paths,
         })
@@ -252,7 +254,7 @@ impl Engine {
         }
     }
 
-    fn emit(&self, event: &str, payload: Value) {
+    pub(crate) fn emit(&self, event: &str, payload: Value) {
         (self.emit)(event, payload);
     }
 
@@ -389,7 +391,7 @@ impl Engine {
         self.get_run(&id)
     }
 
-    fn check_can_run(&self) -> Result<(), String> {
+    pub(crate) fn check_can_run(&self) -> Result<(), String> {
         if self.paused() {
             return Err("Tota is paused. Resume it first.".into());
         }

@@ -34,6 +34,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 | `src-tauri/src/git.rs` | Worktrees, diffs, commits |
 | `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
 | `src-tauri/src/routines.rs`, `integrations.rs` | Triggers; Slack, Linear and GitHub |
+| `src-tauri/src/desk.rs` | The user's work from every service and project, and the tasks started for it |
 | `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |
 | `src/lib/useTota.ts` | UI state, mirrored from engine events |
 | `src/dev/` | Sample data, and the scripted agent behind the browser preview and the website's demo |
