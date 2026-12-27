@@ -4,7 +4,7 @@ import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { listed, plural, timeAgo } from '../lib/format';
-import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Item } from '../lib/inbox';
+import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Item, otherHost } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import type { PrPageOf } from './PullRequest';
@@ -24,8 +24,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const [showDismissed, setShowDismissed] = useState(false);
 
   const connected = SOURCES.filter((s) => inbox?.[s].configured);
-  // A project's code is in one place, so only that one is worth connecting.
-  const other: InboxSource = ws?.remoteUrl?.includes('gitlab') ? 'github' : 'gitlab';
+  const other = otherHost(ws?.remoteUrl);
   const missing = SOURCES.filter((s) => inbox && !inbox[s].configured && s !== other);
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);

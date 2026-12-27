@@ -80,31 +80,34 @@ async fn call(l: &SentryLogin, req: reqwest::RequestBuilder) -> Result<Value, St
 
 const MINE: &str = "is:unresolved assigned:[me, my_teams]";
 
-/// What waits for the user: assigned to them or their team, and in their own projects
-/// also urgent errors nobody has taken.
+/// Assigned to the user or their team.
 pub async fn mine(e: &Engine) -> Result<Vec<Issue>, String> {
-    let l = login(e)?;
-    let mine = async { search(&l, MINE, &[], 100).await };
-    let open = async {
-        match e.config().sentry_projects() {
-            Some(projects) => search(&l, "is:unresolved is:unassigned", &projects, 100).await,
-            None => Ok(vec![]),
-        }
-    };
-    let (mine, open) = tokio::join!(mine, open);
-    let mut out = mine?;
-    for i in open?.into_iter().filter(|i| i.priority == 2).take(20) {
-        if !out.iter().any(|o| o.id == i.id) {
-            out.push(i);
-        }
-    }
-    Ok(out)
+    search(&login(e)?, MINE, &[], 100).await
 }
 
-/// Every open error in the user's projects, or all there are, for the inbox and routines.
+/// Urgent errors in the user's own projects that nobody has taken.
+pub async fn urgent(e: &Engine) -> Result<Vec<Issue>, String> {
+    let Some(projects) = e.config().sentry_projects() else { return Ok(vec![]) };
+    let mut all = search(&login(e)?, "is:unresolved is:unassigned", &projects, 100).await?;
+    all.retain(|i| i.priority == 2);
+    all.truncate(20);
+    Ok(all)
+}
+
+/// Every open error, for the inbox and routines. Those of the user's projects come first,
+/// so that a busy project elsewhere can't crowd them out.
 pub async fn issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
     let l = login(e)?;
-    let all = search(&l, "is:unresolved", &e.config().sentry_projects().unwrap_or_default(), 100).await?;
+    let own = e.config().sentry_projects().unwrap_or_default();
+    let any = search(&l, "is:unresolved", &[], 100);
+    if own.is_empty() {
+        let all = any.await?;
+        return Ok((l.org, all));
+    }
+    let (own, any) = tokio::join!(search(&l, "is:unresolved", &own, 100), any);
+    let mut all = own?;
+    let known: std::collections::HashSet<String> = all.iter().map(|i| i.id.clone()).collect();
+    all.extend(any?.into_iter().filter(|i| !known.contains(&i.id)));
     Ok((l.org, all))
 }
 

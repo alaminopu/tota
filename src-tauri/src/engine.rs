@@ -382,7 +382,8 @@ impl Engine {
             proposals: vec![],
             report: None,
             include_uncommitted: req.include_uncommitted,
-            untrusted: req.untrusted,
+            // Anyone who uses the product can cause an error with words of their choosing.
+            untrusted: req.untrusted || req.source.as_ref().is_some_and(|s| s.kind == "sentry"),
             routine_id: req.routine_id,
             pr: req.onto.as_ref().and(req.source.as_ref()).map(|s| PullRequest {
                 url: s.url.clone(),
@@ -1576,10 +1577,8 @@ impl Engine {
         }
         let allowed = self.config().workspaces.get(&r.workspace).is_some_and(|w| w.auto_merge);
         let approved = matches!(pr.review.as_str(), "" | "APPROVED");
-        // Anyone who uses the product can cause an error with words of their choosing, so a person reads what came of it.
-        let from_users = r.source.as_ref().is_some_and(|s| s.kind == "sentry");
         // The user opened that one, so the user merges it.
-        if allowed && approved && pr.checks == "pass" && !r.untrusted && !from_users && r.onto.is_none() {
+        if allowed && approved && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
             let Ok(_held) = self.reserve(id) else { return };
             match integrations::merge(self, pr, sha, repo).await {
                 Ok(()) => {

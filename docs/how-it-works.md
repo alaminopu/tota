@@ -43,7 +43,7 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 | Slack mentions | Looks into it and writes a reply, which you send | Sends the reply |
 | Your own pull requests: failed checks | Explains the failure and how to fix it | Fixes it and pushes to your pull request |
 | Your own pull requests: review comments | Makes the changes, which you push | Makes the changes and pushes them |
-| Errors in Sentry | Finds the cause and writes a plan, which you approve | Fixes it and opens a pull request, which you merge |
+| Errors in Sentry | Finds the cause and writes a plan, which you approve | Fixes it and opens a pull request, which you merge. It asks before each command |
 | Linear and Jira issues | Writes a plan, which you approve | Runs the issue on Autopilot |
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.

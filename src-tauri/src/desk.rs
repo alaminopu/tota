@@ -250,7 +250,7 @@ fn level(cfg: &Config, f: &Found) -> Level {
         "mention" => levels.mentions,
         "pr" => levels.own_prs,
         "issue" => levels.issues,
-        "error" => levels.errors,
+        "error" => levels.errors.unwrap_or_default(),
         _ => Level::Off,
     }
 }
@@ -359,8 +359,8 @@ fn projects(cfg: &Config) -> Vec<String> {
 /// Look at every service again, then start what the settings allow.
 pub async fn refresh(e: &Arc<Engine>) {
     let _one = e.desk.collecting.lock().await;
-    let (mut batches, linear, jira, sentry, slack) = tokio::join!(pulls(e), linear(e), jira(e), sentry(e), slack(e));
-    batches.extend([linear, jira, sentry, slack]);
+    let (mut batches, linear, jira, [taken, free], slack) = tokio::join!(pulls(e), linear(e), jira(e), sentry(e), slack(e));
+    batches.extend([linear, jira, taken, free, slack]);
     let runs = e.list_runs();
     if let Err(why) = change(e, |s| s.take(batches, &runs)) {
         eprintln!("tota: {why}");
@@ -483,12 +483,17 @@ async fn jira(e: &Engine) -> Batch {
     Batch { source: "jira", place: "jira".into(), result }
 }
 
-async fn sentry(e: &Engine) -> Batch {
-    let result = match crate::sentry::connected(e) {
-        true => crate::sentry::mine(e).await.map(|all| all.into_iter().map(|i| from_issue(i, "sentry")).collect()),
-        false => Ok(vec![]),
+/// The errors that are someone's, and the urgent ones that are nobody's. When one of
+/// the two can't be read, the other still counts.
+async fn sentry(e: &Engine) -> [Batch; 2] {
+    let (taken, free) = match crate::sentry::connected(e) {
+        true => tokio::join!(crate::sentry::mine(e), crate::sentry::urgent(e)),
+        false => (Ok(vec![]), Ok(vec![])),
     };
-    Batch { source: "sentry", place: "sentry".into(), result }
+    [("sentry", taken), ("sentry-free", free)].map(|(place, all)| {
+        let result = all.map(|all| all.into_iter().map(|i| Found { place: place.into(), ..from_issue(i, "sentry") }).collect());
+        Batch { source: "sentry", place: place.into(), result }
+    })
 }
 
 async fn slack(e: &Engine) -> Batch {

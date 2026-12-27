@@ -72,7 +72,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             </button>
           </div>
         </Setting>
-        {own.levels && <Levels desk={own.levels} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
+        {own.levels && <Levels desk={{ ...general, ...own.levels }} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
         {tota.boot?.platform === 'macos' && (
           <Setting
             title="Run the code when reviewing"

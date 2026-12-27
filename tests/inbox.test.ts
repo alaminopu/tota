@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { collect, dismissItems, inboxOf, restoreItem, sortInbox } from '../src/lib/inbox';
+import { collect, dismissItems, inboxOf, restoreItem, sortInbox, otherHost } from '../src/lib/inbox';
 import type { Inbox, Run } from '../src/lib/types';
 
 const on = (items: unknown[]) => ({ configured: true, account: '', items });
@@ -69,4 +69,8 @@ test('a project shows its own work, and what has no project yet', () => {
   expect(here({ ENG: '/b', '#eng': '/a' }, '/b')).toEqual(['github', 'linear']);
   // Their project was removed.
   expect(here({ ENG: '', '#eng': '' }, '/a')).toEqual(['github']);
+});
+
+test('only the place the code can be in is offered', () => {
+  expect(['git@github.com:a/b.git', 'https://gitlab.com/a/b', 'git@gitlab.acme.dev:a/b.git', 'https://git.acme.dev/a/b', undefined].map(otherHost)).toEqual(['gitlab', 'github', 'github', null, 'gitlab']);
 });

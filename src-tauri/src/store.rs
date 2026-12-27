@@ -201,7 +201,9 @@ pub struct Onto {
 pub struct Levels {
     pub reviews: Level,
     pub issues: Level,
-    pub errors: Level,
+    /// None in settings from before there were errors: as everywhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<Level>,
     pub mentions: Level,
     pub own_prs: Level,
 }
@@ -231,8 +233,9 @@ impl Config {
 
     pub fn levels_for(&self, workspace: &str) -> Levels {
         let d = &self.desk;
-        let general = Levels { reviews: d.reviews, issues: d.issues, errors: d.errors, mentions: d.mentions, own_prs: d.own_prs };
-        self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general)
+        let general = Levels { reviews: d.reviews, issues: d.issues, errors: Some(d.errors), mentions: d.mentions, own_prs: d.own_prs };
+        let own = self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general);
+        Levels { errors: own.errors.or(general.errors), ..own }
     }
 
     /// The Linear team new issues go to: the project's own if it has just one.
@@ -939,6 +942,10 @@ mod tests {
         c.workspaces.insert("/a".into(), WorkspaceConfig { levels: Some(Levels { issues: Level::Do, ..Default::default() }), ..Default::default() });
         assert_eq!((c.levels_for("/a").issues, c.levels_for("/a").reviews), (Level::Do, Level::Off));
         assert_eq!((c.levels_for("/b").issues, c.levels_for("").reviews), (Level::Prepare, Level::Prepare));
+        c.desk.errors = Level::Do;
+        assert_eq!(c.levels_for("/a").errors, Some(Level::Do), "a choice from before there were errors says nothing about them");
+        c.workspaces.get_mut("/a").unwrap().levels.as_mut().unwrap().errors = Some(Level::Off);
+        assert_eq!(c.levels_for("/a").errors, Some(Level::Off));
         // Settings saved before projects had their own.
         let old: WorkspaceConfig = serde_json::from_str(r#"{"setupCommand":"x","autoMerge":true}"#).unwrap();
         assert!(old.levels.is_none() && old.auto_merge && old.model.is_empty());

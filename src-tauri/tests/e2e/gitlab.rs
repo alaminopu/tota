@@ -17,6 +17,8 @@ struct Fake {
     calls: Vec<(String, Value)>,
     drafts: Vec<(u64, Value)>,
     refuse: Option<&'static str>,
+    /// Someone pushes this right after the next change of title.
+    push_next: Option<String>,
 }
 
 static FAKE: Mutex<Option<Fake>> = Mutex::new(None);
@@ -58,6 +60,9 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
     if rest == "v4/projects/1/pipelines/70/jobs?per_page=100&scope[]=failed" || rest == "v4/projects/1/pipelines/70/jobs?per_page=100" {
         return ok(json!([{ "id": 71, "name": "lint", "status": "failed", "allow_failure": true }, { "id": 72, "name": "test", "status": "failed", "allow_failure": false, "web_url": "https://gitlab.com/j/72" }]));
     }
+    if rest.starts_with("v4/projects/1/pipelines/74/jobs") {
+        return ok(json!([]));
+    }
     if rest == "v4/projects/1/jobs/72/trace" {
         return Some((200, "text/plain", "\x1b[31massertion failed\x1b[0m: left == right".into()));
     }
@@ -89,6 +94,9 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
         }
         ("PUT", "merge_requests/10") => {
             f.opened.as_mut().unwrap()["title"] = body["title"].clone();
+            if let Some(sha) = f.push_next.take() {
+                f.opened_sha = sha;
+            }
             ok(json!({}))
         }
         ("GET", "merge_requests/10") => {
@@ -215,12 +223,19 @@ async fn merge_requests_work_like_pull_requests() {
     let integrations::Checks::Failed(log) = integrations::failed_checks(e, &pr.url, &pushed, cwd).await.unwrap() else { panic!() };
     assert_eq!(log.trim(), "## test failed\nassertion failed: left == right");
     assert!(matches!(integrations::failed_checks(e, &pr.url, &"d".repeat(40), cwd).await.unwrap(), integrations::Checks::Moved));
-    fake(|f| f.pipeline["status"] = json!("success"));
+    fake(|f| f.pipeline = json!({ "id": 74, "project_id": 1, "status": "canceled", "sha": pushed }));
+    let integrations::Checks::Failed(log) = integrations::failed_checks(e, &pr.url, &pushed, cwd).await.unwrap() else { panic!() };
+    assert!(log.contains("canceled"), "{log}");
+    fake(|f| f.pipeline = json!({ "id": 70, "project_id": 1, "status": "success", "sha": pushed }));
     assert!(integrations::merge(e, &pr, &"d".repeat(40), cwd).await.unwrap_err().contains("another commit"));
     assert!(integrations::merge(e, &pr, &pushed, cwd).await.unwrap_err().contains("not approved"));
-    fake(|f| f.approved = true);
-    assert_eq!((status().await.review.as_str(), status().await.is_draft), ("APPROVED", false));
+    assert!(status().await.is_draft, "what could not be merged is a draft again");
+    fake(|f| (f.approved, f.push_next) = (true, Some("e".repeat(40))));
+    assert!(integrations::merge(e, &pr, &pushed, cwd).await.unwrap_err().contains("another commit"));
+    fake(|f| f.opened_sha = pushed.clone());
+    assert_eq!((status().await.review.as_str(), status().await.is_draft), ("APPROVED", true));
     integrations::merge(e, &pr, &pushed, cwd).await.unwrap();
     assert_eq!(sent("PUT merge_requests/10/merge"), [json!({ "sha": pushed })]);
-    assert_eq!(sent("PUT merge_requests/10")[0]["title"], "Add x");
+    let titles: Vec<_> = sent("PUT merge_requests/10").iter().map(|b| b["title"].as_str().unwrap().to_string()).collect();
+    assert_eq!(titles, ["Add x", "Draft: Add x", "Add x", "Draft: Add x", "Add x"]);
 }

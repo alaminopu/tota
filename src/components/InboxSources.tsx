@@ -449,6 +449,11 @@ export function SentrySource({ tota }: { tota: Tota }) {
 
 export function GitlabSource({ tota }: { tota: Tota }) {
   const [form, setForm] = useState({ host: 'gitlab.com', token: '' });
+  // A new token is for the same server, unless the user says otherwise.
+  const change = () => {
+    setForm({ host: tota.secrets.gitlabHost || 'gitlab.com', token: '' });
+    setChanging(true);
+  };
   const [busy, setBusy] = useState(false);
   const [changing, setChanging] = useState(false);
   const feed = tota.inbox?.gitlab;
@@ -468,7 +473,7 @@ export function GitlabSource({ tota }: { tota: Tota }) {
       <div className="panel">
         <Setting title="Status">
           <span className={feed?.error ? 'minus' : 'plus'}>{tota.inboxLoading ? 'Checking…' : feed?.error ?? `Connected${feed?.account ? ` as ${feed.account}` : ''}`}</span>
-          <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
+          <button className="btn" disabled={busy} onClick={change}>
             Change token
           </button>
           <button className="btn" disabled={busy} onClick={() => void save('')}>

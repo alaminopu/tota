@@ -138,7 +138,7 @@ export const LEVEL_NOTES: Record<keyof WorkLevels, Record<Level, string>> = {
   errors: {
     off: 'You start on errors yourself.',
     prepare: 'Finds the cause of each error and writes a plan. Nothing changes until you approve it.',
-    do: 'Fixes the cause and opens a pull request. It never merges it.',
+    do: 'Fixes the cause and opens a pull request. It asks before each command, and never merges.',
   },
   issues: {
     off: 'You start issues yourself.',

@@ -28,6 +28,12 @@ export const reviewRequest = (number: string, title: string, url: string): Omit<
   prompt: `Review pull request #${number}. Read its description and diff with pr_read. The checked-out branch may differ from the PR's, so trust the diff.`,
 });
 
+/** A project's code is in one place, so the other is not worth offering. A server of one's own can be either. */
+export function otherHost(remote?: string): 'github' | 'gitlab' | null {
+  if (!remote || /(^|[@/.])github\.com[:/]/i.test(remote)) return 'gitlab';
+  return /gitlab/i.test(remote) ? 'github' : null;
+}
+
 /** Everything waiting in the connected services, newest first. */
 export function collect(inbox: Inbox): Item[] {
   const issues = (['linear', 'jira', 'sentry'] as const).flatMap((kind) => inbox[kind].items.map((i) => ({ i, kind, name: { linear: 'Linear', jira: 'Jira', sentry: 'Sentry' }[kind] }))).map(({ i, kind, name }): Item => ({

@@ -206,7 +206,16 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
 async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<(), String> {
     let untrusted = ev.is_some();
     let (title, prompt, source) = match ev {
-        Some(ev) => (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source),
+        Some(mut ev) => {
+            if let Some(s) = ev.source.as_ref().filter(|s| s.kind == "sentry") {
+                ev.context += &match crate::sentry::latest(engine, &s.id).await {
+                    Ok(seen) => format!("\n\n{}", untrusted_block("the newest event", &crate::util::truncate(&seen, 30_000))),
+                    // The routine won't see this error again, so it goes on with what there is.
+                    Err(why) => format!("\n\nThe stack trace could not be read: {}", crate::util::truncate(&why, 300)),
+                };
+            }
+            (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source)
+        }
         None => (r.title.clone(), r.instruction.clone(), None),
     };
     engine
