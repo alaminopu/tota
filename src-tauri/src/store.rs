@@ -26,6 +26,8 @@ pub struct Config {
     pub sensitive_paths: Vec<String>,
     pub sandbox: bool,
     pub notifications: bool,
+    /// Inbox items the user put away, and when. Newer activity brings them back.
+    pub inbox_dismissed: BTreeMap<String, u64>,
 }
 
 impl Default for Config {
@@ -49,6 +51,7 @@ impl Default for Config {
                 .to_vec(),
             sandbox: true,
             notifications: true,
+            inbox_dismissed: BTreeMap::new(),
         }
     }
 }
