@@ -12,9 +12,10 @@ const runsOf = (day: Day, all: Run[]) => day.runs.flatMap((r) => all.find((x) =>
 export function pastBrief(day: Day | null, all: Run[]) {
   if (!day) return '\u00a0';
   const runs = runsOf(day, all);
-  if (runs.length === 0) return 'Nothing was worked on.';
   const prs = day.moments.filter((m) => m.action === 'open_pr').length;
-  return `${[plural(runs.length, 'task'), prs > 0 && `${plural(prs, 'pull request')} opened`, day.spentUsd > 0 && `${money(day.spentUsd)} spent`].filter(Boolean).join(', ')}.`;
+  const parts = [runs.length > 0 && plural(runs.length, 'task'), prs > 0 && `${plural(prs, 'pull request')} opened`, day.spentUsd > 0 && `${money(day.spentUsd)} spent`].filter(Boolean);
+  if (parts.length > 0) return `${parts.join(', ')}.`;
+  return day.moments.length > 0 ? 'What happened that day.' : 'Nothing was worked on.';
 }
 
 /** What a day looked like: its tasks, and the decisions and messages in the order they happened. */
