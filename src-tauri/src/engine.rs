@@ -899,8 +899,9 @@ impl Engine {
             let _ = child.kill().await;
         }
         self.pids.lock().unwrap().remove(id);
+        // pi can exit by itself and still leave a command it started running.
         #[cfg(windows)]
-        crate::job::release(pid);
+        crate::job::kill(pid);
         end
     }
 
