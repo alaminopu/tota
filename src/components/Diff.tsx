@@ -243,7 +243,7 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: File
   const at = new Set(visible.map((r) => r.newNo));
   const above = notes.filter((n) => !n.line || !at.has(n.line));
   const slash = file.path.lastIndexOf('/') + 1;
-  const last = visible.length === full.length && rows.some((r) => r.from) && file.status !== 'A';
+  const last = visible.length === full.length && rows.some((r) => r.from && r.from[1] > 0) && file.status !== 'A';
   const end = lines && Math.max(0, ...full.map((r) => r.newNo ?? 0)) >= lines.length;
   const unfoldAt = (hunk: number, hidden: number) => void reveal({ [hunk]: (more[hunk] ?? 0) + (hidden <= STEP * 1.5 ? hidden : STEP) });
 
