@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { aroundNow, brief, deskGroups, glance, greeting, itemState, listFor, moveDay, sortNeeds, span, weekOf } from '../src/lib/desk';
+import { aroundNow, brief, deskGroups, glance, greeting, itemState, KINDS, listFor, moveDay, sortNeeds, span, weekOf } from '../src/lib/desk';
 import { needsYou, statusText } from '../src/lib/format';
 import type { CalEvent, DeskItem, Proposal, Run } from '../src/lib/types';
 
@@ -86,9 +86,18 @@ test('Team shows pull requests by who wrote them, and All shows every one', () =
   const keys = (w: 'all' | 'mine' | 'team') => listFor(w, desk, []).flatMap((g) => g.items.map((i) => i.key));
   expect(keys('all')).toHaveLength(6);
   expect(keys('team')).toEqual(['review:1', 'pr:3', 'open:5']);
-  expect(keys('mine')).toEqual(['pr:3', 'issue:4']);
+  expect(keys('mine')).toEqual(['review:2', 'review:1', 'pr:3', 'issue:4']);
   // While a review of it is busy or has something to say, that is where it is shown.
   const review = (r: Partial<Run>) => [run({ source: { kind: 'github', id: '5', label: '', url: 'u5' } as Run['source'], ...r })];
   const has = (runs: Run[]) => listFor('team', desk, runs).some((g) => g.kind === 'open');
   expect([has(review({ status: 'running' })), has(review({ proposals: [ready('slack_reply')] })), has(review({}))]).toEqual([false, false, true]);
+});
+
+test('Mine leaves out only what is not yours: every kind of work shows, and reviews asked of a whole team do not', () => {
+  const kinds = KINDS.map((k) => item({ key: k.kind, kind: k.kind, source: { kind: 'github', id: k.kind, label: '' } as DeskItem['source'], url: k.kind }));
+  const theirs = { ...kinds[0], key: 'team review', viaTeam: true, at: 9 };
+  const list = (w: 'all' | 'mine') => listFor(w, { items: [theirs, ...kinds], open: [] }, []).flatMap((g) => g.items.map((i) => i.key));
+  expect(list('mine')).toEqual(KINDS.map((k) => k.kind));
+  // Someone who asked for you by name comes first.
+  expect(list('all').slice(0, 2)).toEqual(['review', 'team review']);
 });

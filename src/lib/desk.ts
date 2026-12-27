@@ -50,9 +50,9 @@ export const taskOf = (i: DeskItem, runs: Run[]) => runs.find((r) => r.id === i.
 
 export type Whose = 'all' | 'mine' | 'team';
 export type DeskGroup = { kind: DeskItem['kind']; name: string; items: DeskItem[] };
-/** The list for one choice. The team's is about pull requests only, from anyone in it, the user included. */
+/** The list for one choice. Reviews asked of you by name are yours, and those asked of a whole team are not. The team's is about pull requests only, from anyone in it, the user included. */
 export function listFor(whose: Whose, desk: Pick<Desk, 'items' | 'open'>, runs: Run[]): DeskGroup[] {
-  const fits = (i: DeskItem) => whose === 'all' || (whose === 'team' ? i.team : i.kind !== 'review');
+  const fits = (i: DeskItem) => whose === 'all' || (whose === 'team' ? i.team : !i.viaTeam);
   const open = whose === 'mine' ? [] : desk.open.filter((i) => fits(i) && isLeft(i, runs));
   return [...deskGroups(desk.items.filter(fits), runs), ...(open.length ? [{ kind: 'open' as const, name: 'Open pull requests', items: open }] : [])];
 }
@@ -76,7 +76,7 @@ function urgency(i: DeskItem) {
   // Linear counts from urgent (1) to low (4), and 0 is "none".
   if (i.kind === 'issue' || i.kind === 'error') return i.priority || FAR;
   if (i.kind === 'pr') return i.checks === 'fail' || i.comments || i.review === 'CHANGES_REQUESTED' ? 0 : i.review === 'APPROVED' ? 1 : i.isDraft ? 3 : 2;
-  return 0;
+  return i.viaTeam ? 1 : 0;
 }
 
 const PRIORITY = ['', 'Urgent', 'High', 'Medium', 'Low'];

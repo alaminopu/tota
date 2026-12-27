@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, GitPullRequestArrow, LoaderCircle, MessageSquareReply, SearchCheck, Telescope, User, Wrench, X } from 'lucide-react';
+import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, GitPullRequestArrow, LoaderCircle, MessageSquareReply, SearchCheck, Telescope, User, Users, Wrench, X } from 'lucide-react';
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -96,6 +96,7 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
           <Bit name={SERVICES[i.source.kind as keyof typeof SERVICES] ?? i.source.kind}>{i.source.label}</Bit>
           {showRepo && i.workspace && <ProjectBit path={i.workspace} />}
           {i.kind !== 'pr' && i.who && <Bit icon={User} name="From">{i.who}</Bit>}
+          {i.viaTeam && <Bit icon={Users} name="Asked of">your team</Bit>}
           {(i.kind === 'issue' || i.kind === 'error') && i.state && <Bit icon={CircleDashed} name="State">{i.state}</Bit>}
           <Lines add={i.additions} del={i.deletions} />
           <Bit icon={Clock} name={fullTime(i.at)}>{agoShort(i.at)}</Bit>
