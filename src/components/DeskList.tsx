@@ -10,6 +10,7 @@ import { homeOf } from '../lib/projects';
 import { ProjectPicker } from './Automation';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
+import { useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
@@ -22,10 +23,20 @@ type OnPr = (pr: PrPageOf) => void;
 /** The user's own work in every tool, across all projects. */
 export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; desk: Desk; onOpen: (id: string) => void; onPr: OnPr }) {
   const [all, setAll] = useState<string[]>([]);
-  const groups = deskGroups(desk.items, tota.runs);
+  const found = deskGroups(desk.items, tota.runs);
+  // What others wait for is the team's. The rest is the user's own.
+  const [whose, setWhose] = useWhose('desk');
+  const groups = found.filter((g) => whose === 'all' || (g.kind === 'review') === (whose === 'team'));
   const many = new Set(desk.items.map((i) => i.workspace)).size > 1;
   return (
     <>
+      {found.length > 0 && (
+        <div className="desk-bar">
+          <h2>To do</h2>
+          <WhosePicker label="Whose work" value={whose} onChange={setWhose} />
+        </div>
+      )}
+      {found.length > 0 && groups.length === 0 && <div className="line dim">{whose === 'team' ? 'No teammate waits for your review.' : 'Nothing of your own to do.'}</div>}
       {groups.map((g) => {
         const Icon = ICONS[g.kind];
         const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);

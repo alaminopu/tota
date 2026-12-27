@@ -296,6 +296,15 @@ impl Engine {
         }
     }
 
+    /// Put finished tasks out of sight, or back.
+    pub fn archive(&self, ids: &[String], on: bool) {
+        for id in ids {
+            if self.get_run(id).is_ok_and(|r| r.archived != on) {
+                self.update(id, |r| r.archived = on);
+            }
+        }
+    }
+
     /// Change a run, save it, and tell the UI. `None` if it was deleted.
     pub(crate) fn update<T>(&self, id: &str, f: impl FnOnce(&mut Run) -> T) -> Option<T> {
         // Taken first so that saves reach the disk in the order they happened.
@@ -303,10 +312,11 @@ impl Engine {
         let (out, summary, full) = {
             let mut runs = self.runs.lock().unwrap();
             let r = runs.get_mut(id)?;
-            let (before, seen, at) = (r.status, r.seen, r.updated_at);
+            let (before, seen, archived, at) = (r.status, r.seen, r.archived, r.updated_at);
             let out = f(r);
-            // Looking at a task is not activity, and a new failure is news again.
-            r.updated_at = if r.seen && !seen { at } else { now_ms() };
+            // Looking at a task or putting it away is not activity, and a new failure is news again.
+            r.updated_at = if (r.seen && !seen) || r.archived != archived { at } else { now_ms() };
+            r.archived &= !r.active();
             r.seen &= r.status == Status::Error && before == Status::Error;
             (out, r.summary(), r.clone())
         };
@@ -405,6 +415,7 @@ impl Engine {
             applied_tree: None,
             seen: false,
             published_sha: None,
+            archived: false,
             unsent: vec![prompt.clone()],
             cost_usd: 0.0,
             steps: 0,

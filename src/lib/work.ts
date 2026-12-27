@@ -10,10 +10,10 @@ export function useWork(tota: Tota, project?: string) {
   // A failure keeps its place until you leave, so nothing jumps once you have seen it.
   const kept = useRef(new Set<string>()).current;
   runs.forEach((r) => r.status === 'error' && !r.seen && kept.add(r.id));
-  const needs = sortNeeds(runs.filter((r) => needsYou(r) || (r.status === 'error' && kept.has(r.id))));
+  const needs = sortNeeds(runs.filter((r) => needsYou(r) || (!r.archived && r.status === 'error' && kept.has(r.id))));
   const working = runs.filter((r) => isActive(r.status) && r.status !== 'waiting');
   const onDesk = new Set(desk ? deskGroups(desk.items, tota.runs).flatMap((g) => g.items.map((i) => taskOf(i, tota.runs)?.id)) : []);
-  const rest = runs.filter((r) => !needs.includes(r) && !onDesk.has(r.id) && !isActive(r.status));
+  const rest = runs.filter((r) => !r.archived && !needs.includes(r) && !onDesk.has(r.id) && !isActive(r.status));
   const today = dayKey(Date.now());
   return { runs, desk, needs, working, rest, finished: rest.filter((r) => dayKey(r.updatedAt) === today) };
 }

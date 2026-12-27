@@ -867,3 +867,17 @@ button.feed-title:hover { color: var(--accent-ink); }
   .how-to .setting:has(.field) { flex-direction: column; align-items: stretch; gap: 8px; }
   .how-to .setting:has(.field) .setting-text { flex: none; }
 }
+
+/* ---- task lists ---- */
+.run-line { position: relative; }
+.run-line .run-row { padding-right: 46px; }
+.run-line > .menu-wrap { position: absolute; right: -2px; top: 50%; margin-top: -16px; }
+.run-line > .menu-wrap > .btn { opacity: 0.6; box-shadow: none; background: none; color: var(--ink-3); transition: opacity 0.15s; }
+.run-line:hover > .menu-wrap > .btn, .run-line > .menu-wrap > .btn:focus-visible, .run-line > .menu-wrap > .btn[aria-expanded='true'] { opacity: 1; }
+.run-line > .menu-wrap > .btn:hover { background: var(--hover); color: var(--ink); }
+.task-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.task-bar .chips { margin-bottom: 12px; }
+.head-tools { display: flex; align-items: center; gap: 14px; }
+.desk-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.desk-bar h2 { margin: 0; }
+.whose button { white-space: nowrap; }

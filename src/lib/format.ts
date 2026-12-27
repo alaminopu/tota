@@ -19,7 +19,8 @@ export const modeName: Record<Mode, string> = { code: 'Code', review: 'Review', 
 
 export const isActive = (s: Status) => s === 'queued' || s === 'running' || s === 'waiting';
 /** Decisions count until they are made. A failure is only news, so it counts until it is seen. */
-export const needsYou = (r: Run) => r.status === 'waiting' || r.status === 'review' || (r.status === 'error' && !r.seen) || (!isActive(r.status) && !!waitingToSend(r));
+export const needsYou = (r: Run) => !r.archived && wants(r);
+const wants = (r: Run) => r.status === 'waiting' || r.status === 'review' || (r.status === 'error' && !r.seen) || (!isActive(r.status) && !!waitingToSend(r));
 const waitingToSend = (r: Run) => r.proposals?.find((p) => p.state === 'ready');
 const READY: Record<string, string> = { slack_reply: 'Reply ready', linear_comment: 'Comment ready', jira_comment: 'Comment ready', sentry_comment: 'Comment ready', pr_review: 'Review ready' };
 
