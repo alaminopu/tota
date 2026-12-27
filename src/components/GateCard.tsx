@@ -3,6 +3,8 @@ import { CircleHelp, ClipboardList, FileWarning, Gauge, Plug, Terminal } from 'l
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { languageOf } from '../lib/highlight';
+import { Code } from './Code';
 import Logo from './Logo';
 import { Md } from './ui';
 
@@ -103,7 +105,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'command') {
     return (
       <Shell icon={<Terminal size={16} />} title="Allow this command?" sub={String(p.reason ?? '')}>
-        <pre className="gate-code">{String(p.command ?? '')}</pre>
+        <pre className="gate-code"><Code text={String(p.command ?? '')} language="bash" /></pre>
         {noteField('If you decline, say why (optional)')}
         {buttons(
           'Allow once',
@@ -120,7 +122,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
     const preset = tota.integrations.find((s) => s.name === p.server)?.preset;
     return (
       <Shell icon={preset ? <Logo id={preset} name={String(p.server)} size={22} /> : <Plug size={16} />} title={`Allow ${p.tool} in ${p.server}?`} sub={String(p.reason ?? '')}>
-        <pre className="gate-code">{JSON.stringify(p.arguments ?? {}, null, 2)}</pre>
+        <pre className="gate-code"><Code text={JSON.stringify(p.arguments ?? {}, null, 2)} language="json" /></pre>
         {noteField('If you decline, say why (optional)')}
         {buttons(
           'Allow once',
@@ -138,7 +140,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'path') {
     return (
       <Shell icon={<FileWarning size={16} />} title={`Allow editing ${p.path}?`} sub="This matches your sensitive paths">
-        {p.preview && <pre className="gate-code">{String(p.preview)}</pre>}
+        {p.preview && <pre className="gate-code"><Code text={String(p.preview)} language={languageOf(String(p.path))} /></pre>}
         {noteField('If you decline, say why (optional)')}
         {buttons(
           'Allow once',

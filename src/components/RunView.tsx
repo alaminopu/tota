@@ -7,6 +7,8 @@ import type { Tota } from '../lib/useTota';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, isActive, modeName, money, plural } from '../lib/format';
+import { languageOf } from '../lib/highlight';
+import { Code } from './Code';
 import Diff from './Diff';
 import GateCard from './GateCard';
 import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
@@ -309,7 +311,8 @@ function Tools({ tools, live }: { tools: Message[]; live: boolean }) {
 
 const Tool = React.memo(function Tool({ t }: { t: Message }) {
   const [open, setOpen] = useState(false);
-  const canOpen = !!t.output || t.text.includes('\n') || t.text.length > 90;
+  const long = t.text.includes('\n') || t.text.length > 90;
+  const canOpen = !!t.output || long;
   return (
     <div className="tool">
       <button className="tool-line" disabled={!canOpen} aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -320,7 +323,11 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
         <span className="tool-arg">{t.text.split('\n')[0]}</span>
       </button>
       <Reveal open={open}>
-        <pre className="tool-out">{[t.text.includes('\n') || t.text.length > 90 ? t.text : '', t.output].filter(Boolean).join('\n\n')}</pre>
+        <pre className="tool-out">
+          {long && <Code text={t.text} language={t.tool === 'bash' || t.tool === 'setup' ? 'bash' : undefined} />}
+          {long && t.output && '\n\n'}
+          {t.output && <Code text={t.output} language={t.tool === 'read' ? languageOf(t.text) : undefined} />}
+        </pre>
       </Reveal>
     </div>
   );

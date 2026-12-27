@@ -394,6 +394,14 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .md th, .md td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .md blockquote { padding-left: 12px; border-left: 2px solid var(--line-2); color: var(--ink-2); }
 
+/* ---- code colors ---- */
+:is(.hljs-keyword, .hljs-operator, .hljs-literal, .hljs-selector-tag, .hljs-meta) { color: var(--violet); }
+:is(.hljs-string, .hljs-regexp, .hljs-link, .hljs-addition) { color: var(--sage); }
+:is(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-class, .hljs-selector-id) { color: var(--accent-ink); }
+:is(.hljs-number, .hljs-attr, .hljs-attribute, .hljs-symbol, .hljs-variable, .hljs-template-variable) { color: var(--amber); }
+:is(.hljs-type, .hljs-built_in, .hljs-deletion) { color: var(--coral); }
+:is(.hljs-comment, .hljs-quote) { color: var(--ink-3); font-style: italic; }
+
 /* ---- changes ---- */
 .warn { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 10px; border-radius: 8px; background: var(--amber-bg); color: var(--amber); overflow-wrap: anywhere; }
 .evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 32px; padding: 6px 0 22px; }
