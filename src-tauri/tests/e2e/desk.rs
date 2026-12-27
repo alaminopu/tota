@@ -830,12 +830,16 @@ async fn reviews_run_code_only_where_that_is_allowed() {
         let id = desk::start(&d.t.engine, &format!("review:{url}")).await.unwrap().id;
         let r = d.t.engine.get_run(&id).unwrap();
         d.t.done(&id).await;
-        (r.tries, r.messages[0].text.contains("is checked out here"))
+        r.tries
     };
-    assert_eq!(start(&own).await, (None, false));
+    assert_eq!(start(&own).await, None);
     d.set(|c| c.workspaces.entry(ws).or_default().run_reviews = true);
-    assert_eq!(start(&own).await, (Some(head), true));
-    assert_eq!(start(&fork).await, (None, false));
+    // A commit that lands meanwhile was not run, so it is not what this review is about.
+    github(&d.t.repo, "pr-view", pr(&own, "newer", "", T2));
+    assert_eq!(start(&own).await, Some(head.clone()));
+    let r = d.runs().into_iter().find(|r| r.tries.is_some()).unwrap();
+    assert_eq!(r.reviewed_sha, Some(head));
+    assert_eq!(start(&fork).await, None);
     d.set(|c| c.sandbox = false);
-    assert_eq!(start(&own).await, (None, false));
+    assert_eq!(start(&own).await, None);
 }

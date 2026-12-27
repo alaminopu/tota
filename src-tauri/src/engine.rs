@@ -653,6 +653,11 @@ impl Engine {
 
     /// Remember which commit of the pull request this review is about.
     async fn note_commit(&self, r: &Run) {
+        if let Some(sha) = &r.tries {
+            // It ran this one, even if it reads the changes of a newer one. That gets its own review.
+            self.update(&r.id, |r| r.reviewed_sha = Some(sha.clone()));
+            return;
+        }
         if let Some(s) = r.source.as_ref().filter(|s| s.kind == "github" && r.mode == "review")
             && let Some(sha) = crate::integrations::pr_head(&s.url, Path::new(&r.workspace)).await
         {
@@ -720,6 +725,7 @@ impl Engine {
             Err(why) => {
                 self.say(&r.id, "info", format!("This review only reads the code. It could not get a copy to run: {why}"));
                 self.update(&r.id, |r| r.tries = None);
+                self.note_commit(&self.get_run(&r.id)?).await;
                 return Ok(None);
             }
         }
@@ -2029,6 +2035,9 @@ Report only real problems.\n";
             } else {
                 "It is read-only.\n"
             };
+            if r.source.as_ref().is_some_and(|s| s.kind == "github") {
+                p += "The branch that is checked out here may differ from the pull request's, so trust the diff.\n";
+            }
         }
         (_, true) => p += "Answer the user's question directly, citing file paths. Change files only when the user asks for a change.\n",
         (_, false) => p += "This is a read-only investigation. Answer the question directly, citing file paths.\n",

@@ -732,7 +732,7 @@ async fn request(f: &Found, level: Level, workspace: String, cfg: &Config) -> Re
     let runs = cfg.workspaces.get(&workspace).is_some_and(|w| w.run_reviews) && crate::tryout::possible(cfg) && !f.fork && !f.head.is_empty();
     let act = level == Level::Do;
     Ok(Some(match f.item.kind.as_str() {
-        "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f, runs), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
+        "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
         "mention" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
         "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
         _ if f.item.checks != "fail" => return Ok(None),
@@ -782,17 +782,12 @@ fn one_line(s: &str) -> String {
 /// For tasks that only read. Their use of connected services needs the user's OK.
 const ALONE: &str = "Nobody is watching, so don't ask questions: decide, and say what you assumed. Work from the code, and use a connected service only if you can't answer without it.";
 
-fn review_prompt(f: &Found, runs: bool) -> String {
+fn review_prompt(f: &Found) -> String {
     let n = &f.item.source.id;
-    let here = if runs {
-        "Its newest commit is checked out here. Run it: that proves or rules out what reading only suggests."
-    } else {
-        "The checked-out branch may differ from the pull request's, so trust the diff."
-    };
     format!(
         "Review pull request #{n} for the user, who was asked to review it. They decide from your report, so it has to be right and quick to read.
 
-1. Read the description, the diff and the checks with pr_read. {here}
+1. Read the description, the diff and the checks with pr_read.
 2. Read the code around each change: callers, edge cases, error handling, security, and whether tests cover the new behavior.
 3. Keep only problems you confirmed in the code. For each, give the file and line, what goes wrong and when, and a fix. Leave out taste and formatting. If it is sound, say so.
 
