@@ -1,20 +1,24 @@
 import React, { useRef, useState } from 'react';
-import { AtSign, Bug, CircleDot, ExternalLink, GitPullRequest, SearchCheck, X } from 'lucide-react';
+import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, LoaderCircle, MessageSquareReply, SearchCheck, Telescope, User, Wrench, X } from 'lucide-react';
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { deskGroups, itemState, KINDS, taskOf } from '../lib/desk';
-import { baseName, isActive, timeAgo } from '../lib/format';
+import { deskGroups, KINDS, taskOf } from '../lib/desk';
+import { agoShort, fullTime, isActive } from '../lib/format';
 import { reviewRequest } from '../lib/inbox';
 import { homeOf } from '../lib/projects';
 import { ProjectPicker } from './Automation';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
+import { Act, Bit, Bits, Head, ItemMark, Lines, ProjectBit } from './marks';
 import { useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
 const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot, error: Bug };
+const TONES = { review: 'sage', mention: 'violet', pr: 'blue', issue: 'amber', error: 'coral' } as const;
+/** What handing it over does. */
+const GO = { review: SearchCheck, mention: Telescope, pr: Wrench, issue: ClipboardList, error: Wrench };
 const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', sentry: 'Sentry', slack: 'Slack' };
 const FEW = 5;
 
@@ -38,15 +42,10 @@ export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; des
       )}
       {found.length > 0 && groups.length === 0 && <div className="line dim">{whose === 'team' ? 'No teammate waits for your review.' : 'Nothing of your own to do.'}</div>}
       {groups.map((g) => {
-        const Icon = ICONS[g.kind];
         const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);
         return (
           <div className="group desk-group" key={g.kind}>
-            <h2>
-              <Icon size={14} className={`desk-${g.kind}`} />
-              {g.name}
-              <span className="dim">{g.items.length}</span>
-            </h2>
+            <Head icon={ICONS[g.kind]} tone={TONES[g.kind]} count={g.items.length}>{g.name}</Head>
             {shown.map((i) => (
               <DeskRow key={i.key} item={i} tota={tota} onOpen={onOpen} onPr={onPr} showRepo={many} />
             ))}
@@ -71,17 +70,7 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
   const [busy, setBusy] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const run = taskOf(i, tota.runs);
-  const state = itemState(i);
   const homeless = !i.workspace && tota.config!.recentWorkspaces.length > 0;
-  const meta = [
-    i.source.label,
-    showRepo && i.workspace && baseName(i.workspace),
-    i.kind !== 'pr' && i.who,
-    (i.kind === 'issue' || i.kind === 'error') && i.state,
-    i.additions + i.deletions > 0 && `+${i.additions} −${i.deletions}`,
-    timeAgo(i.at),
-  ].filter(Boolean);
-
   // Pull requests can be read here. Everything else opens where it lives.
   const here = !run && i.workspace && isPr(i.url);
   const open = () => {
@@ -103,14 +92,19 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
           {i.title}
           {!run && !here && i.url && <ExternalLink size={12} className="desk-out" />}
         </span>
-        <span className="run-meta">{meta.join(' · ')}</span>
+        <Bits className="run-meta">
+          <Bit name={SERVICES[i.source.kind as keyof typeof SERVICES] ?? i.source.kind}>{i.source.label}</Bit>
+          {showRepo && i.workspace && <ProjectBit path={i.workspace} />}
+          {i.kind !== 'pr' && i.who && <Bit icon={User} name="From">{i.who}</Bit>}
+          {(i.kind === 'issue' || i.kind === 'error') && i.state && <Bit icon={CircleDashed} name="State">{i.state}</Bit>}
+          <Lines add={i.additions} del={i.deletions} />
+          <Bit icon={Clock} name={fullTime(i.at)}>{agoShort(i.at)}</Bit>
+        </Bits>
         {i.held && !run && !homeless && <span className="desk-held">{i.held}</span>}
       </button>
-      {state && (!run || i.kind === 'pr') && <span className={`tag ${state.tone}`}><span>{state.text}</span></span>}
+      {(!run || i.kind === 'pr') && <ItemMark item={i} />}
       {!!i.comments && i.checks !== 'fail' && i.workspace && !(run && isActive(run.status)) ? (
-        <button className="btn" disabled={busy} onClick={() => void start()}>
-          {busy ? 'Starting…' : 'Answer'}
-        </button>
+        <Act icon={busy ? LoaderCircle : MessageSquareReply} spin={busy} name={busy ? 'Starting…' : 'Answer the comments'} tone="violet" disabled={busy} onClick={() => void start()} />
       ) : run && i.kind === 'pr' && run.id !== i.runId ? null : run ? (
         <button onClick={() => onOpen(run.id)}>
           <StatusTag run={run} />
@@ -118,9 +112,7 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
       ) : homeless ? (
         <ProjectPicker tota={tota} home={homeOf(tota.config!.desk.projects, i.source.kind, i.source.label)} label={`Project for ${i.source.label}`} />
       ) : (i.kind !== 'pr' || i.checks === 'fail') && (
-        <button className="btn" disabled={busy} onClick={() => void start()}>
-          {busy ? 'Starting…' : KINDS.find((k) => k.kind === i.kind)!.action}
-        </button>
+        <Act icon={busy ? LoaderCircle : GO[i.kind]} spin={busy} name={busy ? 'Starting…' : KINDS.find((k) => k.kind === i.kind)!.action} tone={TONES[i.kind]} disabled={busy} onClick={() => void start()} />
       )}
       <button
         className="desk-away"

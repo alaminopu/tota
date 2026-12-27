@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarDays, MapPin, Video } from 'lucide-react';
+import { CalendarDays, MapPin, Plus, Video } from 'lucide-react';
 import type { CalEvent } from '../lib/types';
 import { aroundNow, clock, span } from '../lib/desk';
+import { Head } from './marks';
 import { openLink } from './ui';
 
 /** Re-renders every half minute, for anything that shows the time. */
@@ -35,13 +36,14 @@ export default function Schedule({
   const free = live && !current && next ? `Free for ${span(next.start - now)}` : live && !current && !next && timed.length > 0 ? 'Free for the rest of the day' : '';
   return (
     <aside className="schedule" aria-label="Calendar">
-      <h2>Calendar</h2>
+      <Head icon={CalendarDays} tone="coral">Calendar</Head>
       {!connected ? (
         <div className="schedule-empty">
           <CalendarDays size={18} />
           <p>See your meetings next to your work.</p>
           <button className="btn small" onClick={onConnect}>
-            Connect a calendar
+            <Plus size={12} />
+            Connect
           </button>
         </div>
       ) : (

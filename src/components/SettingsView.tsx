@@ -1,20 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Layers, Monitor, Moon, Palette, Repeat, ScrollText, ShieldCheck, Sun, Zap, type LucideIcon } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { money } from '../lib/format';
 import { setTheme, theme, type Theme } from '../lib/theme';
 import AgentTab from './AgentTab';
 import AutomationTab from './Automation';
+import { Head, type Tone } from './marks';
 import { Rules } from './ProjectSettings';
 import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
 
 export type SettingsTab = 'agent' | 'automation' | 'rules' | 'limits' | 'appearance';
-const TABS: [SettingsTab, string][] = [
-  ['agent', 'Agent'],
-  ['automation', 'Automation'],
-  ['rules', 'Rules'],
-  ['limits', 'Limits'],
-  ['appearance', 'Appearance'],
+const TABS: [SettingsTab, string, LucideIcon, Tone][] = [
+  ['agent', 'Agent', Bot, 'blue'],
+  ['automation', 'Automation', Zap, 'violet'],
+  ['rules', 'Rules', ScrollText, 'sage'],
+  ['limits', 'Limits', ShieldCheck, 'coral'],
+  ['appearance', 'Appearance', Palette, 'amber'],
 ];
 
 export default function SettingsView({ tota, tab, onTab, onProject }: { tota: Tota; tab: SettingsTab; onTab: (t: SettingsTab) => void; onProject: (path: string) => void }) {
@@ -25,8 +26,9 @@ export default function SettingsView({ tota, tab, onTab, onProject }: { tota: To
         <h1>Settings</h1>
       </header>
       <div className="tabs" role="tablist" ref={tabs}>
-        {TABS.map(([id, name]) => (
+        {TABS.map(([id, name, Icon, tone]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
+            <Icon size={14} className={`ink-${tone || 'plain'}`} />
             {name}
           </button>
         ))}
@@ -51,7 +53,7 @@ function AppearanceTab() {
   const marker = useMarker<HTMLDivElement>();
   return (
     <div className="panel">
-      <Setting title="Theme" help="System follows your computer, also when it changes during the day.">
+      <Setting icon={Palette} tone="amber" title="Theme">
         <div className="segmented themes" role="radiogroup" aria-label="Theme" ref={marker} onKeyDown={radioKeys}>
           {THEMES.map((t) => (
             <button
@@ -75,7 +77,7 @@ function AppearanceTab() {
 function RulesTab({ tota }: { tota: Tota }) {
   return (
     <>
-      <p className="tab-note">Every task in every project follows these. A project can have more of its own, in its settings.</p>
+      <p className="tab-note">Every task in every project follows these.</p>
       <Rules tota={tota} />
     </>
   );
@@ -99,39 +101,42 @@ function LimitsTab({ tota }: { tota: Tota }) {
   return (
     <>
       <div className="panel">
-        <Setting title="Daily spending limit (USD)" help={`${money(tota.spentToday)} spent today. Based on pi’s cost estimates. 0 means no limit.`}>
+        <Setting icon={Coins} tone="amber" title="Dollars per day" help={`${money(tota.spentToday)} spent today`} more="Based on pi’s cost estimates. 0 means no limit.">
           {number('dailyCapUsd', 'Daily limit', 0)}
         </Setting>
-        <Setting title="Steps before checking in" help="A task asks you before taking more steps than this.">
+        <Setting icon={Footprints} tone="blue" title="Steps before asking you">
           {number('maxStepsPerRun', 'Steps', 1)}
         </Setting>
-        <Setting title="Tasks at the same time" help="Others wait in a queue.">
+        <Setting icon={Layers} tone="violet" title="Tasks at the same time" help="Others wait their turn">
           {number('maxConcurrent', 'Tasks at the same time', 1)}
         </Setting>
-        <Setting title="Routine tasks per day">{number('maxRoutineRunsPerDay', 'Routine tasks per day', 0)}</Setting>
+        <Setting icon={Repeat} tone="sage" title="Routine tasks per day">{number('maxRoutineRunsPerDay', 'Routine tasks per day', 0)}</Setting>
       </div>
-      <h2>Safety</h2>
+      <Head icon={ShieldCheck} tone="coral">Safety</Head>
       <div className="panel">
-        <Setting title="Ask before editing sensitive files" help="Tasks ask before changing a file that matches one of these patterns, one per line. Matches are also flagged in review.">
+        <Setting icon={FileWarning} tone="coral" title="Ask before editing sensitive files" help="One pattern per line" more="Tasks ask before changing a file that matches one of these. Matches are also flagged in review.">
           <Toggle on={c.planGateSensitive} label="Ask before editing sensitive files" onChange={(v) => void tota.updateConfig({ planGateSensitive: v })} />
         </Setting>
         <Patterns value={c.sensitivePaths} onSave={(sensitivePaths) => void tota.updateConfig({ sensitivePaths })} />
         {tota.boot?.platform === 'macos' ? (
           <Setting
+            icon={Box}
+            tone="sage"
             title="Sandbox"
-            help="Commands can write only to the task’s copy of the project, temp folders and package caches, and can’t read your keychain, model keys or other stored credentials. They can still use the network. Turn off only if a build tool needs more access."
+            help="Commands write only to the task’s copy"
+            more="Commands can write only to the task’s copy of the project, temp folders and package caches, and can’t read your keychain, model keys or other stored credentials. They can still use the network. Turn off only if a build tool needs more access."
           >
             <Toggle on={c.sandbox} label="Sandbox" onChange={(v) => void tota.updateConfig({ sandbox: v })} />
           </Setting>
         ) : (
-          <Setting title="Sandbox" help="Only available on macOS. Here, a task’s commands run with your own permissions and can read your credentials.">
+          <Setting icon={Box} tone="coral" title="Sandbox" help="Only available on macOS. Here, a task’s commands run with your own permissions and can read your credentials.">
             <span className="tag">Not available</span>
           </Setting>
         )}
       </div>
-      <h2>Notifications</h2>
+      <Head icon={Bell} tone="amber">Notifications</Head>
       <div className="panel">
-        <Setting title="Notify me when a task finishes or needs me">
+        <Setting icon={BellRing} tone="amber" title="When a task finishes or needs me">
           <Toggle on={c.notifications} label="Notifications" onChange={(v) => void tota.updateConfig({ notifications: v })} />
         </Setting>
       </div>

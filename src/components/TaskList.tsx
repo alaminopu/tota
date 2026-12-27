@@ -5,10 +5,13 @@ import { api } from '../lib/api';
 import { plural } from '../lib/format';
 import { settled, shelves, type Shelf } from '../lib/tasks';
 import { RunRow } from './Today';
-import { Archive, ArchiveRestore, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, CircleCheck, CircleStop, CircleX, Layers, Rocket, Trash2, type LucideIcon } from 'lucide-react';
+import type { Tone } from './marks';
 import { Empty, Menu, type MenuItem } from './ui';
 
-const NAMES: [Shelf, string][] = [['all', 'All'], ['open', 'Open'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['archived', 'Archived']];
+const NAMES: [Shelf, string, LucideIcon, Tone][] = [
+  ['all', 'All', Layers, ''], ['open', 'Open', Rocket, 'blue'], ['done', 'Done', CircleCheck, 'sage'], ['failed', 'Failed', CircleX, 'coral'], ['stopped', 'Stopped', CircleStop, 'amber'], ['archived', 'Archived', Archive, 'violet'],
+];
 const PAGE = 100;
 
 /** Every task in a list, by how it ended, with the means to clear it out. */
@@ -43,9 +46,10 @@ export default function TaskList({ tota, runs, query, onOpen, showRepo }: { tota
     <>
       <div className="task-bar">
         <div className="chips" role="group" aria-label="Show">
-          {NAMES.filter(([id]) => id === 'all' || all[id].length > 0).map(([id, name]) => (
-            <button key={id} aria-pressed={shelf === id} onClick={() => { setPicked(id); setLimit(PAGE); }}>
-              {name} <span>{all[id].length}</span>
+          {NAMES.filter(([id]) => id === 'all' || all[id].length > 0).map(([id, name, Icon, tone]) => (
+            <button key={id} aria-pressed={shelf === id} aria-label={`${name}, ${all[id].length}`} title={name} onClick={() => { setPicked(id); setLimit(PAGE); }}>
+              <Icon size={14} className={`ink-${tone || 'plain'}`} />
+              {shelf === id && name} <span>{all[id].length}</span>
             </button>
           ))}
         </div>
@@ -53,7 +57,7 @@ export default function TaskList({ tota, runs, query, onOpen, showRepo }: { tota
       </div>
       {found.length === 0 && <Empty title={runs.length === 0 ? 'No tasks yet' : q ? 'No tasks match' : 'Every task is archived'} />}
       {found.slice(0, limit).map((r) => (
-        <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={showRepo} />
+        <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={showRepo} showCost />
       ))}
       {found.length > limit && (
         <button className="show-more" onClick={() => setLimit(limit + PAGE)}>

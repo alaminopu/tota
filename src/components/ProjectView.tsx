@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Folder, FolderX, GitBranch } from 'lucide-react';
+import { FileDiff, Folder, FolderX, GitBranch, Inbox, LayoutDashboard, ListChecks, Repeat, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
-import { brief, todoCount } from '../lib/desk';
+import { brief, glance, todoCount } from '../lib/desk';
 import { baseName, plural } from '../lib/format';
 import { inboxOf } from '../lib/inbox';
 import { useWork } from '../lib/work';
 import type { InboxSource } from './IntegrationsView';
 import InboxView from './InboxView';
+import { Bit, Bits, Glance, hueOf, type Tone } from './marks';
 import ProjectSettings from './ProjectSettings';
 import type { PrPageOf } from './PullRequest';
 import RoutinesView from './RoutinesView';
@@ -49,31 +50,30 @@ export default function ProjectView({
   const ws = tota.workspace?.path === path ? tota.workspace : null;
   const inbox = ws && tota.inbox ? inboxOf(tota.inbox, tota.config!.desk.projects, path, work.runs, tota.config!.inboxDismissed).todo.length : 0;
   const routines = tota.routines.filter((r) => r.workspace === path).length;
-  const TABS: [ProjectTab, string, number][] = [
-    ['overview', 'Overview', work.needs.length],
-    ['inbox', 'Inbox', inbox],
-    ['tasks', 'Tasks', work.runs.filter((r) => !r.archived).length],
-    ['routines', 'Routines', routines],
-    ['settings', 'Settings', 0],
+  const TABS: [ProjectTab, string, number, LucideIcon, Tone][] = [
+    ['overview', 'Overview', work.needs.length, LayoutDashboard, 'amber'],
+    ['inbox', 'Inbox', inbox, Inbox, 'blue'],
+    ['tasks', 'Tasks', work.runs.filter((r) => !r.archived).length, ListChecks, 'sage'],
+    ['routines', 'Routines', routines, Repeat, 'violet'],
+    ['settings', 'Settings', 0, SlidersHorizontal, ''],
   ];
   return (
     <section>
       <header className="page-head project-head">
-        <span className="tile project-tile">
+        <span className={`tile project-tile tone-${hueOf(path)}`}>
           <Folder size={18} />
         </span>
         <div>
           <h1>{baseName(path)}</h1>
-          <p>
-            <span>{brief(work.needs, work.working.length, todoCount(work.desk), 0)}</span>
+          <div className="page-sub">
+            <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), 0)} text={brief(work.needs, work.working.length, todoCount(work.desk), 0)} />
             {ws?.isGit && (
-              <span className="project-branch" title={path}>
-                <GitBranch size={12} />
-                {ws.branch}
-                {ws.changedFiles > 0 && `, ${plural(ws.changedFiles, 'uncommitted file')}`}
-              </span>
+              <Bits>
+                <Bit icon={GitBranch} name={path}>{ws.branch}</Bit>
+                {ws.changedFiles > 0 && <Bit icon={FileDiff} tone="amber" name={plural(ws.changedFiles, 'uncommitted file')}>{ws.changedFiles}</Bit>}
+              </Bits>
             )}
-          </p>
+          </div>
         </div>
       </header>
       {missing ? (
@@ -88,8 +88,9 @@ export default function ProjectView({
       ) : (
         <>
           <div className="tabs" role="tablist" ref={tabs}>
-            {TABS.map(([id, name, n]) => (
+            {TABS.map(([id, name, n, Icon, tone]) => (
               <button key={id} role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
+                <Icon size={14} className={`ink-${tone || 'plain'}`} />
                 {name}
                 {n > 0 && <span className="count">{n}</span>}
               </button>

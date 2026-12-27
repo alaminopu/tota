@@ -1,21 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { AtSign, Bug, CircleDot, Folder, GitPullRequest, SearchCheck, Sparkles } from 'lucide-react';
-import type { DeskConfig, WorkLevels } from '../lib/types';
+import { AtSign, Bug, CalendarCheck, CircleDot, FilePen, Folder, FolderCog, GitPullRequest, Power, PowerOff, SearchCheck, Sparkles, Workflow, Zap, type LucideIcon } from 'lucide-react';
+import type { DeskConfig, Level, WorkLevels } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVEL_NOTES, LEVELS } from '../lib/desk';
 import { baseName } from '../lib/format';
 import { homeName, homeOf, projectFor } from '../lib/projects';
+import Logo from './Logo';
+import { Head, type Tone } from './marks';
 import Picker from './Picker';
 import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
 type Kind = keyof WorkLevels;
-export const ROWS: { kind: Kind; title: string; short: string; icon: React.ReactNode }[] = [
-  { kind: 'reviews', title: 'Pull requests waiting for your review', short: 'Reviews', icon: <SearchCheck size={15} /> },
-  { kind: 'mentions', title: 'Slack messages that mention you', short: 'Mentions', icon: <AtSign size={15} /> },
-  { kind: 'errors', title: 'Errors in Sentry', short: 'Errors', icon: <Bug size={15} /> },
-  { kind: 'ownPrs', title: 'Your own pull requests', short: 'Your pull requests', icon: <GitPullRequest size={15} /> },
-  { kind: 'issues', title: 'Issues assigned to you', short: 'Issues', icon: <CircleDot size={15} /> },
+export const ROWS: { kind: Kind; title: string; short: string; icon: LucideIcon; tone: Tone }[] = [
+  { kind: 'reviews', title: 'Pull requests waiting for your review', short: 'Reviews', icon: SearchCheck, tone: 'sage' },
+  { kind: 'mentions', title: 'Slack messages that mention you', short: 'Mentions', icon: AtSign, tone: 'violet' },
+  { kind: 'errors', title: 'Errors in Sentry', short: 'Errors', icon: Bug, tone: 'coral' },
+  { kind: 'ownPrs', title: 'Your own pull requests', short: 'Your pull requests', icon: GitPullRequest, tone: 'blue' },
+  { kind: 'issues', title: 'Issues assigned to you', short: 'Issues', icon: CircleDot, tone: 'amber' },
 ];
 
 /** Settings for work Tota begins by itself. `set` keeps the changes; nothing here starts anything. */
@@ -23,7 +25,7 @@ export function Levels({ desk, set }: { desk: WorkLevels; set: (change: Partial<
   return (
     <>
       {ROWS.map((r) => (
-        <Setting key={r.kind} icon={<span className={`tile level-${r.kind}`}>{r.icon}</span>} title={r.title} help={<span key={desk[r.kind]} className="level-note">{LEVEL_NOTES[r.kind][desk[r.kind]]}</span>}>
+        <Setting key={r.kind} icon={r.icon} tone={r.tone} title={r.title} help={<span key={desk[r.kind]} className="level-note">{LEVEL_NOTES[r.kind][desk[r.kind]]}</span>}>
           <LevelPicker label={r.title} value={desk[r.kind]} onChange={(v) => set({ [r.kind]: v })} />
         </Setting>
       ))}
@@ -31,12 +33,15 @@ export function Levels({ desk, set }: { desk: WorkLevels; set: (change: Partial<
   );
 }
 
+export const LEVEL_MARKS: Record<Level, { icon: LucideIcon; tone: Tone }> = { off: { icon: PowerOff, tone: '' }, prepare: { icon: FilePen, tone: 'blue' }, do: { icon: Zap, tone: 'violet' } };
+
 function LevelPicker({ label, value, onChange }: { label: string; value: DeskConfig['reviews']; onChange: (v: DeskConfig['reviews']) => void }) {
   const ref = useMarker<HTMLDivElement>();
   return (
-    <div className="segmented" role="radiogroup" aria-label={label} ref={ref} onKeyDown={radioKeys}>
+    <div className="segmented levels" role="radiogroup" aria-label={label} ref={ref} onKeyDown={radioKeys}>
       {LEVELS.map((l) => (
         <button key={l.value} {...radio(value === l.value)} onClick={() => onChange(l.value)}>
+          {React.createElement(LEVEL_MARKS[l.value].icon, { size: 13, className: `ink-${LEVEL_MARKS[l.value].tone || 'plain'}` })}
           {l.label}
         </button>
       ))}
@@ -58,7 +63,7 @@ export function AutomationCard({ tota, onLater }: { tota: Tota; onLater: () => v
       </div>
       <div className="gate-body">
         <p className="setup-intro">
-          Tota can start on your work while this computer is on, so it is ready when you are. It never merges unless you turn that on, and it stays within your daily limits.
+          Only while this computer is on, and within your daily limits. It never merges unless you turn that on.
         </p>
         <Levels desk={desk} set={(c) => setDesk((d) => ({ ...d, ...c }))} />
         <div className="gate-actions">
@@ -91,10 +96,10 @@ export default function AutomationTab({ tota, onProject }: { tota: Tota; onProje
   return (
     <>
       <div className="panel">
-        <Setting title="Start work by itself" help="While this computer is on, Tota checks your tools every few minutes and starts on what is new. Stopping all tasks pauses this too.">
+        <Setting icon={Power} tone="sage" title="Start work by itself" more="While this computer is on, Tota checks your tools every few minutes and starts on what is new. Stopping all tasks pauses this too.">
           <Toggle on={c.desk.on} label="Start work by itself" onChange={(on) => void set({ on })} />
         </Setting>
-        <Setting title="Tasks per day" help={tota.desk ? `${tota.desk.startedToday} started today. Your spending limit counts too.` : undefined}>
+        <Setting icon={CalendarCheck} tone="amber" title="Tasks per day" help={tota.desk ? `${tota.desk.startedToday} started today` : undefined} more="Your spending limit counts too.">
           <SavedInput
             type="number"
             min={0}
@@ -104,12 +109,12 @@ export default function AutomationTab({ tota, onProject }: { tota: Tota; onProje
           />
         </Setting>
         {tota.boot?.platform === 'macos' && (
-          <Setting title="Set up new projects" help={c.sandbox ? 'When you add a project, a task installs, checks and starts it in a separate copy, and remembers how. It runs the project’s own scripts, inside the sandbox.' : 'Needs the sandbox, which is off in Settings, Limits. You can still start it yourself on the project’s page.'}>
+          <Setting icon={FolderCog} tone="blue" title="Set up new projects" help={c.sandbox ? undefined : 'Needs the sandbox, in Limits'} more="When you add a project, a task installs, checks and starts it in a separate copy, and remembers how. It runs the project’s own scripts, inside the sandbox. You can also start it on the project’s page.">
             <Toggle on={c.setUpProjects && c.sandbox} disabled={!c.sandbox} label="Set up new projects" onChange={(setUpProjects) => void tota.updateConfig({ setUpProjects })} />
           </Setting>
         )}
       </div>
-      <h2>What it does with each kind of work</h2>
+      <Head icon={Zap} tone="violet">How far it goes</Head>
       <div className={`panel ${c.desk.on ? '' : 'asleep'}`}>
         <Levels desk={c.desk} set={(change) => void set(change)} />
       </div>
@@ -156,6 +161,9 @@ export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string;
   );
 }
 
+/** `#` starts a Slack channel, and a bare name is a Linear team. The others say what they are. */
+const serviceOf = (home: string) => (home === 'slack' || home.startsWith('#') ? 'slack' : /^(jira|sentry):/.exec(home)?.[1] ?? 'linear');
+
 function Projects({ tota }: { tota: Tota }) {
   const c = tota.config!;
   const homes = new Set(Object.keys(c.desk.projects));
@@ -163,10 +171,10 @@ function Projects({ tota }: { tota: Tota }) {
   if (c.recentWorkspaces.length < 2 || homes.size === 0) return null;
   return (
     <>
-      <h2>Where the work belongs</h2>
+      <Head icon={Workflow} tone="blue">Where the work belongs</Head>
       <div className="panel">
         {[...homes].sort().map((h) => (
-          <Setting key={h} title={h === 'slack' && [...homes].some((x) => x.startsWith('#')) ? 'Other Slack messages' : homeName(h)}>
+          <Setting key={h} icon={<Logo id={serviceOf(h)} name={serviceOf(h)} />} title={h === 'slack' && [...homes].some((x) => x.startsWith('#')) ? 'Other Slack messages' : homeName(h)}>
             <ProjectPicker tota={tota} home={h} label={`Project for ${homeName(h)}`} />
           </Setting>
         ))}

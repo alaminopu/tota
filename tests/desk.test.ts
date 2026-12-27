@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { aroundNow, brief, deskGroups, greeting, itemState, moveDay, sortNeeds, span, weekOf } from '../src/lib/desk';
+import { aroundNow, brief, deskGroups, glance, greeting, itemState, moveDay, sortNeeds, span, weekOf } from '../src/lib/desk';
 import { needsYou, statusText } from '../src/lib/format';
 import type { CalEvent, DeskItem, Proposal, Run } from '../src/lib/types';
 
@@ -76,4 +76,6 @@ test('sums up the morning in one sentence', () => {
   expect(brief([], 0, 0, 0)).toBe('Nothing is waiting on you.');
   expect(brief([], 1, 4, 0)).toBe('1 task in progress, nothing waiting on you.');
   expect(brief([], 0, 1, 0)).toBe('1 thing on your desk.');
+  expect(glance([review, review, run({ proposals: [ready('slack_reply')] })], 0, 3, 2).map((p) => [p.kind, p.n])).toEqual([['review', 2], ['reply', 1], ['todo', 3], ['meeting', 2]]);
+  expect(glance([], 0, 0, 0)).toEqual([]);
 });

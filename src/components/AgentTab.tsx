@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Check, X } from 'lucide-react';
+import { BadgeCheck, Brain, Check, CircleCheck, Cloud, Cpu, KeyRound, LogIn, LogOut, X } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import Logo from './Logo';
+import { Act, Bit, Head } from './marks';
 import { openLink, Setting, still } from './ui';
 
 const NAMES: Record<string, string> = {
@@ -12,9 +13,11 @@ const NAMES: Record<string, string> = {
 };
 const KEYED = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'xai', 'mistral', 'deepseek'];
 const PLANS = [
-  { id: 'openai-codex', name: 'ChatGPT', help: 'Use Codex models with your Plus, Pro or Business plan.' },
-  { id: 'github-copilot', name: 'GitHub Copilot', help: 'Use the models included in your Copilot plan.' },
+  { id: 'openai-codex', name: 'ChatGPT', help: 'Plus, Pro or Business' },
+  { id: 'github-copilot', name: 'GitHub Copilot', help: 'Your Copilot plan' },
 ];
+const InUse = ({ on, otherwise = 'Signed in' }: { on: boolean; otherwise?: string }) =>
+  on ? <span className="tag mark sage"><Check size={13} /><span>In use</span></span> : <Bit icon={CircleCheck} tone="sage" name={otherwise} />;
 const label = (id: string) => NAMES[id] ?? id;
 
 export default function AgentTab({ tota }: { tota: Tota }) {
@@ -124,7 +127,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
 
   return (
     <>
-      <h2>Claude</h2>
+      <Head icon={KeyRound} tone="amber">Claude</Head>
       <div className="panel">
         <Setting
           icon={<Logo id="anthropic" name="Claude" />}
@@ -153,27 +156,26 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         >
           {signedIn('anthropic') || claudeKey ? (
             <>
-              <span className="plus">{pi.defaultProvider === 'anthropic' ? 'In use' : signedIn('anthropic') ? 'Signed in' : 'Key saved'}</span>
+              <InUse on={pi.defaultProvider === 'anthropic'} otherwise={signedIn('anthropic') ? 'Signed in' : 'Key saved'} />
               {pi.defaultProvider !== 'anthropic' && (
                 <button className="btn" disabled={busy || !!signing} onClick={() => void save({ provider: 'anthropic', model: '', key: '' })}>
                   Use Claude
                 </button>
               )}
               {signedIn('anthropic') && (
-                <button className="btn" onClick={() => forget('anthropic')}>
-                  Sign out
-                </button>
+                <Act icon={LogOut} name="Sign out" onClick={() => forget('anthropic')} />
               )}
             </>
           ) : (
             <button className="btn primary" disabled={busy || !!signing} onClick={addClaudeKey}>
+              <KeyRound size={14} />
               Add API key
             </button>
           )}
         </Setting>
       </div>
 
-      <h2>Use a plan you already pay for</h2>
+      <Head icon={BadgeCheck} tone="sage">Use a plan you already pay for</Head>
       <div className="panel">
         {PLANS.map((p) => (
           <Setting
@@ -202,13 +204,12 @@ export default function AgentTab({ tota }: { tota: Tota }) {
               </button>
             ) : signedIn(p.id) ? (
               <>
-                <span className="plus">{provider === p.id && pi.defaultProvider === p.id ? 'In use' : 'Signed in'}</span>
-                <button className="btn" onClick={() => forget(p.id)}>
-                  Sign out
-                </button>
+                <InUse on={provider === p.id && pi.defaultProvider === p.id} />
+                <Act icon={LogOut} name="Sign out" onClick={() => forget(p.id)} />
               </>
             ) : (
               <button className="btn" disabled={!!signing || busy} onClick={() => void signIn(p.id)}>
+                <LogIn size={14} />
                 Sign in
               </button>
             )}
@@ -229,10 +230,8 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         >
           {signedIn('google-ai-ultra') ? (
             <>
-              <span className="plus">{pi.defaultProvider === 'google-ai-ultra' ? 'In use' : 'Signed in'}</span>
-              <button className="btn" onClick={() => forget('google-ai-ultra')}>
-                Sign out
-              </button>
+              <InUse on={pi.defaultProvider === 'google-ai-ultra'} />
+              <Act icon={LogOut} name="Sign out" onClick={() => forget('google-ai-ultra')} />
             </>
           ) : (
             <button className="btn" onClick={() => void tota.attempt(tota.refreshPi)}>
@@ -242,9 +241,9 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         </Setting>
       </div>
 
-      <h2>Model</h2>
+      <Head icon={Cpu} tone="violet">Model</Head>
       <div className="panel">
-        <Setting title="Provider">
+        <Setting icon={Cloud} tone="blue" title="Provider">
           <select
             className="field"
             aria-label="Provider"
@@ -266,13 +265,15 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         </Setting>
         {!isPlan && (
           <Setting
+            icon={KeyRound}
+            tone="amber"
             title="API key"
             help={signedIn(provider) ? 'Signed in through pi in your terminal. A key entered here replaces that.' : hasKey ? 'A key is saved. Enter a new one to replace it.' : 'Saved in pi’s own auth file, readable only by you.'}
           >
             <input ref={keyField} className="field" type="password" aria-label="API key" autoComplete="off" placeholder={hasKey ? '••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
           </Setting>
         )}
-        <Setting title="Model" help={model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
+        <Setting icon={Cpu} tone="violet" title="Model" more={model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
           <select className="field" aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">{best ? `Automatic (${best})` : mustPick ? 'Choose a model' : 'Automatic'}</option>
             {model && !models.some((m) => m.model === model) && <option value={model}>{model}</option>}
@@ -283,7 +284,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             ))}
           </select>
         </Setting>
-        <Setting title="Thinking" help="More thinking is slower and costs more.">
+        <Setting icon={Brain} tone="coral" title="Thinking" more="More thinking is slower and costs more.">
           <select className="field" aria-label="Thinking" value={thinking} onChange={(e) => setThinking(e.target.value)}>
             {['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((t) => (
               <option key={t}>{t}</option>

@@ -10,6 +10,16 @@ export function timeAgo(ts: number): string {
   return days < 30 ? `${days}d ago` : new Date(ts).toLocaleDateString();
 }
 
+/** Next to other small facts, where every word counts. The exact time is in the tooltip. */
+export function agoShort(ts: number) {
+  const days = Math.floor((Date.now() - ts) / 86_400_000);
+  if (days >= 365) return `${Math.floor(days / 365)}y`;
+  if (days >= 30) return `${Math.floor(days / 30)}mo`;
+  return timeAgo(ts).replace(' ago', '').replace('just now', 'now');
+}
+export const fullTime = (ts: number) =>
+  new Date(ts).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', ...(new Date(ts).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+
 export const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
 /** One, two and three. */
 export const listed = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
@@ -30,6 +40,7 @@ const GATES: Record<string, string> = {
   command: 'Wants to run a command',
   path: 'Wants to edit a sensitive file',
   steps: 'Reached its step limit',
+  tool: 'Wants to use a tool',
 };
 
 export function statusText(r: Run): string {
@@ -58,14 +69,6 @@ export function statusText(r: Run): string {
       if (r.outcome === 'discarded') return 'Discarded';
       return 'Done';
   }
-}
-
-export function statusTone(r: Run): string {
-  if (r.status === 'waiting' || r.status === 'review' || (r.status === 'done' && waitingToSend(r))) return 'amber';
-  if (r.status === 'error' || r.pr?.checks === 'fail') return 'coral';
-  if (r.status === 'running' || r.status === 'queued') return 'blue';
-  if (r.status === 'done' && r.outcome !== 'discarded') return 'sage';
-  return '';
 }
 
 /** Whether the task works in its own copy and may change it. */

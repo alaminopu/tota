@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Clock, Folder, Pause, Play, Plus, Repeat } from 'lucide-react';
+import { AlertTriangle, Bell, Clock, Folder, History, Pause, Pencil, Play, Plus, Repeat, Trash2 } from 'lucide-react';
 import type { Inbox, Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { baseName, modeName, timeAgo } from '../lib/format';
+import { baseName, modeName, agoShort, fullTime } from '../lib/format';
 import Logo from './Logo';
 import Picker from './Picker';
-import { Empty, Menu, Toggle } from './ui';
+import { Act, Bit, Bits, Hint } from './marks';
+import { Empty, Menu, ModeIcon, Toggle } from './ui';
 
 const blank = (workspace: string): Routine => ({
   id: '',
@@ -91,20 +92,20 @@ export default function RoutinesView({ tota, project, onShowToday }: { tota: Tot
     <section>
       <header className={project ? 'tab-head' : 'page-head'}>
         {project ? (
-          <p>Tasks that start on their own in this project while Tota is open.</p>
+          <p>Tasks that start on their own here.</p>
         ) : (
           <div>
             <h1>Routines</h1>
-            <p>Tasks that start on their own while Tota is open. Results wait for you in Today, and nothing is pushed unless you turn on Autopilot.</p>
+            <p>
+              Tasks that start on their own.
+              <Hint about="routines">While Tota is open. Results wait for you in Today, and nothing is pushed unless you turn on Autopilot.</Hint>
+            </p>
           </div>
         )}
         {!editing && (
           <div className="btns">
             {!project && !tota.paused && routines.some((r) => r.enabled) && (
-              <button className="btn" title="Also stops running tasks, until you resume" onClick={() => void tota.setPaused(true)}>
-                <Pause size={12} />
-                Pause all
-              </button>
+              <Act icon={Pause} tone="coral" name="Pause all. Also stops running tasks, until you resume" onClick={() => void tota.setPaused(true)} />
             )}
             <button className="btn primary" onClick={() => setEditing(blank(ws))}>
               <Plus size={14} />
@@ -145,29 +146,29 @@ export default function RoutinesView({ tota, project, onShowToday }: { tota: Tot
             <Source kind={r.trigger.kind} />
             <div className="routine-main">
               <div className="routine-title">{r.title}</div>
-              <div className="routine-sub">
-                {describe(r.trigger)} · {modeName[r.mode]}{!project && ` in ${baseName(r.workspace)}`}
-                {r.lastFiredAt ? ` · last ran ${timeAgo(r.lastFiredAt)}` : ''}
-              </div>
+              <Bits className="routine-sub">
+                <Bit icon={r.trigger.kind === 'schedule' ? Clock : Bell} name="Starts">{describe(r.trigger)}</Bit>
+                <span className={`bit mode-${r.mode}`} title={modeName[r.mode]}><ModeIcon mode={r.mode} bare /><span className="sr">{modeName[r.mode]}</span></span>
+                {!project && <Bit icon={Folder} name="Project">{baseName(r.workspace)}</Bit>}
+                {!!r.lastFiredAt && <Bit icon={History} name={`Last ran ${fullTime(r.lastFiredAt)}`}>{agoShort(r.lastFiredAt)}</Bit>}
+              </Bits>
               {r.enabled && r.lastError && <div className="routine-sub minus">{r.lastError}</div>}
             </div>
-            <button
-              className="btn"
-              title="Run on the latest match"
+            <Act
+              icon={Play}
+              tone="sage"
+              name="Run now, on the latest match"
               onClick={() =>
                 void tota.attempt(async () => {
                   await api.runRoutine(r.id);
                   onShowToday();
                 })
               }
-            >
-              <Play size={12} />
-              Run now
-            </button>
+            />
             <Menu
               items={[
-                { label: 'Edit', run: () => setEditing(r) },
-                { label: 'Delete', danger: true, confirm: 'Delete routine?', run: () => void tota.attempt(() => api.deleteRoutine(r.id)) },
+                { label: 'Edit', icon: <Pencil size={14} />, run: () => setEditing(r) },
+                { label: 'Delete', icon: <Trash2 size={14} />, danger: true, confirm: 'Delete routine?', run: () => void tota.attempt(() => api.deleteRoutine(r.id)) },
               ]}
             />
           </div>

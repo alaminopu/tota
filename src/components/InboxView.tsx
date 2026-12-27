@@ -1,12 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { Check, ExternalLink, Inbox, RefreshCw, Undo2 } from 'lucide-react';
+import {
+  ArrowRight, Check, CheckCheck, CircleDashed, CircleDot, CircleX, ClipboardList, Clock, ExternalLink, GitBranch, GitPullRequestDraft, Hash, Inbox, Layers, MessageSquareReply, RefreshCw, Rocket, RotateCw, SearchCheck, Send, Tag, Telescope, Undo2, User, Wrench, type LucideIcon,
+} from 'lucide-react';
 import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { listed, plural, timeAgo } from '../lib/format';
-import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Item, otherHost } from '../lib/inbox';
+import { agoShort, fullTime, listed, plural } from '../lib/format';
+import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Detail, type Item, otherHost } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
+import { Act, Bit, Bits, Head, type Tone } from './marks';
 import { useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
@@ -14,6 +17,13 @@ import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 type InboxSource = keyof Feeds;
 const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', sentry: 'Sentry', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
 const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'channel messages' };
+const FACTS: Record<Detail['is'], [LucideIcon | undefined, string]> = {
+  id: [undefined, 'Number'], state: [CircleDashed, 'State'], person: [User, 'Person'], label: [Tag, 'Label'], branch: [GitBranch, 'Branch'], draft: [GitPullRequestDraft, 'Draft'], channel: [Hash, 'Channel'],
+};
+/** What handing it over does. */
+const PLAN = { icon: ClipboardList, tone: 'amber' as Tone };
+const REVIEW = { icon: SearchCheck, tone: 'sage' as Tone };
+const GO: Record<InboxSource, { icon: LucideIcon; tone: Tone }> = { linear: PLAN, jira: PLAN, sentry: { icon: Wrench, tone: 'coral' }, github: REVIEW, gitlab: REVIEW, slack: { icon: Telescope, tone: 'violet' } };
 const SOURCES = Object.keys(NAMES) as InboxSource[];
 const PAGE = 20;
 
@@ -45,19 +55,14 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
     void leave(rows, () => tota.updateConfig((c) => ({ inboxDismissed: dismissItems(c.inboxDismissed, items) })));
   const restore = (i: Item) => void tota.updateConfig((c) => ({ inboxDismissed: restoreItem(c.inboxDismissed, i) }));
   const row = (i: Item, away = false) => (
-    <Row key={i.key} item={i} task={taskFor(i)} away={away} tota={tota} onOpen={onStarted} onStart={() => start(i)} onRead={isPr(i.url) ? () => onPr({ url: i.url!, workspace: ws!.path, title: i.title, label: `PR ${i.details[0]}`, start: () => api.start({ ...i.request, workspace: ws!.path }) }) : undefined} onDismiss={(el) => dismiss([i], [el])} onRestore={() => restore(i)} />
+    <Row key={i.key} item={i} task={taskFor(i)} away={away} tota={tota} onOpen={onStarted} onStart={() => start(i)} onRead={isPr(i.url) ? () => onPr({ url: i.url!, workspace: ws!.path, title: i.title, label: `PR ${i.details[0].text}`, start: () => api.start({ ...i.request, workspace: ws!.path }) }) : undefined} onDismiss={(el) => dismiss([i], [el])} onRestore={() => restore(i)} />
   );
 
   return (
     <section>
       <header className="tab-head">
-        <p>Issues, pull requests and messages you can hand to an agent.</p>
-        {connected.length > 0 && (
-          <button className="btn" disabled={tota.inboxLoading} onClick={() => void tota.attempt(tota.refreshInbox)}>
-            <RefreshCw size={13} className={tota.inboxLoading ? 'spin' : ''} />
-            Refresh
-          </button>
-        )}
+        <p>Hand any of it to an agent.</p>
+        {connected.length > 0 && <Act icon={RefreshCw} spin={tota.inboxLoading} name="Refresh" disabled={tota.inboxLoading} onClick={() => void tota.attempt(tota.refreshInbox)} />}
       </header>
 
       {!inbox ? (
@@ -76,12 +81,13 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
           {connected.length > 1 && (
             <div className="chips" role="group" aria-label="Show">
               <button aria-pressed={!filter} onClick={() => setOnly(null)}>
+                <Layers size={14} />
                 All <span>{open.length}</span>
               </button>
               {connected.map((s) => (
-                <button key={s} aria-pressed={filter === s} onClick={() => setOnly(s)}>
+                <button key={s} aria-pressed={filter === s} aria-label={`${NAMES[s]}, ${open.filter((i) => i.source === s).length}`} title={NAMES[s]} onClick={() => setOnly(s)}>
                   <Logo id={s} name={s} size={16} />
-                  {NAMES[s]} <span>{open.filter((i) => i.source === s).length}</span>
+                  {filter === s && NAMES[s]} <span>{open.filter((i) => i.source === s).length}</span>
                 </button>
               ))}
             </div>
@@ -102,11 +108,12 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
 
           <div className="group" ref={list}>
             <div className="group-head">
-              <h2>To do</h2>
+              <Head icon={CircleDot} tone="amber" count={todo.length}>To do</Head>
               <span className="head-tools">
               {prs && <WhosePicker label="Whose pull requests" value={whose} onChange={setWhose} />}
               {todo.length > 1 && (
                 <button className="link-btn" onClick={() => dismiss(todo, [...(list.current?.querySelectorAll<HTMLElement>('.feed-item') ?? [])])}>
+                  <CheckCheck size={14} />
                   Dismiss all
                 </button>
               )}
@@ -130,7 +137,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
 
           {handed.length > 0 && (
             <div className="group">
-              <h2>Handed off</h2>
+              <Head icon={Rocket} tone="blue" count={handed.length}>Handed off</Head>
               {handed.map((i) => row(i))}
             </div>
           )}
@@ -204,46 +211,34 @@ function Row({
           ) : (
             <span className={`feed-title ${m ? 'wrap' : ''}`}>{i.title}</span>
           )}
-          <span className="feed-sub">
-            {[...i.details, i.at > 0 && timeAgo(i.at)].filter(Boolean).join(' · ')}
-            {i.failed && <span className="minus"> · checks failed</span>}
-          </span>
+          <Bits className="feed-sub">
+            {i.details.map((d) => (
+              <Bit key={`${d.is}${d.text}`} icon={FACTS[d.is][0]} name={FACTS[d.is][1]}>{d.is === 'draft' ? undefined : d.text}</Bit>
+            ))}
+            {i.failed && <Bit icon={CircleX} tone="coral" name="Checks failed" />}
+            {i.at > 0 && <Bit icon={Clock} name={fullTime(i.at)}>{agoShort(i.at)}</Bit>}
+          </Bits>
         </span>
         {task && <StatusTag run={task} />}
         <span className="btns">
           {i.url && (
-            <button className="btn icon" aria-label={`Open ${i.title} in ${NAMES[i.source]}`} title={`Open in ${NAMES[i.source]}`} onClick={() => openLink(i.url!)}>
-              <ExternalLink size={14} />
-            </button>
+            <Act icon={ExternalLink} name={`Open in ${NAMES[i.source]}`} aria-label={`Open ${i.title} in ${NAMES[i.source]}`} onClick={() => openLink(i.url!)} />
           )}
           {m && !away && (
-            <button className="btn" onClick={() => setReply(reply === null ? '' : null)}>
-              Reply
-            </button>
+            <Act icon={MessageSquareReply} name="Reply yourself" aria-expanded={reply !== null} onClick={() => setReply(reply === null ? '' : null)} />
           )}
           {task ? (
-            <button className="btn" onClick={() => onOpen(task.id)}>
-              View task
-            </button>
+            <Act icon={ArrowRight} name="Open the task" onClick={() => onOpen(task.id)} />
           ) : away ? (
-            <button className="btn" onClick={onRestore}>
-              <Undo2 size={13} />
-              Put back
-            </button>
+            <Act icon={Undo2} name="Put back" onClick={onRestore} />
           ) : (
             <>
-              <button className="btn" onClick={onStart}>
-                {i.action}
-              </button>
-              <button className="btn icon" aria-label={`Dismiss ${i.title}`} title={m ? 'Dismiss' : 'Dismiss. It comes back if there is new activity'} onClick={() => onDismiss(box.current!)}>
-                <Check size={14} />
-              </button>
+              <Act icon={GO[i.source].icon} tone={GO[i.source].tone} name={i.action} onClick={onStart} />
+              <Act icon={Check} className="dismiss" name={m ? 'Dismiss' : 'Dismiss. It comes back if there is new activity'} aria-label={`Dismiss ${i.title}`} onClick={() => onDismiss(box.current!)} />
             </>
           )}
           {task && isPull(i.source) && (
-            <button className="btn" onClick={onStart}>
-              Review again
-            </button>
+            <Act icon={RotateCw} tone="sage" name="Review again" onClick={onStart} />
           )}
         </span>
       </div>
@@ -259,6 +254,7 @@ function Row({
         >
           <input className="field" autoFocus placeholder={`Reply in thread in #${m.channel}`} value={reply} onChange={(e) => setReply(e.target.value)} />
           <button className="btn primary" disabled={busy || !reply.trim()}>
+            <Send size={13} />
             Send
           </button>
         </form>
