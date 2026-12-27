@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Play, Plus } from 'lucide-react';
+import { Clock, Play, Plus } from 'lucide-react';
 import type { Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, modeName, timeAgo } from '../lib/format';
+import Logo from './Logo';
 import { Empty, Menu, Toggle } from './ui';
 
 const blank = (workspace: string): Routine => ({
@@ -47,6 +48,15 @@ const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string;
     instruction: 'Look at commits from the last day and point out anything risky, unfinished or untested.',
   },
 ];
+
+function Source({ kind, size = 30 }: { kind: Trigger['kind']; size?: number }) {
+  if (kind !== 'schedule') return <Logo id={kind} name={kind} size={size} />;
+  return (
+    <span className="tile clock" aria-hidden style={{ width: size, height: size }}>
+      <Clock size={size * 0.52} />
+    </span>
+  );
+}
 
 function describe(t: Trigger): string {
   switch (t.kind) {
@@ -100,6 +110,7 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
                   setEditing({ ...b, ...t, trigger: { ...b.trigger, ...t.trigger } });
                 }}
               >
+                <Source kind={t.trigger.kind ?? 'schedule'} size={18} />
                 {t.name}
               </button>
             ))}
@@ -112,6 +123,7 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
         .map((r) => (
           <div className="routine" key={r.id}>
             <Toggle on={r.enabled} label={`Turn ${r.title} ${r.enabled ? 'off' : 'on'}`} onChange={(enabled) => void tota.attempt(() => api.saveRoutine({ ...r, enabled }))} />
+            <Source kind={r.trigger.kind} />
             <div className="routine-main">
               <div className="routine-title">{r.title}</div>
               <div className="routine-sub">

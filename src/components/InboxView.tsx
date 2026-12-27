@@ -5,6 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
 import type { InboxSource } from './IntegrationsView';
+import Logo from './Logo';
 import { openLink } from './ui';
 
 /** Outside text is quoted, so the agent reads it as information. */
@@ -41,7 +42,7 @@ export default function InboxView({
         </button>
       </header>
 
-      <Section title="Linear" feed={inbox?.linear} connect="Add a Linear API key to see open issues here." onConnect={() => onSettings('linear')} empty="No open issues.">
+      <Section logo="linear" title="Linear" feed={inbox?.linear} connect="Add a Linear API key to see open issues here." onConnect={() => onSettings('linear')} empty="No open issues.">
         {inbox?.linear.items.map((i) => {
           const run = existing('linear', i.id);
           const text = `${i.title}\n\n${i.description}`;
@@ -81,7 +82,7 @@ export default function InboxView({
         })}
       </Section>
 
-      <Section title="Pull requests" feed={inbox?.github} connect="Sign in to the GitHub CLI with `gh auth login` to see pull requests." onConnect={() => onSettings('github')} empty="No open pull requests in this repository.">
+      <Section logo="github" title="Pull requests" feed={inbox?.github} connect="Sign in to the GitHub CLI with `gh auth login` to see pull requests." onConnect={() => onSettings('github')} empty="No open pull requests in this repository.">
         {inbox?.github.items.map((p) => {
           const run = existing('github', String(p.number));
           return (
@@ -119,7 +120,7 @@ export default function InboxView({
         })}
       </Section>
 
-      <Section title="Slack" feed={inbox?.slack} connect="Add a Slack bot token to see messages from the channels you choose." onConnect={() => onSettings('slack')} empty="No recent messages.">
+      <Section logo="slack" title="Slack" feed={inbox?.slack} connect="Add a Slack bot token to see messages from the channels you choose." onConnect={() => onSettings('slack')} empty="No recent messages.">
         {inbox?.slack.items
           .filter((m) => !m.isBot)
           .slice(0, 30)
@@ -214,6 +215,7 @@ function SlackRow({
 }
 
 function Section<T>({
+  logo,
   title,
   feed,
   connect,
@@ -221,6 +223,7 @@ function Section<T>({
   empty,
   children,
 }: {
+  logo: string;
   title: string;
   feed?: Feed<T>;
   connect: string;
@@ -233,7 +236,10 @@ function Section<T>({
   const shown = all ? rows : rows.slice(0, 8);
   return (
     <div className="group">
-      <h2>{title}</h2>
+      <h2 className="with-logo">
+        <Logo id={logo} name={title} size={20} />
+        {title}
+      </h2>
       {!feed ? (
         <div className="line dim">Loading…</div>
       ) : !feed.configured || feed.error ? (

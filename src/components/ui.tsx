@@ -2,8 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { MoreHorizontal } from 'lucide-react';
-import type { Run } from '../lib/types';
+import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck } from 'lucide-react';
+import type { Mode, Run } from '../lib/types';
 import { statusText, statusTone } from '../lib/format';
 
 export const openLink = (url: string) => void openUrl(url).catch(() => {});
@@ -34,6 +34,18 @@ export const Md = React.memo(function Md({ text }: { text: string }) {
     </div>
   );
 });
+
+const MODE_ICONS = { code: Code2, review: SearchCheck, ask: MessageCircleQuestion };
+
+/** The kind of task, as a small colored tile or a bare icon. */
+export function ModeIcon({ mode, bare }: { mode: Mode; bare?: boolean }) {
+  const Icon = MODE_ICONS[mode];
+  return bare ? <Icon size={13} aria-hidden /> : (
+    <span className={`tile ${mode}`} aria-hidden>
+      <Icon size={15} />
+    </span>
+  );
+}
 
 export function StatusTag({ run }: { run: Run }) {
   return (
@@ -69,16 +81,19 @@ export function Toggle({
 }
 
 export function Setting({
+  icon,
   title,
   help,
   children,
 }: {
+  icon?: React.ReactNode;
   title: string;
   help?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <div className="setting">
+      {icon}
       <div className="setting-text">
         <div className="setting-title">{title}</div>
         {help && <div className="setting-help">{help}</div>}

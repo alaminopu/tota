@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Check, X } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
+import Logo from './Logo';
 import { openLink, Setting } from './ui';
 
 const NAMES: Record<string, string> = {
@@ -112,6 +113,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         {PLANS.map((p) => (
           <Setting
             key={p.id}
+            icon={<Logo id={p.id} name={p.name} />}
             title={p.name}
             help={
               signing === p.id ? (
@@ -148,6 +150,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
           </Setting>
         ))}
         <Setting
+          icon={<Logo id="google-ai-ultra" name="Google" />}
           title="Google AI Ultra"
           help={
             signedIn('google-ai-ultra') ? (
@@ -173,6 +176,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
           )}
         </Setting>
         <Setting
+          icon={<Logo id="anthropic" name="Claude" />}
           title="Claude"
           help={
             <>

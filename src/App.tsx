@@ -20,11 +20,13 @@ export default function App() {
   const [runId, setRunId] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('agent');
   const [source, setSource] = useState<InboxSource | null>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const [asking, setAsking] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const scroll = useRef<HTMLDivElement>(null);
   const { config, workspace: ws, runs, paused } = tota;
 
   const go = (v: View) => {
+    setAsking(false);
     setView(v);
     setRunId(null);
   };
@@ -32,11 +34,21 @@ export default function App() {
     setSettingsTab('agent');
     go('settings');
   };
+  const hasProject = useRef(false);
+  hasProject.current = !!ws?.exists;
+  /** Asks for a folder and opens it. False when cancelled or it could not be opened. */
+  const pick = async () => {
+    let path: string | null = null;
+    const ok = await tota.attempt(async () => {
+      path = await api.pickFolder();
+      if (path) await tota.openWorkspace(path);
+    });
+    return ok && !!path;
+  };
   const newTask = () => {
-    setRunId(null);
-    setView((v) => (v === 'inbox' ? v : 'today'));
-    // After the reply box, if any, has turned back into the new-task box.
-    window.setTimeout(() => input.current?.focus(), 0);
+    // A task needs a project, so without one this asks for the folder first.
+    if (hasProject.current) setAsking(true);
+    else void pick().then((opened) => opened && setAsking(true));
   };
 
   useEffect(() => {
@@ -62,12 +74,6 @@ export default function App() {
 
   if (tota.fatal) return <div className="splash">Tota could not start: {tota.fatal}</div>;
   if (!config) return <div className="splash" data-tauri-drag-region />;
-
-  const pick = () =>
-    void tota.attempt(async () => {
-      const path = await api.pickFolder();
-      if (path) await tota.openWorkspace(path);
-    });
 
   const run = runs.find((r) => r.id === runId) ?? null;
   const needs = runs.filter(needsYou).length;
@@ -96,16 +102,16 @@ export default function App() {
           <kbd>{tota.boot?.platform === 'macos' ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
         <nav>
-          {nav('today', 'Today', <Sun size={16} />, needs)}
-          {nav('inbox', 'Inbox', <Inbox size={16} />)}
-          {nav('routines', 'Routines', <Repeat size={16} />)}
-          {nav('integrations', 'Integrations', <Plug size={16} />, tota.integrations.filter((s) => s.enabled && s.status === 'signin').length)}
-          {nav('activity', 'Activity', <Activity size={16} />)}
+          {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs)}
+          {nav('inbox', 'Inbox', <Inbox size={16} className="nav-inbox" />)}
+          {nav('routines', 'Routines', <Repeat size={16} className="nav-routines" />)}
+          {nav('integrations', 'Integrations', <Plug size={16} className="nav-integrations" />, tota.integrations.filter((s) => s.enabled && s.status === 'signin').length)}
+          {nav('activity', 'Activity', <Activity size={16} className="nav-activity" />)}
         </nav>
         <div className="side-projects">
           <div className="side-label">
             Projects
-            <button aria-label="Open a folder" title="Open a folder" onClick={pick}>
+            <button aria-label="Open a folder" title="Open a folder" onClick={() => void pick()}>
               <FolderPlus size={14} />
             </button>
           </div>
@@ -133,7 +139,7 @@ export default function App() {
             );
           })}
           {projects.length === 0 && (
-            <button className="side-run" onClick={pick}>
+            <button className="side-run" onClick={() => void pick()}>
               <FolderPlus size={14} />
               <span>Open a folder…</span>
             </button>
@@ -151,7 +157,7 @@ export default function App() {
           </div>
         )}
         <div className="side-foot">
-          {nav('settings', 'Settings', <Settings size={16} />)}
+          {nav('settings', 'Settings', <Settings size={16} className="nav-settings" />)}
           <div className="spend">
             <span>{money(tota.spentToday)} today</span>
             <button className="btn small" onClick={() => void tota.setPaused(!paused)} title={paused ? undefined : 'Stop all tasks and routines'}>
@@ -177,7 +183,7 @@ export default function App() {
             <div className="welcome">
               <h1>Welcome to Tota</h1>
               <p>Hand coding tasks to an agent that works in its own copy of your project, then review what it did.</p>
-              <button className="btn primary" onClick={pick}>
+              <button className="btn primary" onClick={() => void pick()}>
                 <FolderOpen size={15} />
                 Open a project
               </button>
@@ -207,13 +213,48 @@ export default function App() {
           )}
         </div>
         {ws?.exists && (run || view === 'today' || view === 'inbox') && (
-          <Composer tota={tota} run={run} onStarted={setRunId} inputRef={input} />
+          <Composer tota={tota} run={run} onStarted={setRunId} drafts={drafts} setDrafts={setDrafts} />
         )}
       </main>
+
+      {asking && (
+        <NewTask onClose={() => setAsking(false)}>
+          <Composer
+            tota={tota}
+            run={null}
+            drafts={drafts}
+            setDrafts={setDrafts}
+            onStarted={(id) => {
+              setAsking(false);
+              setRunId(id);
+            }}
+          />
+        </NewTask>
+      )}
 
       <div className={`toast ${tota.toast ? 'show' : ''} ${tota.toast?.bad ? 'bad' : ''}`} role="status">
         {tota.toast?.text}
       </div>
     </div>
+  );
+}
+
+/** The new-task box over whatever page is open. Escape or a click outside closes it, and the text is kept. */
+function NewTask({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+    ref.current?.querySelector('textarea')?.focus();
+  }, []);
+  return (
+    <dialog ref={ref} className="new-task-box" aria-labelledby="new-task-title" onClose={onClose} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="new-task-head">
+        <h2 id="new-task-title">New task</h2>
+        <button className="btn icon" aria-label="Close" onClick={onClose}>
+          <X size={15} />
+        </button>
+      </div>
+      {children}
+    </dialog>
   );
 }

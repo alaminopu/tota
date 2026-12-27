@@ -4,7 +4,7 @@ import type { Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, isActive, plural } from '../lib/format';
-import { useMarker } from './ui';
+import { ModeIcon, useMarker } from './ui';
 
 const HINTS: Record<Mode, string> = {
   code: 'Describe a change to make…',
@@ -17,14 +17,17 @@ export default function Composer({
   tota,
   run,
   onStarted,
-  inputRef,
+  drafts,
+  setDrafts,
 }: {
   tota: Tota;
   run: Run | null;
   onStarted: (id: string) => void;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** Unsent text for each task, and under `new`. Kept by the app so it survives closing the box. */
+  drafts: Record<string, string>;
+  setDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 }) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [mode, setMode] = useState<Mode>('code');
   const [planFirst, setPlanFirst] = useState(false);
   const [withLocal, setWithLocal] = useState(false);
@@ -44,7 +47,7 @@ export default function Composer({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [text, key, inputRef]);
+  }, [text, key]);
 
   const submit = async () => {
     const prompt = text.trim();
@@ -95,6 +98,7 @@ export default function Composer({
               <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes}>
                 {(['code', 'review', 'ask'] as Mode[]).map((m) => (
                   <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}>
+                    <ModeIcon mode={m} bare />
                     {m[0].toUpperCase() + m.slice(1)}
                   </button>
                 ))}
