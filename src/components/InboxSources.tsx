@@ -9,7 +9,6 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const name = kind === 'slack' ? 'Slack' : 'Linear';
-  const demo = c.integrationMode === 'emulator';
   const saved = tota.secrets[kind];
   const feed = tota.inbox?.[kind];
 
@@ -31,70 +30,55 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
     : feed?.error ?? (feed?.configured ? `Connected${feed.account ? ` to ${feed.account}` : ''}` : 'Not connected');
 
   return (
-    <>
-      <div className="panel">
-        <Setting title="Status">
-          <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>{status}</span>
+    <div className="panel">
+      <Setting title="Status">
+        <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>{status}</span>
+      </Setting>
+      <Setting
+        title={kind === 'slack' ? 'Bot token' : 'API key'}
+        help={
+          kind === 'slack' ? (
+            <>
+              Create an app at{' '}
+              <button className="link" onClick={() => openLink('https://api.slack.com/apps')}>api.slack.com/apps</button> with the
+              scopes channels:read, channels:history, users:read and chat:write. Install it, then invite the bot to your channels.
+            </>
+          ) : (
+            <>
+              Create one in{' '}
+              <button className="link" onClick={() => openLink('https://linear.app/settings/account/security')}>Linear’s security settings</button>.
+            </>
+          )
+        }
+      >
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(token);
+          }}
+        >
+          <input className="field" type="password" autoComplete="off" aria-label={`${name} token`} placeholder={saved ? '••••••••' : kind === 'slack' ? 'xoxb-…' : 'lin_api_…'} value={token} onChange={(e) => setToken(e.target.value)} />
+          <button className="btn primary" disabled={busy || !token.trim()}>
+            Save
+          </button>
+          {saved && (
+            <button type="button" className="btn" disabled={busy} onClick={() => void save('')}>
+              Disconnect
+            </button>
+          )}
+        </form>
+      </Setting>
+      {kind === 'slack' ? (
+        <Setting title="Channels in your inbox" help="Separate with commas. Leave empty for channels the bot has joined.">
+          <SavedInput aria-label="Channels" placeholder="#engineering, #incidents" value={c.slackChannels} onSave={(slackChannels) => void set({ slackChannels })} />
         </Setting>
-        {!demo && (
-          <Setting
-            title={kind === 'slack' ? 'Bot token' : 'API key'}
-            help={
-              kind === 'slack' ? (
-                <>
-                  Create an app at{' '}
-                  <button className="link" onClick={() => openLink('https://api.slack.com/apps')}>api.slack.com/apps</button> with the
-                  scopes channels:read, channels:history, users:read and chat:write. Install it, then invite the bot to your channels.
-                </>
-              ) : (
-                <>
-                  Create one in{' '}
-                  <button className="link" onClick={() => openLink('https://linear.app/settings/account/security')}>Linear’s security settings</button>.
-                </>
-              )
-            }
-          >
-            <form
-              className="inline-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save(token);
-              }}
-            >
-              <input className="field" type="password" autoComplete="off" aria-label={`${name} token`} placeholder={saved ? '••••••••' : kind === 'slack' ? 'xoxb-…' : 'lin_api_…'} value={token} onChange={(e) => setToken(e.target.value)} />
-              <button className="btn primary" disabled={busy || !token.trim()}>
-                Save
-              </button>
-              {saved && (
-                <button type="button" className="btn" disabled={busy} onClick={() => void save('')}>
-                  Disconnect
-                </button>
-              )}
-            </form>
-          </Setting>
-        )}
-        {kind === 'slack' ? (
-          <Setting title="Channels in your inbox" help="Separate with commas. Leave empty for channels the bot has joined.">
-            <SavedInput aria-label="Channels" placeholder="#engineering, #incidents" value={c.slackChannels} onSave={(slackChannels) => void set({ slackChannels })} />
-          </Setting>
-        ) : (
-          <Setting title="Team" help="Team key, such as ENG. Leave empty for all teams.">
-            <SavedInput aria-label="Team key" placeholder="ENG" value={c.linearTeam} onSave={(linearTeam) => void set({ linearTeam })} />
-          </Setting>
-        )}
-      </div>
-      <h2>For trying things out</h2>
-      <div className="panel">
-        <Setting title="Use demo data" help={<>Read Slack and Linear from the local emulator instead. Start it with <code>docker compose up -d</code>.</>}>
-          <Toggle on={demo} label="Use demo data" onChange={(on) => void set({ integrationMode: on ? 'emulator' : 'live' })} />
+      ) : (
+        <Setting title="Team" help="Team key, such as ENG. Leave empty for all teams.">
+          <SavedInput aria-label="Team key" placeholder="ENG" value={c.linearTeam} onSave={(linearTeam) => void set({ linearTeam })} />
         </Setting>
-        {demo && (
-          <Setting title="Emulator address">
-            <SavedInput className="mono" aria-label="Emulator address" value={c.emulatorUrl} onSave={(emulatorUrl) => void set({ emulatorUrl })} />
-          </Setting>
-        )}
-      </div>
-    </>
+      )}
+    </div>
   );
 }
 

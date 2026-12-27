@@ -60,6 +60,7 @@ fn env() -> Option<&'static Env> {
         unsafe {
             std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
             std::env::set_var("PI_OFFLINE", "1");
+            std::env::set_var("TOTA_EMULATOR", format!("http://127.0.0.1:{port}"));
             std::env::set_var("TEST_API_KEY", "TOPSECRET");
             let old = std::env::var_os("PATH").unwrap();
             let dirs = std::iter::once(root.join("bin")).chain(std::env::split_paths(&old));
@@ -303,8 +304,6 @@ fn setup(name: &str) -> Option<T> {
     let engine = Engine::new(dir.join("home"), Arc::new(|_, _| {}));
     let mut c = engine.config();
     c.daily_cap_usd = 0.0;
-    c.integration_mode = "emulator".into();
-    c.emulator_url = format!("http://127.0.0.1:{}", e.port);
     engine.save_config(c).unwrap();
     Some(T { engine, repo })
 }
@@ -834,9 +833,8 @@ async fn live_github() {
 #[ignore = "uses the network"]
 async fn live_slack_and_linear() {
     let t = setup("live-services").unwrap();
-    let mut c = t.engine.config();
-    c.integration_mode = "live".into();
-    t.engine.save_config(c).unwrap();
+    // SAFETY: this test runs by itself.
+    unsafe { std::env::remove_var("TOTA_EMULATOR") };
     let ws = t.repo.display().to_string();
     let set = |s: Secrets| t.engine.update_secrets(|x| *x = s).unwrap();
     set(Secrets { slack_token: "xoxb-invalid".into(), linear_api_key: "lin_api_invalid".into() });

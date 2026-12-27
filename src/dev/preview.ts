@@ -83,7 +83,7 @@ const transcript: Record<string, Message[]> = {
 
 const boot: Boot = {
   config: {
-    version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: {}, integrationMode: 'live', emulatorUrl: 'http://127.0.0.1:8000',
+    version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: {},
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
     maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true,
   },

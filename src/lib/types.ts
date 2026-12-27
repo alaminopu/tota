@@ -108,8 +108,6 @@ export interface Config {
   recentWorkspaces: string[];
   workspaces: Record<string, { setupCommand: string }>;
   memory: { id: string; rule: string; workspace: string; createdAt: number }[];
-  integrationMode: 'live' | 'emulator';
-  emulatorUrl: string;
   slackChannels: string;
   linearTeam: string;
   githubDraftDefault: boolean;

@@ -78,4 +78,4 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 ### Demo Slack and Linear data
 
-`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Then turn on **Use demo data** under Integrations, Slack.
+`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Start the app with `TOTA_EMULATOR=http://127.0.0.1:8000 bun run tauri:dev` to use it. Release builds ignore this.

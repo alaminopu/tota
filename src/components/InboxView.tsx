@@ -41,15 +41,6 @@ export default function InboxView({
         </button>
       </header>
 
-      {tota.config?.integrationMode === 'emulator' && (
-        <div className="notice quiet">
-          <div>Showing demo Slack and Linear data from the local emulator.</div>
-          <button className="btn" onClick={() => onSettings('slack')}>
-            Change
-          </button>
-        </div>
-      )}
-
       <Section title="Linear" feed={inbox?.linear} connect="Add a Linear API key to see open issues here." onConnect={() => onSettings('linear')} empty="No open issues.">
         {inbox?.linear.items.map((i) => {
           const run = existing('linear', i.id);

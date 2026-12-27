@@ -1,5 +1,4 @@
-//! Slack, Linear and GitHub. "live" talks to the real services; "emulator"
-//! sends the same Slack and Linear calls to a local Backlot container.
+//! Slack, Linear and GitHub, for the inbox and routines.
 
 use crate::engine::Engine;
 use crate::store::{PullRequest, Source};
@@ -104,13 +103,15 @@ struct Endpoint {
     token: String,
 }
 
-fn emulated(e: &Engine) -> Option<String> {
-    let c = e.config();
-    (c.integration_mode == "emulator").then(|| c.emulator_url.trim_end_matches('/').to_string())
+/// Development builds only: `TOTA_EMULATOR=http://127.0.0.1:8000` sends Slack
+/// and Linear calls to a local Backlot container.
+fn emulated() -> Option<String> {
+    let url = std::env::var("TOTA_EMULATOR").ok().filter(|u| cfg!(debug_assertions) && !u.is_empty())?;
+    Some(url.trim_end_matches('/').to_string())
 }
 
 fn slack(e: &Engine) -> Option<Endpoint> {
-    if let Some(base) = emulated(e) {
+    if let Some(base) = emulated() {
         return Some(Endpoint { url: format!("{base}/slack/api"), token: EMULATOR_TOKEN.into() });
     }
     let token = e.secrets().slack_token;
@@ -118,7 +119,7 @@ fn slack(e: &Engine) -> Option<Endpoint> {
 }
 
 fn linear(e: &Engine) -> Option<Endpoint> {
-    if let Some(base) = emulated(e) {
+    if let Some(base) = emulated() {
         return Some(Endpoint { url: format!("{base}/linear/graphql"), token: EMULATOR_TOKEN.into() });
     }
     let token = e.secrets().linear_api_key;
@@ -217,7 +218,7 @@ pub fn parse_channels(raw: &str) -> Vec<String> {
 pub async fn slack_messages(e: &Engine, only: &[String]) -> Result<Vec<SlackMessage>, String> {
     let ep = slack(e).ok_or("Slack is not connected.")?;
     let all = slack_channels(e).await?;
-    let demo = emulated(e).is_some();
+    let demo = emulated().is_some();
     let picked: Vec<Channel> = if only.is_empty() {
         all.into_iter().filter(|c| c.is_member || demo).take(8).collect()
     } else {

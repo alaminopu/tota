@@ -203,7 +203,6 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .line-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .line.boxed { padding: 8px 10px 8px 14px; border-radius: 12px; box-shadow: var(--lift); margin-bottom: 16px; }
 .notice { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 16px; margin-bottom: 26px; border-radius: 10px; background: var(--accent-bg); }
-.notice.quiet { padding: 8px 10px 8px 14px; background: var(--subtle); color: var(--ink-2); }
 .empty { padding: 44px 20px; text-align: center; color: var(--ink-2); }
 .empty p { max-width: 54ch; margin: 0 auto 16px; }
 .empty-title { font-size: 15px; font-weight: 600; color: var(--ink); margin-bottom: 6px; }
