@@ -1,6 +1,7 @@
 //! Owns every run: queueing, the pi worker process, approvals, and what
 //! happens to the result. The UI only renders what this module emits.
 
+use crate::claude_code;
 use crate::git;
 use crate::integrations;
 use crate::mcp::Mcp;
@@ -357,7 +358,6 @@ impl Engine {
         if !matches!(req.mode.as_str(), "code" | "review" | "ask") {
             return Err(format!("Unknown task type: {}", req.mode));
         }
-        self.check_can_run()?;
         let ws = git::inspect(&req.workspace).await;
         if !ws.exists {
             return Err(format!("Folder not found: {}", req.workspace));
@@ -369,7 +369,8 @@ impl Engine {
         let title = Some(req.title.trim())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
-        let own = self.config().workspaces.get(&ws.path).map(|w| w.model.clone());
+        let model = req.model.filter(|m| !m.trim().is_empty()).or_else(|| self.own_model(&ws.path));
+        self.check_can_run_with(model.as_deref())?;
         let now = now_ms();
         let id = format!("run-{now}-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let mut r = Run {
@@ -380,7 +381,7 @@ impl Engine {
             status: Status::Queued,
             created_at: now,
             updated_at: now,
-            model: req.model.or(own).filter(|m| !m.trim().is_empty()),
+            model,
             plan_first: req.plan_first && edits && !req.autopilot,
             autopilot: req.autopilot && edits,
             auto_rounds: 0,
@@ -436,15 +437,44 @@ impl Engine {
         self.get_run(&id)
     }
 
-    pub(crate) fn check_can_run(&self) -> Result<(), String> {
+    /// Whether a new task in this project could start now.
+    pub(crate) fn check_can_run_in(&self, workspace: &str) -> Result<(), String> {
+        self.check_can_run_with(self.own_model(workspace).as_deref())
+    }
+
+    /// The model chosen for this project, if it has its own.
+    fn own_model(&self, workspace: &str) -> Option<String> {
+        self.config().workspaces.get(workspace).map(|w| w.model.clone()).filter(|m| !m.trim().is_empty())
+    }
+
+    /// With a model that is not billed, the spending limit is no reason to wait.
+    fn check_can_run_with(&self, model: Option<&str>) -> Result<(), String> {
         if self.paused() {
             return Err("Tota is paused. Resume it first.".into());
         }
         let cap = self.config().daily_cap_usd;
-        if cap > 0.0 && self.spent_today() >= cap {
+        if cap > 0.0 && self.spent_today() >= cap && !self.on_plan(model) {
             return Err(format!("Today's ${cap:.2} spending limit is used up. Raise it in Settings → Limits."));
         }
         Ok(())
+    }
+
+    /// The model Claude Code should use, if it does the work.
+    fn claude_model(&self, model: Option<&str>) -> Option<String> {
+        let cfg = self.config();
+        match model {
+            Some(m) => m.strip_prefix(claude_code::PREFIX).map(str::to_string),
+            None => (cfg.agent == "claude-code").then_some(cfg.claude_model),
+        }
+    }
+
+    /// Work on a plan costs nothing, so it does not count toward the spending limit.
+    fn on_plan(&self, model: Option<&str>) -> bool {
+        claude_code::on_plan() && self.claude_model(model).is_some()
+    }
+
+    pub(crate) fn check_task(&self, id: &str) -> Result<(), String> {
+        self.check_can_run_with(self.get_run(id)?.model.as_deref())
     }
 
     /// Let a finished read-only task make changes from its next message on. It gets its
@@ -455,7 +485,7 @@ impl Engine {
         if r.edits() {
             return Ok(());
         }
-        self.check_can_run()?;
+        self.check_task(id)?;
         can_branch(&git::inspect(&r.workspace).await)?;
         self.update(id, |r| {
             r.allow_edits = Some(true);
@@ -508,7 +538,7 @@ impl Engine {
             }
             None => {}
         }
-        self.check_can_run()?;
+        self.check_task(id)?;
         self.say(id, "user", text);
         self.update(id, |r| {
             r.auto_rounds = 0;
@@ -614,7 +644,7 @@ impl Engine {
                     Cmd::Answer { .. } => {}
                 }
             }
-            let blocked = self.check_can_run().err();
+            let blocked = self.check_task(&id).err();
             if more && blocked.is_none() {
                 self.update(&id, |r| r.status = Status::Queued);
                 continue;
@@ -887,7 +917,8 @@ impl Engine {
         Ok(Some(file))
     }
 
-    async fn spawn_pi(&self, r: &Run, offers: &[Offer]) -> Result<Child, String> {
+    /// Start the agent. With Claude Code, a bridge stands in for pi and speaks like it.
+    async fn spawn_agent(&self, r: &Run, offers: &[Offer]) -> Result<Child, String> {
         let cfg = self.config();
         let place = r.tries.as_ref().map(|_| Place::of(&self.paths, &r.id));
         let root = place.as_ref().map_or_else(|| PathBuf::from(r.worktree.as_deref().unwrap_or(&r.workspace)), |p| p.app.clone());
@@ -949,29 +980,53 @@ impl Engine {
         if !services.is_empty() {
             tools += ",integration_tools,integration_call";
         }
-        let mut cmd = command("pi");
-        own_group(&mut cmd);
-        cmd.args(["--mode", "rpc", "--tools", &tools]).args(crate::util::PI_ISOLATED)
-            .arg("--extension")
-            .arg(&ext)
-            .arg("--session-dir")
-            .arg(&sessions)
-            .arg("--append-system-prompt")
-            .arg(system_prompt(r, &cfg, &services, offers) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace)));
-        if place.is_some() {
-            // Its instructions and skills are someone else's words, and could be links to the user's files.
-            cmd.args(["--no-context-files", "--no-skills"]);
-        }
-        if let Some(f) = r.session_file.as_deref().filter(|f| Path::new(f).exists()) {
-            cmd.arg("--session").arg(f);
-        }
-        let model = match &r.model {
-            Some(m) => Some(m.clone()),
-            None => crate::pi_config::automatic_model().await,
+        let prompt = system_prompt(r, &cfg, &services, offers) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
+        let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
+        let claude = self.claude_model(r.model.as_deref());
+        let name = if claude.is_some() { "Claude Code" } else { "pi" };
+        let mut cmd = if let Some(model) = claude {
+            claude_code::worker(claude_code::Job {
+                worker: &worker,
+                id: &r.id,
+                root: &root,
+                extension: &ext,
+                sessions: &sessions,
+                session,
+                tools: &tools,
+                prompt,
+                // In a tryout, its instructions are someone else's words.
+                context: place.is_none(),
+                model: &model,
+                effort: &cfg.claude_effort,
+                budget: (cfg.daily_cap_usd > 0.0).then(|| cfg.daily_cap_usd - self.spent_today()),
+            })
+            .await?
+        } else {
+            let mut cmd = command("pi");
+            cmd.args(["--mode", "rpc", "--tools", &tools]).args(crate::util::PI_ISOLATED)
+                .arg("--extension")
+                .arg(&ext)
+                .arg("--session-dir")
+                .arg(&sessions)
+                .arg("--append-system-prompt")
+                .arg(prompt);
+            if place.is_some() {
+                // Its instructions and skills are someone else's words, and could be links to the user's files.
+                cmd.args(["--no-context-files", "--no-skills"]);
+            }
+            if let Some(f) = session {
+                cmd.arg("--session").arg(f);
+            }
+            let model = match &r.model {
+                Some(m) => Some(m.clone()),
+                None => crate::pi_config::automatic_model().await,
+            };
+            if let Some(m) = model {
+                cmd.arg("--model").arg(m);
+            }
+            cmd
         };
-        if let Some(m) = model {
-            cmd.arg("--model").arg(m);
-        }
+        own_group(&mut cmd);
         cmd.current_dir(&root)
             .env("TOTA_POLICY", &policy)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -979,10 +1034,10 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
+            if name == "pi" && e.kind() == std::io::ErrorKind::NotFound {
                 "pi is not installed. Open Settings → Agent for the install command.".into()
             } else {
-                format!("Could not start pi: {e}")
+                format!("Could not start {name}: {e}")
             }
         })
     }
@@ -993,7 +1048,7 @@ impl Engine {
             Err(e) => return End::Failed(e),
         };
         let offers = proposals::offers(self, &r).await;
-        let mut child = match self.spawn_pi(&r, &offers).await {
+        let mut child = match self.spawn_agent(&r, &offers).await {
             Ok(c) => c,
             Err(e) => return End::Failed(e),
         };
@@ -1003,6 +1058,7 @@ impl Engine {
             crate::job::hold(pid, h);
         }
         self.pids.lock().unwrap().insert(id.into(), pid);
+        let free = self.on_plan(r.model.as_deref());
         let mut stdin = child.stdin.take();
         let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
         let mut stderr = child.stderr.take().expect("piped");
@@ -1100,7 +1156,7 @@ impl Engine {
                         }
                         if stopping.is_none() {
                             let cap = self.config().daily_cap_usd;
-                            if cap > 0.0 && self.spent_today() >= cap && w.running {
+                            if cap > 0.0 && self.spent_today() >= cap && w.running && !free {
                                 send(&mut stdin, json!({ "type": "abort" })).await;
                                 break End::Failed(format!("Stopped at today's ${cap:.2} spending limit. Raise it in Settings → Limits, then send a message to continue."));
                             }
@@ -1115,7 +1171,7 @@ impl Engine {
                             Some(why) => End::Stopped(why),
                             None => End::Failed(w.error.take().unwrap_or_else(|| {
                                 let t = tail(text.trim(), 1500);
-                                if t.is_empty() { "pi closed unexpectedly.".into() } else { format!("pi closed unexpectedly:\n{t}") }
+                                if t.is_empty() { "The agent closed unexpectedly.".into() } else { format!("The agent closed unexpectedly:\n{t}") }
                             })),
                         };
                     }
@@ -1479,6 +1535,7 @@ impl Engine {
         for ext in ["policy.json", "sb"] {
             let _ = std::fs::remove_file(self.paths.worker().join(format!("{id}.{ext}")));
         }
+        let _ = std::fs::remove_dir_all(claude_code::folder(&self.paths.worker(), id));
         let _ = std::fs::remove_dir_all(self.paths.shots(id));
         let sessions = self.paths.home.join("sessions");
         if let Some(f) = r.session_file.filter(|f| Path::new(f).starts_with(&sessions)) {
@@ -1591,7 +1648,7 @@ impl Engine {
                 if now.auto_rounds >= MAX_FIXES {
                     return self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
                 }
-                if let Err(why) = self.check_can_run() {
+                if let Err(why) = self.check_task(id) {
                     return self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
                 }
                 let round = now.auto_rounds + 1;
@@ -1636,7 +1693,7 @@ impl Engine {
     /// Go on with the task behind a pull request, because reviewers commented on it.
     /// With `act`, what it changes is pushed right away. Otherwise it waits for the user, even if Autopilot was on.
     pub fn take_up(self: &Arc<Self>, id: &str, text: String, act: bool) -> Result<Run, String> {
-        self.check_can_run()?;
+        self.check_task(id)?;
         // Held throughout, so a message from the user can't slip in between.
         let mut live = self.live.lock().unwrap();
         if live.contains_key(id) || self.get_run(id)?.active() {
@@ -2051,6 +2108,10 @@ pub fn clean_error(raw: &str) -> String {
 /// pi works in the folder its conversation began in. Point it at the task's own
 /// copy, or its tools would keep using the user's folder.
 fn move_session(file: &Path, dest: &Path) -> Result<(), String> {
+    // Claude Code never works in the project itself, and is told where it is each time.
+    if file.to_string_lossy().ends_with(claude_code::SESSION) {
+        return Ok(());
+    }
     let failed = |e: String| format!("Could not move the conversation to the task's copy: {e}");
     let all = std::fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
     let (first, rest) = all.split_once('\n').unwrap_or((&all, ""));
@@ -2143,6 +2204,7 @@ You don't need to commit. After making changes, call submit_evidence once, then 
 pub(crate) fn credentials(paths: &Paths) -> Vec<PathBuf> {
     let home = home_dir();
     let pi = pi_agent_dir();
+    let claude = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
     let real = |p: PathBuf| real_path(&p).unwrap_or(p);
     [
         ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", ".config/git/credentials", ".config/gcloud", ".azure", ".kube",
@@ -2152,6 +2214,8 @@ pub(crate) fn credentials(paths: &Paths) -> Vec<PathBuf> {
     .map(|d| real(home.join(d)))
     // models.json can hold keys too. Tota's folder has tokens, old state and transcripts.
     .chain([real(pi.join("auth.json")), real(pi.join("models.json")), real(pi.join("mcp.json")), real(pi.join("mcp-auth.json")), real(pi.join("sessions")), real(paths.home.clone())])
+    // Where Claude Code keeps its sign-in outside the keychain, its servers' keys and its transcripts.
+    .chain([home.join(".claude.json"), claude.join(".credentials.json"), claude.join(".claude.json"), claude.join("projects")].map(real))
     .collect()
 }
 

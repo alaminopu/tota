@@ -16,7 +16,7 @@ pub struct PiModelInfo {
     pub thinking: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PiConfig {
     pub binary_path: Option<String>,
@@ -30,6 +30,7 @@ pub struct PiConfig {
     pub recommended: BTreeMap<String, String>,
     /// How each saved provider signs in: `api_key` or `oauth`.
     pub kinds: BTreeMap<String, String>,
+    pub claude_code: crate::claude_code::Status,
     /// Installed from the package pi no longer updates.
     pub outdated: bool,
     pub settings_path: String,
@@ -98,7 +99,7 @@ pub async fn get_pi_config() -> PiConfig {
             configured_providers.sort();
         }
 
-    let (binary_path, version) = resolve_pi_binary().await;
+    let ((binary_path, version), claude_code) = tokio::join!(resolve_pi_binary(), crate::claude_code::status());
 
     let mut models = vec![];
     if binary_path.is_some()
@@ -127,6 +128,7 @@ pub async fn get_pi_config() -> PiConfig {
         recommended: info.recommended,
         kinds: info.kinds,
         outdated: crate::util::pi_outdated().await,
+        claude_code,
         binary_path,
         version,
         default_provider,

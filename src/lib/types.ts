@@ -287,6 +287,10 @@ export interface Config {
   notifications: boolean;
   /** Find out how a project runs as soon as it is added. */
   setUpProjects: boolean;
+  /** 'claude-code', or else pi, which has its own settings. */
+  agent: string;
+  claudeModel: string;
+  claudeEffort: string;
   desk: DeskConfig;
   /** Inbox items the user put away, and when. Newer activity brings them back. */
   inboxDismissed: Record<string, number>;
@@ -377,6 +381,8 @@ export interface PiConfig {
   recommended: Record<string, string>;
   kinds: Record<string, 'api_key' | 'oauth'>;
   outdated: boolean;
+  /** The Claude Code on this computer. `plan` is null when Anthropic bills its use. */
+  claudeCode: { installed: boolean; signedIn: boolean; /** It gave no answer. */ unknown?: boolean; plan: string | null };
 }
 
 export interface Integration {

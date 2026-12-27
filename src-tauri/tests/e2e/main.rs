@@ -2,6 +2,7 @@
 //! path is covered: worker, guardrails, OS sandbox, worktrees, publishing.
 //! Skipped when `pi` is not installed.
 
+mod claude;
 mod day;
 mod desk;
 mod gitlab;
@@ -66,6 +67,9 @@ fn env() -> Option<&'static Env> {
         std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
         std::fs::write(root.join("pi/auth.json"), r#"{"other":{"type":"api_key","key":"TOPSECRET"}}"#).unwrap();
         std::fs::write(root.join("pi/settings.json"), r#"{"defaultProvider":"mock","defaultModel":"m"}"#).unwrap();
+        if std::env::var_os("TOTA_LIVE_CLAUDE").is_none() {
+            claude::fake_claude(&root.join("bin"));
+        }
         if live_repo().is_none() {
             fake_gh(&root.join("bin"));
         }
@@ -73,6 +77,8 @@ fn env() -> Option<&'static Env> {
         unsafe {
             std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
             std::env::set_var("PI_OFFLINE", "1");
+            // Not a key, or pi would use it.
+            std::env::set_var("ANTHROPIC_CUSTOM_HEADERS", "x: TOPSECRET");
             std::env::set_var("TOTA_EMULATOR", format!("http://127.0.0.1:{port}"));
             std::env::set_var("TEST_API_KEY", "TOPSECRET");
             let old = std::env::var_os("PATH").unwrap();
@@ -289,7 +295,9 @@ async fn serve(mut s: tokio::net::TcpStream) {
     };
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let (code, kind, out) = if let Some(r) = service(&path, &head, &body) {
+    let (code, kind, out) = if path == "/claude/step" {
+        (200, "application/json", script(body["messages"].as_array().map(Vec::as_slice).unwrap_or(&[])).to_string())
+    } else if let Some(r) = service(&path, &head, &body) {
         r
     } else if let Some(r) = jira::service(&path, &head, &body) {
         r

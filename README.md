@@ -32,7 +32,7 @@ bun install
 bun run tauri:build
 ```
 
-Then open **Settings, Agent** and add an API key for Claude or another provider, or sign in with a ChatGPT or GitHub Copilot plan.
+Then open **Settings, Agent** and choose what does the work: the Claude Code you already have installed and signed in, a ChatGPT or GitHub Copilot plan, or an API key for Claude or another provider.
 
 ## Docs
 

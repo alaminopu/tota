@@ -30,9 +30,10 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 | Path | Purpose |
 | --- | --- |
-| `src-tauri/src/engine.rs` | Owns tasks: pi processes, approvals, limits, apply and publish |
+| `src-tauri/src/engine.rs` | Owns tasks: agent processes, approvals, limits, apply and publish |
 | `src-tauri/src/git.rs` | Worktrees, diffs, commits |
 | `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
+| `src-tauri/resources/claude-bridge.mjs`, `src-tauri/src/claude_code.rs` | Runs a task with Claude Code instead: speaks pi's protocol to the engine, and lends Claude Code the extension's tools over MCP |
 | `src-tauri/src/routines.rs`, `integrations.rs`, `jira.rs`, `gitlab.rs`, `sentry.rs` | Triggers; Slack, Linear, GitHub, Jira, GitLab and Sentry |
 | `src-tauri/src/desk.rs` | The user's work from every service and project, and the tasks started for it |
 | `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |
@@ -42,9 +43,11 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 ## The browser preview
 
-`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?nested` (a project inside another, and a missing one), `?tour` (the website's walkthrough).
+`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?cc` (Claude Code in use), `?claude=none` or `?claude=out` (not installed, not signed in), `?nested` (a project inside another, and a missing one), `?tour` (the website's walkthrough).
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
+
+`TOTA_LIVE_CLAUDE=haiku cargo test --test e2e live_claude -- --ignored --nocapture` runs one small task with the Claude Code you are signed in to. It uses a little of your plan.
 
 `TOTA_LIVE_PR=https://github.com/owner/repo/pull/1 cargo test --test e2e live_pr -- --ignored --nocapture` reads a real pull request with your `gh` sign-in.
 
