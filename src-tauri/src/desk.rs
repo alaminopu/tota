@@ -189,11 +189,11 @@ pub fn current(e: &Engine) -> Desk {
     Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, team_note: s.team.note }
 }
 
-/// GitLab has no teams, so there everyone else is one.
+/// GitLab has no teams, so there everyone else is one. It already said so of those only to look at.
 fn of_team(team: &api::Team, i: &DeskItem) -> bool {
     match i.source.kind.as_str() {
         "github" => team.has(&i.who),
-        "gitlab" => i.kind != "pr",
+        "gitlab" => if i.kind == "open" { i.team } else { i.kind != "pr" },
         _ => false,
     }
 }
@@ -211,27 +211,34 @@ fn announce(e: &Engine) {
 }
 
 /// The settings and tasks at one moment, to judge items by.
-struct Now {
+struct Now<'a> {
+    e: &'a Engine,
     cfg: Config,
     /// Newest first.
     runs: Vec<Run>,
     started_today: u32,
-    /// Why nothing at all can start by itself now.
-    limit: Option<String>,
 }
 
-impl Now {
-    fn new(e: &Engine) -> Self {
+impl<'a> Now<'a> {
+    fn new(e: &'a Engine) -> Self {
         let cfg = e.config();
         let runs = e.list_runs();
         let started_today = runs.iter().filter(|r| r.desk_key.is_some() && is_today(r.created_at)).count() as u32;
-        let cap = cfg.desk.per_day;
-        let used_up = || {
-            let tasks = if cap == 1 { "task" } else { "tasks" };
-            (started_today >= cap).then(|| format!("Today's limit of {cap} {tasks} is used up. You can still start this one yourself."))
+        Now { e, cfg, runs, started_today }
+    }
+
+    /// Why this can't start by itself now. Money only counts for a model that is billed.
+    fn limit(&self, s: &Saved, f: &Found) -> Option<String> {
+        let goes_on = f.item.kind == "pr" && !fails(f, &self.runs, s.started.get(&f.item.key));
+        let can = match behind(&self.runs, f).filter(|_| goes_on) {
+            Some(r) => self.e.check_task(&r.id),
+            None => self.e.check_can_run_in(&workspace(&self.cfg, f)),
         };
-        let limit = e.check_can_run().err().or_else(used_up);
-        Now { cfg, runs, started_today, limit }
+        let cap = self.cfg.desk.per_day;
+        can.err().or_else(|| {
+            let tasks = if cap == 1 { "task" } else { "tasks" };
+            (self.started_today >= cap).then(|| format!("Today's limit of {cap} {tasks} is used up. You can still start this one yourself."))
+        })
     }
 
     fn show(&self, s: &Saved, f: &Found) -> DeskItem {
@@ -263,7 +270,7 @@ impl Now {
         if self.worn_out(s, f) {
             return Some(format!("Tota took up comments on this {MAX_ROUNDS} times. Have a look, and start it again if you want."));
         }
-        self.limit.clone().or_else(|| s.failed.get(&f.item.key).cloned())
+        self.limit(s, f).or_else(|| s.failed.get(&f.item.key).cloned())
     }
 }
 
@@ -395,8 +402,10 @@ pub async fn refresh(e: &Arc<Engine>) {
         s.take(batches, &runs);
         // Where they could not be read, the last ones stay.
         s.open = open.into_iter().filter_map(|(place, all)| Some((place.clone(), all.or_else(|| s.open.remove(&place))?))).collect();
-        if !team.failed || s.team.members.is_empty() {
-            s.team = team;
+        let known = std::mem::take(&mut s.team.members);
+        s.team = team;
+        if s.team.failed && s.team.members.is_empty() {
+            s.team.members = known;
         }
     }) {
         eprintln!("tota: {why}");
@@ -497,16 +506,22 @@ async fn open_pulls(e: &Engine) -> (Vec<(String, Option<Vec<DeskItem>>)>, api::T
         if !gitlab && team == api::Team::default() {
             team = api::github_team(e.desk.team(), cwd).await;
         }
-        let found = api::all_open(e, &w).await.ok();
+        let found = match api::all_open(e, &w).await {
+            // Signed out: what it showed may be private, and can't be checked any more.
+            Err(m) if !gitlab && !api::github_connected(&m) => Some(vec![]),
+            other => other.ok(),
+        };
         out.push((w.clone(), found.map(|all| all.into_iter().map(|p| from_open(p, &w)).collect())));
     }
     (out, team)
 }
 
 fn from_open(pr: api::Pr, workspace: &str) -> DeskItem {
+    let team = pr.team;
     let mut item = from_pr(api::MyPr { pr, ..Default::default() }, workspace).item;
     item.key = format!("open:{}", item.url);
     item.kind = "open".into();
+    item.team = team;
     item
 }
 
@@ -690,11 +705,8 @@ async fn start_due(e: &Arc<Engine>) {
         let _one = e.desk.starting.lock().await;
         // The user may have started or dismissed it, or changed the settings, since.
         let (now, s) = (Now::new(e), saved(e));
-        if now.limit.is_some() {
-            break;
-        }
         let place = workspace(&now.cfg, &f);
-        if place.is_empty() || !now.should_start(&s, &f) || now.worn_out(&s, &f) {
+        if place.is_empty() || !now.should_start(&s, &f) || now.worn_out(&s, &f) || now.limit(&s, &f).is_some() {
             continue;
         }
         let level = level(&now.cfg, &f);

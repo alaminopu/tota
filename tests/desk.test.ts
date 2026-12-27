@@ -87,4 +87,8 @@ test('Team shows pull requests by who wrote them, and All shows every one', () =
   expect(keys('all')).toHaveLength(6);
   expect(keys('team')).toEqual(['review:1', 'pr:3', 'open:5']);
   expect(keys('mine')).toEqual(['pr:3', 'issue:4']);
+  // While a review of it is busy or has something to say, that is where it is shown.
+  const review = (r: Partial<Run>) => [run({ source: { kind: 'github', id: '5', label: '', url: 'u5' } as Run['source'], ...r })];
+  const has = (runs: Run[]) => listFor('team', desk, runs).some((g) => g.kind === 'open');
+  expect([has(review({ status: 'running' })), has(review({ proposals: [ready('slack_reply')] })), has(review({}))]).toEqual([false, false, true]);
 });

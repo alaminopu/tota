@@ -40,6 +40,7 @@ export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; des
         </div>
       )}
       {any && groups.length === 0 && <div className="line dim"><span>{whose === 'mine' ? 'Nothing of your own to do.' : <Rich text={desk.teamNote || 'Your team has no open pull requests.'} />}</span></div>}
+      {whose === 'team' && groups.length > 0 && desk.teamNote && <div className="line dim"><span><Rich text={desk.teamNote} /></span></div>}
       {groups.map((g) => {
         const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);
         return (

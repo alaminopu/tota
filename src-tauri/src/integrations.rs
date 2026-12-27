@@ -529,7 +529,7 @@ pub async fn all_open(e: &Engine, workspace: &str) -> Result<Vec<Pr>, String> {
 #[serde(default)]
 pub struct Team {
     pub members: Vec<String>,
-    /// Why there are none.
+    /// Why there are none, or why they may be out of date.
     pub note: String,
     /// They could not be read this time.
     #[serde(skip)]
@@ -558,16 +558,16 @@ pub async fn github_team(cache: &TeamCache, cwd: &Path) -> Team {
             *cache = Some((Instant::now(), team.clone()));
             team
         }
-        // What was true a while ago is better than nothing.
-        Err(why) => cache.as_ref().map(|(_, t)| t.clone()).unwrap_or_else(|| Team {
-            members: vec![],
+        // What was true a while ago is better than nothing, as long as it says so.
+        Err(why) => Team {
+            members: cache.as_ref().map(|(_, t)| t.members.clone()).unwrap_or_default(),
             failed: true,
-            note: if why.contains("scope") || why.contains("403") || why.contains("404") {
+            note: if ["scope", "403", "404", "401", "gh auth login"].iter().any(|w| why.contains(w)) {
                 "GitHub did not let Tota read your teams. Run `gh auth refresh -s read:org` in a terminal.".into()
             } else {
                 "Your GitHub teams could not be read just now.".into()
             },
-        }),
+        },
     }
 }
 

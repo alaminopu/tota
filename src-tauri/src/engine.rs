@@ -369,8 +369,7 @@ impl Engine {
         let title = Some(req.title.trim())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
-        let own = self.config().workspaces.get(&ws.path).map(|w| w.model.clone());
-        let model = req.model.or(own).filter(|m| !m.trim().is_empty());
+        let model = req.model.filter(|m| !m.trim().is_empty()).or_else(|| self.own_model(&ws.path));
         self.check_can_run_with(model.as_deref())?;
         let now = now_ms();
         let id = format!("run-{now}-{}", self.seq.fetch_add(1, Ordering::Relaxed));
@@ -438,8 +437,14 @@ impl Engine {
         self.get_run(&id)
     }
 
-    pub(crate) fn check_can_run(&self) -> Result<(), String> {
-        self.check_can_run_with(None)
+    /// Whether a new task in this project could start now.
+    pub(crate) fn check_can_run_in(&self, workspace: &str) -> Result<(), String> {
+        self.check_can_run_with(self.own_model(workspace).as_deref())
+    }
+
+    /// The model chosen for this project, if it has its own.
+    fn own_model(&self, workspace: &str) -> Option<String> {
+        self.config().workspaces.get(workspace).map(|w| w.model.clone()).filter(|m| !m.trim().is_empty())
     }
 
     /// With a model that is not billed, the spending limit is no reason to wait.
@@ -468,7 +473,7 @@ impl Engine {
         claude_code::on_plan() && self.claude_model(model).is_some()
     }
 
-    fn check_task(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn check_task(&self, id: &str) -> Result<(), String> {
         self.check_can_run_with(self.get_run(id)?.model.as_deref())
     }
 
