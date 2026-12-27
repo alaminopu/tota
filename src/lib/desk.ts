@@ -1,5 +1,5 @@
 import type { CalEvent, Desk, DeskItem, Level, Proposal, Run } from './types';
-import { isActive, needsYou } from './format';
+import { isActive, needsYou, plural } from './format';
 
 export const dayKey = (at: number | Date) => new Date(at).toLocaleDateString('sv');
 /** Noon, so moving by whole days never trips over a clock change. */
@@ -64,7 +64,7 @@ export function deskGroups(items: DeskItem[], runs: Run[], hidden: Set<string> =
 function urgency(i: DeskItem) {
   // Linear counts from urgent (1) to low (4), and 0 is "none".
   if (i.kind === 'issue') return i.priority || FAR;
-  if (i.kind === 'pr') return i.checks === 'fail' || i.review === 'CHANGES_REQUESTED' ? 0 : i.review === 'APPROVED' ? 1 : i.isDraft ? 3 : 2;
+  if (i.kind === 'pr') return i.checks === 'fail' || i.comments || i.review === 'CHANGES_REQUESTED' ? 0 : i.review === 'APPROVED' ? 1 : i.isDraft ? 3 : 2;
   return 0;
 }
 
@@ -75,6 +75,7 @@ export function itemState(i: DeskItem): { text: string; tone: '' | 'coral' | 'sa
   if (i.kind === 'mention') return null;
   if (i.checks === 'fail') return { text: 'Checks failed', tone: 'coral' };
   if (i.kind === 'review') return i.checks === 'pending' ? { text: 'Checks running', tone: '' } : null;
+  if (i.comments) return { text: plural(i.comments, 'comment'), tone: 'amber' };
   if (i.review === 'CHANGES_REQUESTED') return { text: 'Changes requested', tone: 'amber' };
   if (i.isDraft) return { text: 'Draft', tone: '' };
   if (i.checks === 'pending') return { text: 'Checks running', tone: '' };
@@ -130,9 +131,9 @@ export const LEVEL_NOTES: Record<'reviews' | 'mentions' | 'ownPrs' | 'issues', R
     do: 'Looks into the message and replies in the thread as the Tota bot.',
   },
   ownPrs: {
-    off: 'You look into failures yourself.',
-    prepare: 'Finds out why the checks fail and tells you how to fix it.',
-    do: 'Fixes the cause and pushes it to your pull request. It never merges it.',
+    off: 'You look into failed checks and review comments yourself.',
+    prepare: 'Explains why checks fail, and makes the changes reviewers ask for. You push them.',
+    do: 'Fixes failed checks and what reviewers ask for, and pushes to your pull request. It never merges it.',
   },
   issues: {
     off: 'You start issues yourself.',

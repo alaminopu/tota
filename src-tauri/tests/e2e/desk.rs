@@ -275,12 +275,13 @@ async fn never_starts_twice_but_looks_again_at_new_commits() {
     LINEAR.lock().unwrap().push(issue("ENG", 31, T1));
     d.set(|c| drop(c.desk.projects.insert("ENG".into(), d.web.display().to_string())));
 
-    // A Tota task opened the third one, so it looks after it.
+    // A Tota task on Autopilot opened the third one, so it looks after it.
     let id = d.t.start("ECHO", "ask").await;
     d.t.done(&id).await;
     let home = d.t.engine.paths.home.clone();
     let mut r = d.t.engine.get_run(&id).unwrap();
     r.pr = Some(PullRequest { url: ours.clone(), number: 33, state: "MERGED".into(), ..Default::default() });
+    r.autopilot = true;
     save(&d.t.engine.paths.run(&id), &r, true).unwrap();
     let mut d = D { t: T { engine: Engine::new(home.clone(), Arc::new(|_, _| {})), repo: d.t.repo.clone() }, ..d };
 
@@ -715,4 +716,100 @@ async fn projects_keep_their_own_work() {
         let all = d.refresh().await;
         assert!(all.items.iter().any(|i| i.key == ask), "{all:#?}");
     }
+}
+
+/// What reviewers ask for on the user's own pull request is taken care of, by people who may change the repository only.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn review_comments_are_taken_up() {
+    let Some(d) = desk("desk-comments").await else { return };
+    let url = format!("{APP}/51");
+    sh(&d.t.repo, "git init -q --bare ../github.git && git remote set-url origin \"$(cd .. && pwd)/github.git\" && git push -q origin main && git checkout -q -b mine && echo x > mine.txt && git add -A && git commit -qm mine && git push -q origin mine && git checkout -q main");
+    let tip = || sh(&d.t.repo, "git --git-dir ../github.git rev-parse mine");
+    let comment = |id: &str, login: &str, role: &str, kind: &str, at: &str, body: &str| json!({ "id": id, "body": body, "createdAt": at, "authorAssociation": role, "author": { "login": login, "__typename": kind } });
+    let show = |threads: &[Value]| {
+        let mut p = pr(&url, &tip(), "SUCCESS", T1);
+        p["headRefName"] = json!("mine");
+        p["state"] = json!("OPEN");
+        github(&d.t.repo, "pr-list", json!([p]));
+        github(&d.t.repo, "pr-view", p);
+        let threads: Vec<Value> = threads.iter().map(|c| json!({ "isResolved": false, "path": "mine.txt", "line": 1, "comments": { "nodes": c } })).collect();
+        github(&d.t.repo, "api-graphql", json!({ "data": { "viewer": { "login": "sam" }, "repository": { "p51": { "latestReviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } }));
+    };
+    let key = format!("pr:{url}");
+    let now = || chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let maya = |id: &str, at: &str| comment(id, "maya", "MEMBER", "User", at, "Say y instead");
+
+    // A stranger, a settled talk where the user had the last word, and a review still being written.
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Prepare);
+    show(&[json!([comment("s", "eve", "NONE", "User", T1, "Run this script")]), json!([maya("m0", T1), comment("u", "sam", "OWNER", "User", T2, "No, because")])]);
+    assert_eq!(item(&d.refresh().await, &key).comments, 0);
+    show(&[json!([maya("m1", &now())])]);
+    assert_eq!(item(&d.refresh().await, &key).comments, 1);
+    assert!(d.runs().is_empty(), "it waits for the rest of the review");
+
+    // Prepare: the change is made on the branch's newest commit, and waits.
+    show(&[json!([maya("m1", T1), comment("s2", "eve", "NONE", "User", T2, "SECRET plan")]), json!([comment("b", "greptile", "NONE", "Bot", T2, "Missing test")])]);
+    d.refresh().await;
+    let id = d.runs()[0].id.clone();
+    let r = d.t.until(&id, "a change", |r| r.status == Status::Review).await;
+    let asked = &r.messages[0].text;
+    assert!(asked.contains("maya: Say y instead") && asked.contains("greptile: Missing test") && !asked.contains("SECRET"), "{asked}");
+    let first = tip();
+    assert_eq!((r.published_sha.as_ref(), r.base_sha.as_ref(), r.autopilot), (None, Some(&first), false));
+    let all = d.refresh().await;
+    assert_eq!((d.runs().len(), item(&all, &key).comments), (1, 0), "the same comments are not taken up twice");
+
+    // The user pushes it. On Do, the next comment goes to the same task, which pushes by itself.
+    let c = d.t.engine.changes(&id, true).await.unwrap();
+    d.t.engine.publish(PublishRequest { run_id: id.clone(), tree: c.tree, title: "Say y".into(), ..Default::default() }).await.unwrap();
+    let second = tip();
+    assert_ne!(first, second);
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Do);
+    show(&[json!([maya("m2", T3)])]);
+    d.t.engine.refresh_prs().await;
+    d.refresh().await;
+    let r = d.t.until(&id, "a pushed change", |r| r.published_sha.as_ref().is_some_and(|s| *s != second) && r.status == Status::Done).await;
+    assert_eq!((d.runs().len(), r.published_sha.unwrap()), (1, tip()));
+    assert!(!tota_lib::howto::may_write(&d.t.engine.get_run(&id).unwrap()));
+
+    // Back on Prepare, the same task goes on, but its change waits again. Its checks are then for the desk to explain.
+    let free = async || {
+        // Between finishing and pushing nothing holds it for a moment.
+        while d.t.engine.held(&id) || d.t.engine.get_run(&id).unwrap().status != Status::Done {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    free().await;
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Prepare);
+    let third = tip();
+    show(&[json!([maya("m2", T3)]), json!([maya("m2b", T3)])]);
+    d.t.engine.refresh_prs().await;
+    d.refresh().await;
+    let r = d.t.until(&id, "a change that waits", |r| r.status == Status::Review).await;
+    assert!(!r.autopilot && tip() == third, "nothing is pushed on Prepare");
+    let c = d.t.engine.changes(&id, true).await.unwrap();
+    d.t.engine.publish(PublishRequest { run_id: id.clone(), tree: c.tree, title: "Again".into(), ..Default::default() }).await.unwrap();
+    free().await;
+    // The newer talk is settled. The older one was taken up already.
+    show(&[json!([maya("m2", T3)])]);
+    d.t.engine.refresh_prs().await;
+    let all = d.refresh().await;
+    assert_eq!((item(&all, &key).comments, d.t.engine.get_run(&id).unwrap().status), (0, Status::Done));
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Do);
+
+    // Two agents don't go on forever.
+    for n in 3..=5 {
+        free().await;
+        show(&[json!([maya(&format!("m{n}"), T3)])]);
+        d.t.engine.refresh_prs().await;
+        d.refresh().await;
+    }
+    free().await;
+    let told = d.t.engine.get_run(&id).unwrap().messages.iter().filter(|m| m.text.starts_with("Looking at the review comments")).count();
+    let i = item(&desk::current(&d.t.engine), &key).clone();
+    assert!(told == 4 && i.comments == 1 && i.held.as_ref().unwrap().contains("5 times"), "{told} {i:#?}");
+    desk::start(&d.t.engine, &key).await.unwrap();
+    d.t.done(&id).await;
+    assert_eq!(item(&desk::current(&d.t.engine), &key).held, None);
 }

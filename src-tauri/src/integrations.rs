@@ -5,6 +5,7 @@ use crate::store::{Channels, PullRequest, Source};
 use crate::util::{now_ms, run};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -457,6 +458,19 @@ pub struct MyPr {
     pub deletions: u64,
     /// Its branch is in another repository.
     pub fork: bool,
+    /// On the user's own: what reviewers still wait for.
+    pub comments: Comments,
+}
+
+/// Review comments nobody has settled yet, whose last word is not the user's.
+#[derive(Debug, Clone, Default)]
+pub struct Comments {
+    pub open: u32,
+    /// The last word of each, to tell whether anything was said since.
+    pub ids: Vec<String>,
+    /// When the newest was said.
+    pub at: String,
+    pub text: String,
 }
 
 pub fn github_connected(error: &str) -> bool {
@@ -474,9 +488,63 @@ pub async fn my_pull_requests(cwd: &Path) -> Result<Vec<MyPr>, String> {
         my_prs(cwd, &["--search", "review-requested:@me -author:@me draft:false sort:updated-desc"], true),
         my_prs(cwd, &["--author", "@me"], false),
     );
-    let (mut asked, own) = (asked?, own?);
+    let (mut asked, mut own) = (asked?, own?);
+    // Not being able to read them is no reason to hide the pull requests.
+    if let Ok(mut all) = open_comments(&own, cwd).await {
+        own.iter_mut().for_each(|p| p.comments = all.remove(&p.pr.number).unwrap_or_default());
+    }
     asked.retain(|p| !p.pr.is_draft && !own.iter().any(|o| o.pr.url == p.pr.url));
     Ok(asked.into_iter().chain(own).collect())
+}
+
+async fn open_comments(prs: &[MyPr], cwd: &Path) -> Result<HashMap<u64, Comments>, String> {
+    let Some((owner, name)) = prs.first().and_then(|p| p.pr.url.split_once("github.com/")).and_then(|(_, rest)| {
+        let mut parts = rest.split('/');
+        Some((parts.next()?.to_string(), parts.next()?.to_string()))
+    }) else {
+        return Ok(HashMap::new());
+    };
+    let who = "id body createdAt authorAssociation author { login __typename }";
+    let each: String = prs.iter().map(|p| {
+        let n = p.pr.number;
+        format!("p{n}: pullRequest(number: {n}) {{ latestReviews(first: 20) {{ nodes {{ {who} state }} }} reviewThreads(last: 60) {{ nodes {{ isResolved path line comments(last: 20) {{ nodes {{ {who} }} }} }} }} }} ")
+    }).collect();
+    let query = format!("query=query($owner: String!, $name: String!) {{ viewer {{ login }} repository(owner: $owner, name: $name) {{ {each}}} }}");
+    let raw = run("gh", &["api", "graphql", "-f", &query, "-f", &format!("owner={owner}"), "-f", &format!("name={name}")], cwd).await?;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let me = v["data"]["viewer"]["login"].as_str().unwrap_or("");
+    Ok(prs.iter().map(|p| (p.pr.number, waiting(&v["data"]["repository"][format!("p{}", p.pr.number)], me))).collect())
+}
+
+fn waiting(pr: &Value, me: &str) -> Comments {
+    // Anyone can comment on a public repository. Only people who may change it, and apps installed there, are listened to.
+    let known = |c: &Value| c["author"]["__typename"] == "Bot" || matches!(c["authorAssociation"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
+    let mine = |c: &Value| c["author"]["login"] == me && !me.is_empty();
+    let list = |v: &Value| v["nodes"].as_array().cloned().unwrap_or_default();
+    let mut out = Comments::default();
+    let mut heard = |c: &Value| {
+        out.at = text(&c["createdAt"]).max(std::mem::take(&mut out.at));
+        out.ids.push(text(&c["id"]));
+    };
+    let mut parts = vec![];
+    for t in list(&pr["reviewThreads"]).iter().filter(|t| t["isResolved"] != true) {
+        let said: Vec<Value> = list(&t["comments"]).into_iter().filter(|c| known(c) || mine(c)).collect();
+        let Some(last) = said.last().filter(|c| !mine(c)) else { continue };
+        heard(last);
+        let line = t["line"].as_u64().map(|l| format!(":{l}")).unwrap_or_else(|| " (the line has changed since)".into());
+        let talk: Vec<String> = said.iter().map(|c| format!("{}: {}", text(&c["author"]["login"]), crate::util::truncate(text(&c["body"]).trim(), 3000))).collect();
+        parts.push(format!("## {}{line}\n{}", text(&t["path"]), talk.join("\n\n")));
+    }
+    for r in list(&pr["latestReviews"]).iter().filter(|r| r["state"] == "CHANGES_REQUESTED" && known(r) && !mine(r)) {
+        let body = text(&r["body"]);
+        if !body.trim().is_empty() {
+            heard(r);
+            parts.push(format!("## About the whole change\n{}: {}", text(&r["author"]["login"]), crate::util::truncate(body.trim(), 3000)));
+        }
+    }
+    out.open = parts.len() as u32;
+    out.text = parts.join("\n\n");
+    out
 }
 
 async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>, String> {
@@ -493,6 +561,7 @@ async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>
         additions: p["additions"].as_u64().unwrap_or(0),
         deletions: p["deletions"].as_u64().unwrap_or(0),
         fork: p["isCrossRepository"] == true,
+        comments: Comments::default(),
     };
     Ok(v.as_array().into_iter().flatten().map(one).collect())
 }

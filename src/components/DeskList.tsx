@@ -4,7 +4,7 @@ import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { deskGroups, itemState, KINDS, taskOf } from '../lib/desk';
-import { baseName, timeAgo } from '../lib/format';
+import { baseName, isActive, timeAgo } from '../lib/format';
 import { reviewRequest } from '../lib/inbox';
 import { homeOf } from '../lib/projects';
 import { ProjectPicker } from './Automation';
@@ -96,7 +96,11 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
         {i.held && !run && !homeless && <span className="desk-held">{i.held}</span>}
       </button>
       {state && (!run || i.kind === 'pr') && <span className={`tag ${state.tone}`}><span>{state.text}</span></span>}
-      {run && i.kind === 'pr' && run.id !== i.runId ? null : run ? (
+      {!!i.comments && i.checks !== 'fail' && i.workspace && !(run && isActive(run.status)) ? (
+        <button className="btn" disabled={busy} onClick={() => void start()}>
+          {busy ? 'Starting…' : 'Answer'}
+        </button>
+      ) : run && i.kind === 'pr' && run.id !== i.runId ? null : run ? (
         <button onClick={() => onOpen(run.id)}>
           <StatusTag run={run} />
         </button>

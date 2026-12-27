@@ -4,7 +4,7 @@
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
 use crate::integrations as api;
-use crate::store::{Channels, Config, Level, Onto, Paths, Run, Source, load, save};
+use crate::store::{Channels, Config, Level, Onto, Paths, Run, Source, Status, load, save};
 use crate::util::{is_today, now_ms, truncate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+/// A review is given some time to arrive as a whole.
+const COMMENTS_WAIT_MS: u64 = 120_000;
+/// Two agents could go on answering each other.
+const MAX_ROUNDS: u32 = 5;
 /// Older Slack mentions are history, not work.
 const MENTION_DAYS: u64 = 14;
 /// How many started and dismissed items to remember.
@@ -40,6 +44,8 @@ pub struct DeskItem {
     /// Pull requests: APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | "".
     pub review: String,
     pub is_draft: bool,
+    /// The user's own pull requests: review comments that wait for an answer.
+    pub comments: u32,
     /// Issues: Linear's 0 (none), 1 (urgent) to 4 (low).
     pub priority: i64,
     /// Issues: the state's name. Pull requests: the branch.
@@ -85,6 +91,10 @@ struct Found {
     head: String,
     /// Pull requests: the branch is in another repository.
     fork: bool,
+    /// The user's own pull requests: what reviewers wait for, the id of each, and when the newest was said.
+    asked: String,
+    asked_ids: Vec<String>,
+    asked_at: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -92,6 +102,10 @@ struct Found {
 struct Started {
     at: u64,
     head: String,
+    /// The review comments it was given.
+    asked_ids: Vec<String>,
+    /// How often it took up comments by itself since the user last did.
+    rounds: u32,
 }
 
 /// Kept in `desk.json`, so the desk is there right at launch.
@@ -197,6 +211,9 @@ impl Now {
         item.workspace = workspace(&self.cfg, f);
         item.run_id = run_for(&self.runs, f).map(|r| r.id.clone());
         item.dismissed = is_dismissed(s, f);
+        if !unanswered(f, s.started.get(&f.item.key)) {
+            item.comments = 0;
+        }
         item.held = self.should_start(s, f).then(|| self.why_not(s, f)).flatten();
         item
     }
@@ -205,9 +222,17 @@ impl Now {
         self.cfg.desk.on && level(&self.cfg, f) != Level::Off && !is_dismissed(s, f) && is_due(f, &self.runs, s.started.get(&f.item.key))
     }
 
+    fn worn_out(&self, s: &Saved, f: &Found) -> bool {
+        let before = s.started.get(&f.item.key);
+        !fails(f, &self.runs, before) && before.is_some_and(|b| b.rounds >= MAX_ROUNDS)
+    }
+
     fn why_not(&self, s: &Saved, f: &Found) -> Option<String> {
         if workspace(&self.cfg, f).is_empty() {
             return Some(format!("Choose a project for {}", team(f)));
+        }
+        if self.worn_out(s, f) {
+            return Some(format!("Tota took up comments on this {MAX_ROUNDS} times. Have a look, and start it again if you want."));
         }
         self.limit.clone().or_else(|| s.failed.get(&f.item.key).cloned())
     }
@@ -239,14 +264,35 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     if run.is_some_and(Run::active) {
         return false;
     }
+    if f.item.kind == "pr" {
+        // While a change waits for the user, more comments only join the next round.
+        let settled = now_ms().saturating_sub(f.asked_at) >= COMMENTS_WAIT_MS && run.is_none_or(|r| r.status != Status::Review);
+        return fails(f, runs, before) || (unanswered(f, before) && settled);
+    }
     // It may have read a newer commit than the one it was started for. That counts once it has reported.
     let read = run.filter(|r| r.report.is_some()).and_then(|r| r.reviewed_sha.as_ref()) == Some(&f.head);
     let new_commit = !read && before.is_some_and(|b| b.head != f.head);
     match f.item.kind.as_str() {
         "review" => new_commit || (before.is_none() && run.is_none()),
-        "pr" => f.item.checks == "fail" && (new_commit || before.is_none()) && !runs.iter().any(|r| opened(r, f) || pushed(r, f)),
         _ => before.is_none() && run.is_none(),
     }
+}
+
+/// The checks of the user's own pull request fail on a commit no task has looked at.
+/// Only a task on Autopilot follows the checks of what it published. One that tried and gave up leaves that commit to the user.
+fn fails(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
+    let new = before.is_none_or(|b| b.head != f.head);
+    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| (r.autopilot && opened(r, f)) || ((r.autopilot || r.auto_rounds > 0) && published(r, f)))
+}
+
+/// Reviewers said something on the user's own pull request since a task last looked.
+fn unanswered(f: &Found, before: Option<&Started>) -> bool {
+    f.asked_ids.iter().any(|id| before.is_none_or(|b| !b.asked_ids.contains(id)))
+}
+
+/// The task whose work is the pull request's newest commit, to go on with.
+fn behind<'a>(runs: &'a [Run], f: &Found) -> Option<&'a Run> {
+    runs.iter().find(|r| r.edits() && r.published_sha.as_ref() == Some(&f.head) && r.pr.as_ref().is_some_and(|p| p.url == f.item.url && p.state == "OPEN"))
 }
 
 /// This task published the pull request, and looks after it.
@@ -254,9 +300,9 @@ fn opened(r: &Run, f: &Found) -> bool {
     r.onto.is_none() && f.item.kind == "pr" && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
 }
 
-/// This task pushed the pull request's newest commit, so it looks at those checks itself.
-fn pushed(r: &Run, f: &Found) -> bool {
-    r.onto.is_some() && r.published_sha.as_ref() == Some(&f.head) && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
+/// The pull request's newest commit is this task's.
+fn published(r: &Run, f: &Found) -> bool {
+    r.published_sha.as_ref() == Some(&f.head) && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
 }
 
 /// The newest task for an item. `runs` has the newest first.
@@ -358,7 +404,7 @@ impl Saved {
             if let Some(r) = run_for(runs, f) {
                 // Older tasks did not note it. Looking twice is better than missing a commit.
                 let guess = if f.item.at <= r.created_at { f.head.clone() } else { String::new() };
-                self.started.entry(f.item.key.clone()).or_insert_with(|| Started { at: r.created_at, head: r.reviewed_sha.clone().unwrap_or(guess) });
+                self.started.entry(f.item.key.clone()).or_insert_with(|| Started { at: r.created_at, head: r.reviewed_sha.clone().unwrap_or(guess), ..Default::default() });
             }
         }
         forget_oldest(&mut self.started, |s| s.at);
@@ -431,12 +477,15 @@ async fn mentions(e: &Engine, channels: &Channels, user: &str) -> Result<Vec<Fou
 }
 
 fn from_pr(p: api::MyPr, workspace: &str) -> Found {
-    let api::MyPr { pr, to_review, body, head, review, additions, deletions, fork } = p;
+    let api::MyPr { pr, to_review, body, head, review, additions, deletions, fork, comments } = p;
     let kind = if to_review { "review" } else { "pr" };
     Found {
         place: workspace.into(),
         head,
         fork,
+        asked: comments.text,
+        asked_ids: comments.ids,
+        asked_at: iso_time(&comments.at),
         item: DeskItem {
             key: format!("{kind}:{}", pr.url),
             kind: kind.into(),
@@ -450,6 +499,7 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
             checks: pr.checks,
             review,
             is_draft: pr.is_draft,
+            comments: comments.open,
             state: pr.branch,
             additions,
             deletions,
@@ -544,17 +594,28 @@ async fn start_due(e: &Arc<Engine>) {
             break;
         }
         let place = workspace(&now.cfg, &f);
-        if place.is_empty() || !now.should_start(&s, &f) {
+        if place.is_empty() || !now.should_start(&s, &f) || now.worn_out(&s, &f) {
             continue;
         }
-        let result = match request(&f, level(&now.cfg, &f), place).await {
-            Ok(Some(mut req)) => {
-                req.desk_key = Some(f.item.key.clone());
-                launch(e, &f, req).await.map(|_| ())
+        let level = level(&now.cfg, &f);
+        let before = s.started.get(&f.item.key);
+        let result = if f.item.kind == "pr" && !fails(&f, &now.runs, before) {
+            // Still finishing its last push. The next look comes soon enough.
+            if behind(&now.runs, &f).is_some_and(|r| e.held(&r.id)) {
+                continue;
             }
-            // Nothing to say about these checks yet.
-            Ok(None) => Ok(()),
-            Err(why) => Err(why),
+            let rounds = before.map_or(0, |b| b.rounds) + 1;
+            answer(e, &now.runs, &f, level, place, rounds, true).await.map(|_| ())
+        } else {
+            match request(&f, level, place).await {
+                Ok(Some(mut req)) => {
+                    req.desk_key = Some(f.item.key.clone());
+                    launch(e, &f, req).await.map(|_| ())
+                }
+                // Nothing to say about these checks yet.
+                Ok(None) => Ok(()),
+                Err(why) => Err(why),
+            }
         };
         let kept = change(e, |s| match result {
             Ok(()) => drop(s.failed.remove(&f.item.key)),
@@ -569,18 +630,51 @@ async fn start_due(e: &Arc<Engine>) {
 }
 
 async fn launch(e: &Arc<Engine>, f: &Found, req: StartRequest) -> Result<Run, String> {
-    let key = &f.item.key;
-    let before = saved(e).started.get(key).cloned();
     // Checks that fail later on the same commit still deserve a look.
     let counts = f.item.kind != "pr" || f.item.checks == "fail";
-    if counts {
+    let mark = Started { at: now_ms(), head: f.head.clone(), ..mark_of(e, f) };
+    noting(e, &f.item.key, counts.then_some(mark), async { e.start(req).await }).await
+}
+
+/// Take up the review comments on the user's own pull request.
+async fn answer(e: &Arc<Engine>, runs: &[Run], f: &Found, level: Level, workspace: String, rounds: u32, by_itself: bool) -> Result<Run, String> {
+    let act = level == Level::Do;
+    let mark = Started { at: now_ms(), asked_ids: f.asked_ids.clone(), rounds, ..mark_of(e, f) };
+    noting(e, &f.item.key, Some(mark), async {
+        if let Some(r) = behind(runs, f) {
+            return e.take_up(&r.id, answer_prompt(f), act);
+        }
+        let title = format!("Comments on PR #{}: {}", f.item.source.id, f.item.title);
+        let mut req = if f.fork || f.head.is_empty() {
+            // A branch in someone's fork can't be pushed to from here.
+            own_pr_request(f, workspace, None)
+        } else {
+            let onto = Onto { branch: f.item.state.clone(), sha: f.head.clone(), checks: f.item.checks.clone() };
+            StartRequest { mode: "code".into(), prompt: answer_prompt(f), autopilot: act, onto: Some(onto), ..base(f, workspace) }
+        };
+        req.title = title;
+        req.desk_key = by_itself.then(|| f.item.key.clone());
+        e.start(req).await
+    })
+    .await
+}
+
+fn mark_of(e: &Engine, f: &Found) -> Started {
+    saved(e).started.get(&f.item.key).cloned().unwrap_or_default()
+}
+
+/// Start something for an item, and remember that with `mark`.
+async fn noting(e: &Arc<Engine>, key: &str, mark: Option<Started>, start: impl Future<Output = Result<Run, String>>) -> Result<Run, String> {
+    let before = saved(e).started.get(key).cloned();
+    let counts = mark.is_some();
+    if let Some(mark) = mark {
         // Record it first: a crash may skip an item but never start it twice.
-        change(e, |s| drop(s.started.insert(key.clone(), Started { at: now_ms(), head: f.head.clone() })))?;
+        change(e, |s| drop(s.started.insert(key.into(), mark)))?;
     }
-    let run = e.start(req).await;
+    let run = start.await;
     if run.is_err() && counts {
         change(e, |s| match before {
-            Some(b) => drop(s.started.insert(key.clone(), b)),
+            Some(b) => drop(s.started.insert(key.into(), b)),
             None => drop(s.started.remove(key)),
         })?;
     }
@@ -602,6 +696,12 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
         Level::Off => Level::Prepare,
         l => l,
     };
+    if f.item.checks != "fail" && unanswered(&f, saved(e).started.get(key)) {
+        let run = answer(e, &now.runs, &f, level, place, 0, false).await?;
+        let _ = change(e, |s| drop(s.failed.remove(key)));
+        announce(e);
+        return Ok(run);
+    }
     let req = match request(&f, level, place.clone()).await? {
         Some(req) => req,
         None => own_pr_request(&f, place, None),
@@ -653,7 +753,7 @@ fn own_pr_request(f: &Found, workspace: String, log: Option<&str>) -> StartReque
 
 /// Fixes the checks on the pull request's own branch, and pushes there.
 fn fix_request(f: &Found, workspace: String, log: &str) -> StartRequest {
-    let onto = Onto { branch: f.item.state.clone(), sha: f.head.clone() };
+    let onto = Onto { branch: f.item.state.clone(), sha: f.head.clone(), checks: "fail".into() };
     StartRequest { mode: "code".into(), prompt: fix_prompt(f, log), autopilot: true, onto: Some(onto), ..base(f, workspace) }
 }
 
@@ -760,6 +860,26 @@ A great answer starts with the cause in one or two sentences and quotes the line
     )
 }
 
+fn answer_prompt(f: &Found) -> String {
+    let n = &f.item.source.id;
+    format!(
+        "Reviewers commented on the user's pull request #{n}, whose newest commit is checked out here. Take care of the open comments below.
+
+1. Judge each comment against the code. A reviewer can be wrong, or a later commit can have settled it already.
+2. Where it is right, make the smallest change that settles it, with a test where that makes sense. Keep what the pull request is for.
+3. Where it is wrong or a matter of taste, change nothing, and give the reason.
+4. Run the checks that matter.
+
+What you change is pushed to the pull request as one commit, so the title in submit_evidence should say what was addressed. End with one line for each comment, in order: what you did, or why nothing had to change. The user can use those lines as replies.
+
+{}
+
+{}",
+        quoted(&format!("the user's GitHub pull request #{n}"), &[&f.item.title, &f.text]),
+        untrusted_block("the review comments", &truncate(&f.asked, 40_000))
+    )
+}
+
 fn fix_prompt(f: &Found, log: &str) -> String {
     let n = &f.item.source.id;
     format!(
@@ -799,7 +919,7 @@ mod tests {
 
     #[test]
     fn due_once_per_commit() {
-        let before = |head: &str| Some(Started { at: 1, head: head.into() });
+        let before = |head: &str| Some(Started { at: 1, head: head.into(), ..Default::default() });
         let review = found("review", "pass", "b");
         assert!(is_due(&review, &[], None));
         assert!(!is_due(&review, &[], before("b").as_ref()));
@@ -812,14 +932,29 @@ mod tests {
         let failing = found("pr", "fail", "b");
         assert!(is_due(&failing, &[], None) && !is_due(&failing, &[], before("b").as_ref()));
         let pr = PullRequest { url: failing.item.url.clone(), ..Default::default() };
-        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr }))], None));
+        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr, "autopilot": true }))], None));
+        assert!(is_due(&failing, &[task("done", json!({ "pr": pr }))], None), "nobody else looks at these checks");
+        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr, "autoRounds": 3, "publishedSha": "b" }))], None), "it gave up, so another try would too");
+        assert!(is_due(&failing, &[task("done", json!({ "pr": pr, "autoRounds": 3, "publishedSha": "a" }))], None), "someone pushed another commit since");
+        let onto = json!({ "pr": pr, "autoRounds": 3, "onto": { "branch": "x", "sha": "a" }, "publishedSha": "b" });
+        assert!(!is_due(&failing, &[task("done", onto)], before("a").as_ref()));
+    }
+
+    #[test]
+    fn comments_are_taken_up_once() {
+        let mut f = found("pr", "pass", "b");
+        let given = |ids: &[&str]| Started { asked_ids: ids.iter().map(|i| i.to_string()).collect(), ..Default::default() };
+        (f.item.comments, f.asked_ids) = (1, given(&["old"]).asked_ids);
+        assert!(unanswered(&f, None) && !unanswered(&f, Some(&given(&["old", "settled"]))));
+        f.asked_ids.push("new".into());
+        assert!(unanswered(&f, Some(&given(&["old", "settled"]))));
     }
 
     #[test]
     fn a_review_counts_for_the_commit_it_read() {
         // It started for "a", and "b" landed before it read the changes.
         let f = found("review", "pass", "b");
-        let started = |head: &str| Some(Started { at: 1, head: head.into() });
+        let started = |head: &str| Some(Started { at: 1, head: head.into(), ..Default::default() });
         let run = |read: &str| [task("done", json!({ "deskKey": f.item.key, "reviewedSha": read, "report": { "verdict": "approve" } }))];
         let stopped = [task("done", json!({ "deskKey": f.item.key, "reviewedSha": "b" }))];
         assert!(is_due(&f, &stopped, started("a").as_ref()), "it was stopped before it said anything about b");

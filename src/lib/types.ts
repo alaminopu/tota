@@ -103,6 +103,8 @@ export interface DeskItem {
   checks: 'pass' | 'fail' | 'pending' | 'none' | '';
   review: string;
   isDraft: boolean;
+  /** Your own pull requests: review comments waiting for an answer. */
+  comments?: number;
   priority: number;
   state: string;
   additions: number;

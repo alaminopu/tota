@@ -13,7 +13,7 @@ type Kind = 'reviews' | 'mentions' | 'ownPrs' | 'issues';
 export const ROWS: { kind: Kind; title: string; short: string; icon: React.ReactNode }[] = [
   { kind: 'reviews', title: 'Pull requests waiting for your review', short: 'Reviews', icon: <SearchCheck size={15} /> },
   { kind: 'mentions', title: 'Slack messages that mention you', short: 'Mentions', icon: <AtSign size={15} /> },
-  { kind: 'ownPrs', title: 'Your pull requests with failing checks', short: 'Failing checks', icon: <GitPullRequest size={15} /> },
+  { kind: 'ownPrs', title: 'Your own pull requests', short: 'Your pull requests', icon: <GitPullRequest size={15} /> },
   { kind: 'issues', title: 'Issues assigned to you', short: 'Issues', icon: <CircleDot size={15} /> },
 ];
 

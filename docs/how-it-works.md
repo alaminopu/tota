@@ -41,7 +41,8 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 | --- | --- | --- |
 | Pull requests waiting for you | Writes a review, which you read and post | Posts the review as a comment. It never approves |
 | Slack mentions | Looks into it and writes a reply, which you send | Sends the reply |
-| Your failing pull requests | Explains the failure and how to fix it | Fixes it and pushes to your pull request |
+| Your own pull requests: failed checks | Explains the failure and how to fix it | Fixes it and pushes to your pull request |
+| Your own pull requests: review comments | Makes the changes, which you push | Makes the changes and pushes them |
 | Linear issues | Writes a plan, which you approve | Runs the issue on Autopilot |
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
@@ -71,5 +72,7 @@ It stops and hands the task back when:
 Risky commands, such as `sudo` or sending data to another server, are refused. Changes in connected services still ask you. Tasks a routine starts from a Slack message, issue or pull request still ask before each command, because other people wrote that text.
 
 On your own failing pull requests, Tota starts from the newest commit of the branch and adds one commit with the fix. It never overwrites: if someone pushed meanwhile, its fix is not pushed. Then it watches the checks as above. It does not merge a pull request you opened. If the branch is in a fork, it explains the failure instead.
+
+For review comments, Tota waits two minutes so that a review arrives as a whole. It listens to people who may change the repository and to apps installed there, such as review bots, not to strangers on a public repository. It judges each comment, and says what it did or why nothing had to change. It does not reply on GitHub or resolve the comments. After five rounds by itself it stops and asks you.
 
 Merging is up to you, unless you turn on **Let Autopilot merge** in a project's settings. It then merges once the checks pass and any required review is approved, and only the exact commit that was checked.
