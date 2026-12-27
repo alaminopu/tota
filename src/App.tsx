@@ -89,6 +89,8 @@ export default function App() {
   const projects = config.recentWorkspaces;
   const open = (path: string) => {
     setRunId(null);
+    // Go where the project shows. These pages look the same for every project.
+    if (['routines', 'integrations', 'activity'].includes(view) || (view === 'settings' && settingsTab !== 'workspace')) go('today');
     if (path !== ws?.path) void tota.attempt(() => tota.openWorkspace(path));
   };
 

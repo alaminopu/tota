@@ -41,7 +41,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 ## The browser preview
 
-`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?tour` (the website's walkthrough).
+`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?nested` (a project inside another), `?tour` (the website's walkthrough).
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
 

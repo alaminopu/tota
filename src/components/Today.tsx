@@ -119,7 +119,7 @@ export default function Today({
 
       {ws?.exists && ws.changedFiles > 0 && (
         <div className="group">
-          <h2>Your working tree</h2>
+          <h2>Your working tree in {ws.name}</h2>
           <div className="line">
             <span>
               {plural(ws.changedFiles, 'uncommitted file')} on <span className="mono">{ws.branch}</span>
