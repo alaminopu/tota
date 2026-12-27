@@ -26,8 +26,6 @@ interface Policy {
 	gateSensitive: boolean;
 	planFirst: boolean;
 	approveCommands: boolean;
-	/** Nobody is watching: refuse what would need approval instead of waiting. */
-	autopilot: boolean;
 	/** What the user already allowed for the whole task. */
 	allowed: string[];
 	maxSteps: number;
@@ -169,7 +167,11 @@ export default function (pi: any) {
 		}
 	}
 
-	/** `kinds` are what the user can allow for the whole task. All of them have to be. */
+	/**
+	 * Tota answers at once what the user doesn't want to see, by the access the task has at that moment. That can
+	 * change while it runs, so nothing here may depend on it.
+	 * `kinds` are what the user can allow for the whole task. All of them have to be.
+	 */
 	async function approve(ctx: any, kinds: string[], payload: Record<string, unknown>) {
 		if (kinds.length > 0 && kinds.every((k) => allowed.has(k))) return undefined;
 		const r = await ask(ctx, { ...payload, kinds });
@@ -177,7 +179,7 @@ export default function (pi: any) {
 			if (r.remember) kinds.forEach((k) => allowed.add(k));
 			return undefined;
 		}
-		return { block: true, reason: r.feedback ? `The user declined: ${r.feedback}` : "The user declined this action. Take another approach or ask them." };
+		return { block: true, reason: r.refused ? r.refused : r.feedback ? `The user declined: ${r.feedback}` : "The user declined this action. Take another approach or ask them." };
 	}
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
@@ -192,8 +194,6 @@ export default function (pi: any) {
 				return { block: true, reason: "The user stopped the run at its step limit." };
 			}
 			limit = steps + policy.maxSteps;
-			// The user is here now, so questions and approvals go to them again.
-			policy.autopilot = false;
 		}
 
 		// Reading its output or stopping it runs nothing.
@@ -209,7 +209,7 @@ export default function (pi: any) {
 			// A page can be any app on this computer, and a script in it can send what the agent has read to anyone.
 			if (!policy.approveCommands || (!input.url && !input.script)) return undefined;
 			const what = [input.url && `Open ${input.url}`, input.script].filter(Boolean).join("\n");
-			return approve(ctx, [`look:${what}`], { kind: "command", auto: true, command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
+			return approve(ctx, [`look:${what}`], { kind: "command", auto: true, outside: true, command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
 		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";
@@ -231,8 +231,7 @@ export default function (pi: any) {
 			}
 			if (changes) {
 				if (!inside(real)) return { block: true, reason: `Only files inside ${root} can be changed.` };
-				// On Autopilot the edit stays in the copy, and Tota stops before publishing it.
-				if (policy.gateSensitive && !policy.autopilot && sensitive.some((r) => r.test(rel))) {
+				if (policy.gateSensitive && sensitive.some((r) => r.test(rel))) {
 					return approve(ctx, [`path:${rel}`], { kind: "path", auto: true, path: rel, tool: toolName, preview: String(input.content ?? JSON.stringify(input.edits ?? input.newText ?? "", null, 2)).slice(0, 4000) });
 				}
 			} else if (exposesCredentials(real, toolName !== "read" && toolName !== "ls")) {
@@ -253,10 +252,10 @@ export default function (pi: any) {
 			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);
 			const held = (why: string) => HELD.includes(why) && !!policy.sandbox && !policy.approveCommands;
 			const risk = risks.find((why) => !held(why)) ?? risks[0];
-			if (risk && (policy.autopilot || policy.tryout)) return { block: true, reason: `Not allowed while nobody is watching: ${risk.toLowerCase()}. Find another way, or leave it out and say so.` };
+			if (risk && policy.tryout) return { block: true, reason: `Not allowed while nobody is watching: ${risk.toLowerCase()}. Find another way, or leave it out and say so.` };
 			// The user agreed to this for the whole project. The sandbox holds what it does.
 			if (policy.tryout) return undefined;
-			const file = policy.gateSensitive && !policy.autopilot ? sensitiveTarget(command) : undefined;
+			const file = policy.gateSensitive ? sensitiveTarget(command) : undefined;
 			if (risk || file || policy.approveCommands) {
 				const about = file ? `May change a sensitive file: ${file}` : OUTSIDE;
 				// Outside text could steer later commands, so a risky one is only ever allowed as it is.
@@ -265,6 +264,8 @@ export default function (pi: any) {
 				return approve(ctx, exact ? [`cmd:${command}`] : kinds, {
 					kind: "command",
 					auto: risks.every(held),
+					risky: risks.length > 0,
+					outside: policy.approveCommands,
 					command,
 					reason: risk ?? about,
 				});
@@ -328,7 +329,6 @@ export default function (pi: any) {
 			options: Type.Optional(Type.Array(Type.String(), { description: "2-4 short answers" })),
 		}),
 		async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
-			if (policy.autopilot) return text("Nobody is watching. Use your best judgment and state the assumption.");
 			const r = await ask(ctx, { kind: "question", question: p.question, options: p.options ?? [] });
 			return text(r.answer ? `The user answered: ${r.answer}` : "The user did not answer. Use your best judgment and state the assumption.");
 		},

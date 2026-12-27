@@ -205,6 +205,13 @@ fn script(messages: &[Value]) -> Value {
         "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
         "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
         "BASH_MORE" => vec![call("bash", json!({ "command": "echo one" })), call("bash", json!({ "command": "echo two" })), call("bash", json!({ "command": "sudo true" })), say("Ran them.")],
+        "NO_ASK_LATE" => vec![
+            call("write", json!({ "path": ".env", "content": "A=1" })),
+            call("bash", json!({ "command": "sleep 2" })),
+            call("write", json!({ "path": ".env.local", "content": "A=1" })),
+            call("bash", json!({ "command": "sudo true" })),
+            say("Tried."),
+        ],
         "NO_ASK" => vec![
             call("write", json!({ "path": ".env", "content": "A=1" })),
             call("bash", json!({ "command": "echo B=2 >> .env" })),
@@ -539,6 +546,18 @@ async fn a_running_task_can_be_told_to_stop_asking() {
     t.engine.stop(&id);
     t.done(&id).await;
 
+    // From Autopilot back to Edit, it asks at once: nothing of Autopilot stays behind.
+    let id = t.start_with("NO_ASK_LATE", "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
+    t.until(&id, "the first write", |r| tool(r, "write").iter().any(|m| m.output.is_some())).await;
+    t.engine.set_access(&id, false, false).await.unwrap();
+    let r = t.until(&id, "a sensitive file", |r| !r.gates.is_empty()).await;
+    assert_eq!((r.gates[0].kind.as_str(), &r.gates[0].payload["path"]), ("path", &json!(".env.local")), "{r:#?}");
+    t.gate(&id, "path", json!({ "approved": false })).await;
+    let r = t.until(&id, "sudo", |r| !r.gates.is_empty()).await;
+    assert_eq!(r.gates[0].payload["command"], "sudo true");
+    t.gate(&id, "command", json!({ "approved": false })).await;
+    t.done(&id).await;
+
     // Autopilot halfway approves the plan it waits for too.
     let id = t.start_with("PLAN it", "code", |r| r.plan_first = true).await;
     t.until(&id, "plan", |r| !r.gates.is_empty()).await;
@@ -735,9 +754,10 @@ async fn autopilot_carries_a_task_to_merge() {
     t.engine.stop(&id);
     t.done(&id).await;
 
-    // Once you let it go on you are there, so it asks you again.
-    let id = t.start_with("LOOP_ASK", "code", auto).await;
+    // Once you let it go on you are there, so it asks you again, also when it was told not to.
+    let id = t.start_with("LOOP_ASK", "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
     t.gate(&id, "steps", json!({ "approved": true })).await;
+    assert!(!t.engine.get_run(&id).unwrap().no_ask);
     t.gate(&id, "question", json!({ "answer": "Yes" })).await;
     t.done(&id).await;
 }
