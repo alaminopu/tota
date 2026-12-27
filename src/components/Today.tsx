@@ -121,7 +121,7 @@ export function Board({
         <div className="notice">
           <div>
             <strong>{pi.binaryPath ? 'Connect a model provider' : 'Install pi, the coding agent Tota runs'}</strong>
-            <div>{pi.binaryPath ? 'Sign in with ChatGPT or Copilot, or add an API key, to run your first task.' : 'Settings has the install command.'}</div>
+            <div>{pi.binaryPath ? 'Use Claude or another model with an API key, or sign in with your ChatGPT or Copilot plan.' : 'Settings has the install command.'}</div>
           </div>
           <button className="btn primary" onClick={onSettings}>
             Open settings

@@ -206,6 +206,29 @@ impl Mcp {
         Ok(s)
     }
 
+    pub fn preset(&self, preset: &str) -> Option<Server> {
+        self.servers.lock().unwrap().iter().find(|s| s.preset == preset).cloned()
+    }
+
+    /// Add a known service with a token, or give the one that is there a new token.
+    pub async fn use_token(&self, preset: &str, name: &str, url: &str, token: &str) -> Result<(), String> {
+        let mut s = self.preset(preset).unwrap_or_else(|| Server { name: name.into(), preset: preset.into(), ..Default::default() });
+        if self.servers.lock().unwrap().iter().any(|x| x.id != s.id && x.name.eq_ignore_ascii_case(&s.name)) {
+            s.name = format!("{name} tools");
+        }
+        (s.url, s.command, s.enabled) = (url.into(), String::new(), true);
+        self.save(s, Some(Auth { token: token.into(), ..Default::default() })).await.map(|_| ())
+    }
+
+    /// Remove the services that use this token.
+    pub async fn forget_token(&self, token: &str) -> Result<(), String> {
+        let ids: Vec<String> = self.auth.lock().unwrap().iter().filter(|(_, a)| !token.is_empty() && a.token == token).map(|(id, _)| id.clone()).collect();
+        for id in ids {
+            self.remove(&id).await?;
+        }
+        Ok(())
+    }
+
     pub async fn remove(&self, id: &str) -> Result<(), String> {
         self.cancel_login(id);
         self.drop_client(id).await;

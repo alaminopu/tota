@@ -153,6 +153,52 @@ fn slack(e: &Engine) -> Option<Endpoint> {
     (!token.is_empty()).then(|| Endpoint { url: "https://slack.com/api".into(), token })
 }
 
+/// Whose token it is: a personal one (`xoxp-`, or `xoxe.xoxp-` if it expires) or a bot's.
+pub fn slack_as(token: &str) -> &'static str {
+    match token {
+        "" => "",
+        t if t.contains("xoxp-") => "user",
+        _ => "bot",
+    }
+}
+
+/// Connect Slack, or disconnect it with an empty token. A personal token also gives
+/// tasks Slack's own tools, and says who the user is: their Slack id, or nothing for a bot.
+pub async fn slack_save(e: &Engine, token: &str) -> Result<String, String> {
+    let old = e.secrets().slack_token;
+    if token.is_empty() {
+        e.mcp.forget_token(&old).await?;
+        e.update_secrets(|s| s.slack_token = String::new())?;
+        return Ok(String::new());
+    }
+    if !["xoxp-", "xoxb-", "xoxe.xoxp-", "xoxe.xoxb-"].iter().any(|p| token.starts_with(p)) {
+        return Err("That does not look like a Slack token. A personal one starts with `xoxp-`.".into());
+    }
+    let mut at = Endpoint { url: "https://slack.com/api".into(), token: token.into() };
+    if let Some(base) = emulated() {
+        at.url = format!("{base}/slack/api");
+    }
+    let who = at.slack_get("auth.test", &[]).await?;
+    e.update_secrets(|s| s.slack_token = token.into())?;
+    if slack_as(token) == "bot" {
+        // The tools of the personal token this replaces.
+        e.mcp.forget_token(&old).await?;
+        return Ok(String::new());
+    }
+    slack_tools(e).await?;
+    Ok(text(&who["user_id"]))
+}
+
+/// Slack's MCP server, with the user's token.
+pub async fn slack_tools(e: &Engine) -> Result<(), String> {
+    let token = e.secrets().slack_token;
+    if slack_as(&token) != "user" {
+        return Err("Slack's tools need your personal token. Connect Slack again.".into());
+    }
+    let url = emulated().map_or("https://mcp.slack.com/mcp".into(), |b| format!("{b}/slack/mcp"));
+    e.mcp.use_token("slack", "Slack", &url, &token).await
+}
+
 fn linear(e: &Engine) -> Option<Endpoint> {
     if let Some(base) = emulated() {
         return Some(Endpoint { url: format!("{base}/linear/graphql"), token: EMULATOR_TOKEN.into() });
@@ -187,9 +233,9 @@ impl Endpoint {
             return Ok(v);
         }
         Err(match v["error"].as_str().unwrap_or("unknown error") {
-            "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" => "Slack rejected the token. Paste a current bot token in Settings.".into(),
+            "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" => "Slack rejected the token. Paste a current one on the Integrations page.".into(),
             "missing_scope" => format!("The Slack token is missing the `{}` permission.", v["needed"].as_str().unwrap_or("?")),
-            "not_in_channel" | "channel_not_found" => "Invite the Slack bot to that channel first.".into(),
+            "not_in_channel" | "channel_not_found" => "Slack won't show that channel. Join it, or invite the bot, first.".into(),
             other => format!("Slack: {other}"),
         })
     }
