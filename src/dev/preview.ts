@@ -210,7 +210,7 @@ mockIPC(
     switch (cmd) {
       case 'boot': return structuredClone(boot);
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
-      case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...args.howto, runId: null, at: Date.now() }) });
+      case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });
       case 'save_config': return structuredClone(Object.assign(boot.config, args.config));
       case 'inspect_workspace': {
         // Like the engine: a folder inside a repository opens the repository.

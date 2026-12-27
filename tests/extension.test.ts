@@ -22,5 +22,8 @@ test('only requests that surely stay on this computer count as local', () => {
     'curl -d a=1 http://localhost:3000 $OTHER',
     'curl -d a=1 http://localhost:3000 && curl -d a=1 https://example.com',
     'curl -d a=1 "$URL"',
+    'CURL -d a=1 https://example.com',
+    'curl -d a=1 http://localhost:3000 HTTPS://example',
+    'cu\\rl -d a=1 https://example.com',
   ]) expect([c, staysHere(c)]).toEqual([c, false]);
 });

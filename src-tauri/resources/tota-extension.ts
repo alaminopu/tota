@@ -71,15 +71,13 @@ const RISKY: [RegExp, string][] = [
 
 /** Trying out an app that runs on this computer. Anything that could lead elsewhere counts as elsewhere. */
 function staysHere(command: string): boolean {
-	return command
-		.split(/[;|&\n]+/)
-		.filter((s) => /\b(curl|wget)\b/.test(s))
-		.every((s) => {
-			const words = s.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
-			const here = words.filter((w) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?][^@]*)?$/.test(w));
-			const elsewhere = /^(--proxy|--preproxy|--socks|--resolve|--connect-to|--config|--location|--url|--next|-\w*[xKL])|^https?:|^[\w-]+(\.[\w-]+)+(?=$|[:/])|^[$`(]/;
-			return here.length > 0 && words.every((w) => here.includes(w) || !elsewhere.test(w));
-		});
+	const requests = command.split(/[;|&\n]+/).filter((s) => /\b(curl|wget)\b/i.test(s));
+	return requests.length > 0 && requests.every((s) => {
+		const words = s.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
+		const here = words.filter((w) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?][^@]*)?$/i.test(w));
+		const elsewhere = /^(--proxy|--preproxy|--socks|--resolve|--connect-to|--config|--location|--url|--next|-\w*[xKL])|^[A-Za-z][\w+.-]*:\/\/|^[\w-]+(\.[\w-]+)+(?=$|[:/])|^[$`(]/;
+		return here.length > 0 && words.every((w) => here.includes(w) || !elsewhere.test(w));
+	});
 }
 
 function globToRegex(glob: string): RegExp {
@@ -191,9 +189,10 @@ export default function (pi: any) {
 		if (toolName === "serve" && input.op !== "start") return undefined;
 		if (toolName === "look") {
 			if (!planApproved) return { block: true, reason: "The user wants to approve a plan first. Call submit_plan." };
-			// A script in the page can send what the agent has read to anyone.
-			if (!policy.approveCommands || !input.script) return undefined;
-			return approve(ctx, `look:${input.script}`, { kind: "command", command: String(input.script), reason: "Runs in a browser. This task came from an outside message, so it needs your OK" });
+			// A page can be any app on this computer, and a script in it can send what the agent has read to anyone.
+			if (!policy.approveCommands || (!input.url && !input.script)) return undefined;
+			const what = [input.url && `Open ${input.url}`, input.script].filter(Boolean).join("\n");
+			return approve(ctx, `look:${what}`, { kind: "command", command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
 		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";
@@ -280,6 +279,8 @@ export default function (pi: any) {
 
 	const servers = new Map<string, Server>();
 	let browser: Browser | undefined;
+	// One at a time, because they share a page.
+	let looking: Promise<unknown> = Promise.resolve();
 	process.on("exit", () => {
 		servers.forEach(halt);
 		if (!browser) return;
@@ -542,9 +543,17 @@ export default function (pi: any) {
 			}),
 			async execute(id: string, p: any, signal: any) {
 				if (p.url && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/i.test(p.url)) throw new Error("Only pages on this computer can be opened, such as http://localhost:5173/");
-				if (!p.url && !browser) throw new Error("No page is open yet. Give its url.");
-				if (!browser || browser.ended) browser = await openBrowser();
-				const { said, png } = await browser.look(p, signal);
+				const turn = looking.then(async () => {
+					if (signal?.aborted) throw new Error("Stopped.");
+					if (!browser || browser.ended) {
+						if (!p.url) throw new Error(`${browser ? "The browser closed, and its page with it" : "No page is open yet"}. Give its url.`);
+						// Known from the moment it runs, so that it always ends with the task.
+						await openBrowser((b) => (browser = b));
+					}
+					return browser!.look(p, signal);
+				});
+				looking = turn.catch(() => {});
+				const { said, png } = await turn;
 				fs.mkdirSync(policy.shots, { recursive: true, mode: 0o700 });
 				fs.writeFileSync(path.join(policy.shots, `${id.replace(/[^\w-]/g, "_").slice(0, 120)}.txt`), `data:image/png;base64,${png}`, { mode: 0o600 });
 				return { content: [{ type: "text", text: said }, { type: "image", data: png, mimeType: "image/png" }], details: {} };
@@ -648,7 +657,7 @@ function findBrowser(): string | undefined {
 		return apps.flatMap((a) => [`/Applications/${a}.app/Contents/MacOS/${a}`, `${home}/Applications/${a}.app/Contents/MacOS/${a}`]).find((f) => fs.existsSync(f));
 	}
 	if (process.platform === "win32") {
-		const apps = ["Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"];
+		const apps = ["Google\\Chrome\\Application\\chrome.exe", "Chromium\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"];
 		return [ProgramFiles, x86, LOCALAPPDATA].filter(Boolean).flatMap((d) => apps.map((a) => path.join(d!, a))).find((f) => fs.existsSync(f));
 	}
 	const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
@@ -664,7 +673,7 @@ interface Browser {
 }
 
 /** A browser of the agent's own: no window, no profile, and in the sandbox when there is one. */
-async function openBrowser(): Promise<Browser> {
+async function openBrowser(started: (b: Browser) => void): Promise<void> {
 	const bin = findBrowser();
 	if (!bin) throw new Error("No Chrome, Chromium or Edge was found on this computer, so pictures can't be taken. Check the app with curl instead, and say that nobody looked at it.");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tota-browser-"));
@@ -679,23 +688,33 @@ async function openBrowser(): Promise<Browser> {
 		? spawn("/usr/bin/sandbox-exec", ["-f", policy.sandbox, bin, ...args], { cwd: root, env: withoutSecrets(process.env) as NodeJS.ProcessEnv, stdio: "ignore" })
 		: spawn(bin, args, { cwd: root, env: withoutSecrets(process.env) as NodeJS.ProcessEnv, stdio: "ignore", windowsHide: true });
 	const b = { child, dir } as Browser;
+	started(b);
 	child.on("error", (e) => (b.ended = e.message));
 	child.on("exit", (code) => {
-		b.ended = `the browser ended with code ${code}`;
+		b.ended ??= `the browser ended with code ${code}`;
 		fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }, () => {});
 	});
 
+	try {
+		await connect(b);
+	} catch (e: any) {
+		const why = b.ended ?? e.message;
+		halt(b);
+		b.ended ??= why;
+		throw new Error(`The browser could not be started: ${why}`);
+	}
+}
+
+/** Take control of a browser that is starting. */
+async function connect(b: Browser): Promise<void> {
 	const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 	const until = Date.now() + 30_000;
 	let page: any;
 	while (!page) {
-		if (b.ended || Date.now() > until) {
-			halt(b);
-			throw new Error(`The browser could not be started: ${b.ended ?? "it did not answer in time"}.`);
-		}
+		if (b.ended || Date.now() > until) throw new Error("it did not answer in time");
 		await wait(100);
 		try {
-			const port = fs.readFileSync(path.join(dir, "DevToolsActivePort"), "utf8").split("\n")[0];
+			const port = fs.readFileSync(path.join(b.dir, "DevToolsActivePort"), "utf8").split("\n")[0];
 			const all: any[] = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
 			page = all.find((t) => t.type === "page");
 		} catch {}
@@ -720,12 +739,15 @@ async function openBrowser(): Promise<Browser> {
 		else if (m.method === "Log.entryAdded" && m.params.entry.level === "error") errors.push(`${m.params.entry.text} ${m.params.entry.url ?? ""}`);
 	};
 	ws.onclose = () => {
+		// Without this connection it is of no use. The next look starts another.
+		halt(b);
+		b.ended ??= "the connection to it was lost";
 		for (const c of calls.values()) c.no(new Error("The browser closed."));
 		calls.clear();
 	};
 	await new Promise<void>((ok, no) => {
 		ws.onopen = () => ok();
-		ws.onerror = () => no(new Error("The browser could not be reached."));
+		ws.onerror = () => no(new Error("it could not be reached"));
 	});
 	const call = (method: string, params: any = {}, ms = 30_000) =>
 		new Promise<any>((ok, no) => {
@@ -773,7 +795,6 @@ async function openBrowser(): Promise<Browser> {
 			signal?.removeEventListener("abort", stop);
 		}
 	};
-	return b;
 }
 
 /** End a server or browser with everything it started. */

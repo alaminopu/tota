@@ -68,11 +68,21 @@ pub fn of(e: &Engine, workspace: &str) -> HowTo {
     e.howto.0.lock().unwrap().get(workspace).cloned().unwrap_or_default()
 }
 
-/// Saved by the user, or cleared when everything is empty.
-pub fn set(e: &Engine, workspace: &str, mut new: HowTo) -> Result<(), String> {
+/// Changed by the user. Only what they changed, because a task may have
+/// updated the rest since they looked.
+pub fn edit(e: &Engine, workspace: &str, change: &Value) -> Result<(), String> {
+    let mut new = HowTo::default();
+    let given: Vec<bool> = new.fields().into_iter().map(|(name, text)| change[name].as_str().map(|s| *text = s.into()).is_some()).collect();
     new.tidy()?;
-    (new.at, new.run_id) = (now_ms(), None);
-    put(e, |all| drop(all.insert(workspace.into(), new)))
+    put(e, |all| {
+        let old = all.entry(workspace.into()).or_default();
+        for (((_, was), (_, now)), given) in old.fields().into_iter().zip(new.fields()).zip(given) {
+            if given {
+                *was = std::mem::take(now);
+            }
+        }
+        (old.at, old.run_id) = (now_ms(), None);
+    })
 }
 
 fn put(e: &Engine, change: impl FnOnce(&mut BTreeMap<String, HowTo>)) -> Result<(), String> {
@@ -89,9 +99,10 @@ fn put(e: &Engine, change: impl FnOnce(&mut BTreeMap<String, HowTo>)) -> Result<
     Ok(())
 }
 
-/// A task that follows someone else's words must not leave notes for later ones.
+/// A task that began with someone else's words must not leave notes for later
+/// ones: an issue, a message, a pull request, or the logs of failed checks.
 pub fn may_write(r: &Run) -> bool {
-    r.edits() && !r.untrusted
+    r.edits() && !r.untrusted && r.source.is_none() && r.desk_key.is_none() && r.auto_rounds == 0 && r.auto_sha.is_none()
 }
 
 /// From a task. What it leaves out stays as it was.
@@ -167,6 +178,9 @@ mod tests {
         let p = guidance(&r("code", false), &h);
         assert!(p.contains("- Check: bun test\n- It answers at: http://localhost:3000/admin\n") && p.contains("wrong or missing") && !p.contains("Install:"), "{p}");
         assert!(guidance(&r("code", false), &HowTo::default()).contains("Nobody has written down"));
+        let mut issue = r("code", false);
+        issue.source = Some(crate::store::Source { kind: "linear".into(), ..Default::default() });
+        assert!(!may_write(&issue) && !guidance(&issue, &h).contains("save_project_notes"));
         let p = guidance(&r("code", true), &h);
         assert!(p.contains("bun test") && !p.contains("save_project_notes"), "{p}");
         let p = guidance(&r("ask", false), &h);
