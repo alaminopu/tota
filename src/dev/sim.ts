@@ -95,15 +95,16 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
 
   const start = (req: StartRequest) => {
     const now = Date.now();
+    const edits = req.canEdit ?? req.mode === 'code';
     const r: Run = {
-      id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, canEdit: req.canEdit, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
-      untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: req.mode === 'code' || req.canEdit ? 'tota/cart-discounts' : undefined,
-      model: 'anthropic/claude-sonnet', source: req.source, worktree: req.mode === 'code' || req.canEdit ? '/w' : undefined,
+      id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
+      untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: edits ? 'tota/cart-discounts' : undefined,
+      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined,
     };
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt });
     show(r);
-    void (r.mode === 'code' ? code(r) : read(r));
+    void (edits ? code(r) : read(r));
     return structuredClone(r);
   };
 
@@ -132,7 +133,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     start_run: ({ req }) => start(req),
     send_message: ({ id, text, allowEdits }) => {
       const r = find(id);
-      if (allowEdits) show(r, { canEdit: true, worktree: '/w', branch: 'tota/ask' });
+      if (allowEdits) show(r, { allowEdits: true, worktree: '/w', branch: 'tota/ask' });
       say(r, { role: 'user', text });
       if (r.status === 'running') return;
       // A message to a task that is waiting for you is your answer to it.

@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, Folder, GitBranch, Lock, Pencil } from 'lucide-react';
-import type { Mode, Run } from '../lib/types';
+import { ArrowUp, Eye, Folder, GitBranch, ListChecks, Pencil } from 'lucide-react';
+import type { Access, Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { baseName, isActive, plural } from '../lib/format';
+import { baseName, canEdit, isActive, plural } from '../lib/format';
+import Picker from './Picker';
 import { ModeIcon, useMarker } from './ui';
 
 const HINTS: Record<Mode, string> = {
@@ -12,16 +13,34 @@ const HINTS: Record<Mode, string> = {
   ask: 'Ask about this codebase…',
 };
 
+const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note: Record<Mode, string> }> = {
+  read: {
+    label: 'Read only',
+    icon: <Eye size={14} />,
+    note: { code: 'Suggests the change, edits nothing', review: 'Reports problems, edits nothing', ask: 'Answers you, edits nothing' },
+  },
+  plan: {
+    label: 'Plan first',
+    icon: <ListChecks size={14} />,
+    note: { code: 'You approve a plan before it edits', review: 'You approve the fixes before it edits', ask: 'You approve a plan before it edits' },
+  },
+  edit: {
+    label: 'Edit',
+    icon: <Pencil size={14} />,
+    note: { code: 'Works in a copy, then you review it', review: 'Also fixes what it finds, in a copy', ask: 'Edits when you ask, in a copy' },
+  },
+};
+
 /** Unsent text and choices. Kept by the app, so every box shows the same draft and closing one loses nothing. */
 export function useDrafts() {
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const [options, setOptions] = useState({ mode: 'code' as Mode, planFirst: false, withLocal: false });
-  /** Boxes where Ask may make changes, by task id or `new`. Read-only again after each send. */
-  const [edits, setEdits] = useState<Record<string, boolean>>({});
+  const [options, setOptions] = useState({ mode: 'code' as Mode, withLocal: null as boolean | null });
+  /** What the task may do, by task id or kind of new task. Unset means the default. */
+  const [access, setAccess] = useState<Record<string, Access | undefined>>({});
   /** Drafts being sent, by task id or `new`. */
   const [sending, setSending] = useState<Record<string, boolean>>({});
   const locks = useRef(new Set<string>());
-  return { texts, setTexts, options, setOptions, edits, setEdits, sending, setSending, locks: locks.current };
+  return { texts, setTexts, options, setOptions, access, setAccess, sending, setSending, locks: locks.current };
 }
 
 /** The bar at the bottom: starts a task, or replies to the open one. */
@@ -37,7 +56,7 @@ export default function Composer({
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const { mode, planFirst, withLocal } = drafts.options;
+  const { mode } = drafts.options;
   const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
   const key = run?.id ?? 'new';
   const text = drafts.texts[key] ?? '';
@@ -47,13 +66,16 @@ export default function Composer({
   const projects = tota.config?.recentWorkspaces ?? [];
   const closed = run?.outcome === 'discarded';
   const modes = useMarker<HTMLDivElement>();
-  // Ask is read-only until you say otherwise. An open Ask task can be switched once it has finished.
-  const canSwitch = run ? run.mode === 'ask' && !run.canEdit && !isActive(run.status) : mode === 'ask';
-  const editing = canSwitch && !!drafts.edits[key];
+  // Only Code starts with edits on. A read-only task can be switched once it has finished.
+  const canSwitch = !run || (!canEdit(run) && !isActive(run.status));
+  const slot = run?.id ?? mode;
+  const access = drafts.access[slot] ?? (!run && mode === 'code' ? 'edit' : 'read');
   /** Sending this makes a new copy of the project. */
-  const copies = editing || (!run && mode === 'code');
+  const copies = canSwitch && access !== 'read';
   const canAddLocal = copies && !!ws?.changedFiles && (!run || run.workspace === ws.path);
-  const branch = run && (!editing || run.workspace !== ws?.path) ? (run.branch ?? run.baseBranch) : ws?.isGit && ws.branch;
+  // Reviews and questions are often about the work you have not committed yet.
+  const withLocal = drafts.options.withLocal ?? (run?.mode ?? mode) !== 'code';
+  const branch = run && (!copies || run.workspace !== ws?.path) ? (run.branch ?? run.baseBranch) : ws?.isGit && ws.branch;
 
   useEffect(() => {
     const el = inputRef.current;
@@ -69,22 +91,23 @@ export default function Composer({
     drafts.setSending((s) => ({ ...s, [key]: true }));
     const ok = await tota.attempt(async () => {
       if (run) {
-        await api.send(run.id, prompt, editing ? { allowEdits: true, includeUncommitted: canAddLocal && withLocal } : undefined);
+        await api.send(run.id, prompt, copies ? { allowEdits: true, planFirst: access === 'plan', includeUncommitted: canAddLocal && withLocal } : undefined);
         return;
       }
       const started = await api.start({
         prompt,
         mode,
         workspace: ws!.path,
-        planFirst: mode === 'code' && planFirst,
-        canEdit: editing,
+        planFirst: access === 'plan',
+        canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
       });
       onStarted(started.id);
     });
     if (ok) {
       setText('');
-      drafts.setEdits((e) => ({ ...e, [key]: false }));
+      // Editing is never left on by accident where it is not the default.
+      if (slot !== 'code') drafts.setAccess((a) => ({ ...a, [slot]: undefined }));
     }
     drafts.locks.delete(key);
     drafts.setSending((s) => ({ ...s, [key]: false }));
@@ -121,31 +144,17 @@ export default function Composer({
                   </button>
                 ))}
               </div>
-              {mode === 'code' ? (
-                <label className="check" title="The agent investigates, then waits for you to approve its plan">
-                  <input type="checkbox" checked={planFirst} onChange={(e) => choose({ planFirst: e.target.checked })} />
-                  Plan first
-                </label>
-              ) : (
-                mode === 'review' && <span className="composer-note">Read-only</span>
-              )}
             </>
           )}
           {canSwitch && (
-            <span className="shelf-item access" title="Changes are made in a separate copy, and you review them before they reach your files">
-              {editing ? <Pencil size={12} /> : <Lock size={12} />}
-              {editing ? 'Can make changes' : 'Read-only'}
-              <ChevronDown size={11} />
-              <select
-                aria-label="What this task may do"
-                value={editing ? 'edit' : 'read'}
-                disabled={busy}
-                onChange={(e) => drafts.setEdits((d) => ({ ...d, [key]: e.target.value === 'edit' }))}
-              >
-                <option value="read">Read-only</option>
-                <option value="edit">Can make changes</option>
-              </select>
-            </span>
+            <Picker
+              label="What the task may do"
+              className={`access ${access}`}
+              value={access}
+              disabled={busy}
+              options={(Object.keys(ACCESS) as Access[]).map((a) => ({ value: a, label: ACCESS[a].label, icon: ACCESS[a].icon, note: ACCESS[a].note[run?.mode ?? mode] }))}
+              onChange={(a) => drafts.setAccess((all) => ({ ...all, [slot]: a }))}
+            />
           )}
           <button className="send" aria-label="Send" disabled={!text.trim() || busy || !ws?.exists} onClick={() => void submit()}>
             <ArrowUp size={16} strokeWidth={2.4} />
@@ -153,22 +162,20 @@ export default function Composer({
         </div>
       </div>
       <div className="shelf-foot">
-        <span className="shelf-item">
-          <Folder size={12} />
-          <span className="shelf-text">{run ? baseName(run.workspace) : ws?.name}</span>
-          {!run && projects.length > 1 && (
-            <>
-              <ChevronDown size={11} />
-              <select aria-label="Project for this task" value={ws?.path} onChange={(e) => void tota.attempt(() => tota.openWorkspace(e.target.value))}>
-                {projects.map((p) => (
-                  <option key={p} value={p}>
-                    {baseName(p)}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-        </span>
+        {!run && ws && projects.length > 1 ? (
+          <Picker
+            label="Project for this task"
+            className="quiet"
+            value={ws.path}
+            options={projects.map((p) => ({ value: p, label: baseName(p), icon: <Folder size={13} /> }))}
+            onChange={(p) => void tota.attempt(() => tota.openWorkspace(p))}
+          />
+        ) : (
+          <span className="shelf-item">
+            <Folder size={12} />
+            <span className="shelf-text">{run ? baseName(run.workspace) : ws?.name}</span>
+          </span>
+        )}
         {branch && (
           <span className="shelf-item">
             <GitBranch size={12} />

@@ -131,7 +131,7 @@ export default function RunView({
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
-          {run.mode === 'review' && run.status === 'done' && lastReply && (
+          {run.mode === 'review' && !active && !run.outcome && lastReply && (canEdit(run) ? run.source?.kind === 'github' : run.status === 'done') && (
             <ReviewActions run={run} review={lastReply} tota={tota} onStarted={onStarted} />
           )}
           {run.status === 'review' && (

@@ -203,9 +203,9 @@ pub struct Run {
     pub session_file: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
-    /// An Ask task that may make changes. Always false for other tasks.
+    /// Whether it may change files. Unset on tasks from older versions.
     #[serde(default)]
-    pub can_edit: bool,
+    pub allow_edits: Option<bool>,
     #[serde(default)]
     pub plan_first: bool,
     #[serde(default)]
@@ -257,7 +257,7 @@ pub struct Run {
 impl Run {
     /// Works in its own copy of the project and may change it.
     pub fn edits(&self) -> bool {
-        self.mode == "code" || self.can_edit
+        self.allow_edits.unwrap_or(self.mode == "code" || self.worktree.is_some())
     }
 
     pub fn active(&self) -> bool {
