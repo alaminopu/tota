@@ -37,6 +37,7 @@ pub struct StartRunRequest {
     pub mode: String,
     pub provider: Option<String>,
     pub model: Option<String>,
+    pub thinking_level: Option<String>,
 }
 
 struct ActiveRun {
@@ -116,6 +117,9 @@ impl PiRpcManager {
         }
         if let Some(m) = req.model.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.arg("--model").arg(m.trim());
+        }
+        if let Some(t) = req.thinking_level.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--thinking").arg(t.trim());
         }
         cmd.current_dir(&req.cwd)
             .stdin(Stdio::piped())
@@ -372,7 +376,7 @@ fn map_pi_json(run_id: &str, msg: &serde_json::Value) -> Option<HarnessEvent> {
     }
 }
 
-fn extract_clean_error(raw: &str) -> String {
+pub fn extract_clean_error(raw: &str) -> String {
     // Unwrap nested Google/OpenAI/Anthropic JSON error envelopes if present
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
         if let Some(inner_msg) = v.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {

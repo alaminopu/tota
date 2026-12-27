@@ -1,8 +1,10 @@
 mod backlot;
+mod pi_config;
 mod pi_rpc;
 mod workspace;
 
 use backlot::{BacklotPr, BacklotSnapshot};
+use pi_config::{PiConfig, PiTestResult};
 use pi_rpc::{HarnessStatus, PiRpcManager, StartRunRequest};
 use tauri::{AppHandle, State};
 use workspace::{TotaState, WorkspaceSnapshot};
@@ -10,6 +12,41 @@ use workspace::{TotaState, WorkspaceSnapshot};
 #[tauri::command]
 async fn harness_status(manager: State<'_, PiRpcManager>) -> Result<HarnessStatus, String> {
     Ok(manager.status().await)
+}
+
+#[tauri::command]
+async fn get_pi_config() -> Result<PiConfig, String> {
+    Ok(pi_config::get_pi_config().await)
+}
+
+#[tauri::command]
+async fn save_pi_settings(
+    provider: String,
+    model: String,
+    thinking_level: String,
+) -> Result<(), String> {
+    pi_config::save_pi_settings(&provider, &model, &thinking_level)
+}
+
+#[tauri::command]
+async fn save_pi_api_key(provider: String, api_key: String) -> Result<(), String> {
+    pi_config::save_pi_api_key(&provider, &api_key)
+}
+
+#[tauri::command]
+async fn test_pi_connection(
+    cwd: String,
+    provider: Option<String>,
+    model: Option<String>,
+    thinking_level: Option<String>,
+) -> Result<PiTestResult, String> {
+    Ok(pi_config::test_pi_connection(
+        &cwd,
+        provider.as_deref(),
+        model.as_deref(),
+        thinking_level.as_deref(),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -124,6 +161,10 @@ pub fn run() {
         .manage(PiRpcManager::default())
         .invoke_handler(tauri::generate_handler![
             harness_status,
+            get_pi_config,
+            save_pi_settings,
+            save_pi_api_key,
+            test_pi_connection,
             start_run,
             send_followup,
             stop_run,

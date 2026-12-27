@@ -24,6 +24,31 @@ export interface StartRunRequest {
   mode: 'code' | 'review' | 'ask';
   provider?: string;
   model?: string;
+  thinkingLevel?: string;
+}
+
+export interface PiModelInfo {
+  provider: string;
+  model: string;
+  context: string;
+  thinking: boolean;
+}
+
+export interface PiConfig {
+  binaryPath?: string;
+  version?: string;
+  defaultProvider: string;
+  defaultModel: string;
+  defaultThinkingLevel: string;
+  configuredProviders: string[];
+  models: PiModelInfo[];
+  settingsPath: string;
+  authPath: string;
+}
+
+export interface PiTestResult {
+  ok: boolean;
+  message: string;
 }
 
 export interface GitFileChange {
@@ -91,15 +116,24 @@ export interface PersistedRun {
 
 export interface TotaState {
   activeWorkspace: string;
-  recentWorkspaces: string[];
+  recentWorkspaces: VecString;
   memory: MemoryRule[];
   routines: RoutineItem[];
   runs: PersistedRun[];
+  backlotUrl: string;
+  backlotToken: string;
+  integrationMode: 'backlot' | 'live';
   slackWebhook: string;
+  slackChannels: string;
+  linearApiKey: string;
   linearTeam: string;
+  githubBaseBranch: string;
+  githubDraftDefault: boolean;
   dailyCapUsd: number;
+  maxStepsPerRun: number;
   planGateSensitive: boolean;
 }
+type VecString = string[];
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -120,13 +154,57 @@ export async function loadAppState(): Promise<TotaState> {
       memory: [],
       routines: [],
       runs: [],
+      backlotUrl: 'http://127.0.0.1:8000',
+      backlotToken: 'admin-service-token',
+      integrationMode: 'backlot',
       slackWebhook: '',
+      slackChannels: '#general, #eng-incidents',
+      linearApiKey: '',
       linearTeam: '',
+      githubBaseBranch: 'main',
+      githubDraftDefault: true,
       dailyCapUsd: 25,
+      maxStepsPerRun: 15,
       planGateSensitive: true,
     };
   }
   return invoke<TotaState>('load_app_state');
+}
+
+export async function getPiConfig(): Promise<PiConfig> {
+  if (!isTauriRuntime()) {
+    return {
+      defaultProvider: '',
+      defaultModel: '',
+      defaultThinkingLevel: 'medium',
+      configuredProviders: [],
+      models: [],
+      settingsPath: '~/.pi/agent/settings.json',
+      authPath: '~/.pi/agent/auth.json',
+    };
+  }
+  return invoke<PiConfig>('get_pi_config');
+}
+
+export async function savePiSettings(
+  provider: string,
+  model: string,
+  thinkingLevel: string,
+): Promise<void> {
+  return invoke('save_pi_settings', { provider, model, thinkingLevel });
+}
+
+export async function savePiApiKey(provider: string, apiKey: string): Promise<void> {
+  return invoke('save_pi_api_key', { provider, apiKey });
+}
+
+export async function testPiConnection(
+  cwd: string,
+  provider?: string,
+  model?: string,
+  thinkingLevel?: string,
+): Promise<PiTestResult> {
+  return invoke<PiTestResult>('test_pi_connection', { cwd, provider, model, thinkingLevel });
 }
 
 export async function saveAppState(state: TotaState): Promise<void> {

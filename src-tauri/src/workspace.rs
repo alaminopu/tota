@@ -88,10 +88,55 @@ pub struct TotaState {
     pub memory: Vec<MemoryRule>,
     pub routines: Vec<RoutineItem>,
     pub runs: Vec<PersistedRun>,
+    #[serde(default = "default_backlot_url")]
+    pub backlot_url: String,
+    #[serde(default = "default_backlot_token")]
+    pub backlot_token: String,
+    #[serde(default = "default_integration_mode")]
+    pub integration_mode: String,
+    #[serde(default)]
     pub slack_webhook: String,
+    #[serde(default = "default_slack_channels")]
+    pub slack_channels: String,
+    #[serde(default)]
+    pub linear_api_key: String,
+    #[serde(default)]
     pub linear_team: String,
+    #[serde(default = "default_github_base")]
+    pub github_base_branch: String,
+    #[serde(default = "default_true")]
+    pub github_draft_default: bool,
+    #[serde(default = "default_daily_cap")]
     pub daily_cap_usd: f64,
+    #[serde(default = "default_max_steps")]
+    pub max_steps_per_run: u32,
+    #[serde(default = "default_true")]
     pub plan_gate_sensitive: bool,
+}
+
+fn default_backlot_url() -> String {
+    "http://127.0.0.1:8000".to_string()
+}
+fn default_backlot_token() -> String {
+    "admin-service-token".to_string()
+}
+fn default_integration_mode() -> String {
+    "backlot".to_string()
+}
+fn default_slack_channels() -> String {
+    "#general, #eng-incidents".to_string()
+}
+fn default_github_base() -> String {
+    "main".to_string()
+}
+fn default_daily_cap() -> f64 {
+    25.0
+}
+fn default_max_steps() -> u32 {
+    15
+}
+fn default_true() -> bool {
+    true
 }
 
 fn state_file_path() -> PathBuf {
@@ -127,9 +172,17 @@ pub fn default_state() -> TotaState {
             },
         ],
         runs: vec![],
+        backlot_url: default_backlot_url(),
+        backlot_token: default_backlot_token(),
+        integration_mode: default_integration_mode(),
         slack_webhook: String::new(),
+        slack_channels: default_slack_channels(),
+        linear_api_key: String::new(),
         linear_team: String::new(),
-        daily_cap_usd: 25.0,
+        github_base_branch: default_github_base(),
+        github_draft_default: true,
+        daily_cap_usd: default_daily_cap(),
+        max_steps_per_run: default_max_steps(),
         plan_gate_sensitive: true,
     }
 }

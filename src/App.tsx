@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Bot,
   Check,
   FolderOpen,
   GitBranch,
@@ -9,7 +8,7 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Shield,
+  Settings,
   Square,
   Sun,
   Terminal,
@@ -18,12 +17,12 @@ import {
   createGithubPr,
   fetchBacklotSnapshot,
   getHarnessStatus,
+  getPiConfig,
   inspectWorkspace,
   loadAppState,
   onHarnessEvent,
   pickWorkspaceFolder,
   postBacklotSlack,
-  saveAgentsMd,
   saveAppState,
   sendHarnessFollowup,
   startHarnessRun,
@@ -32,11 +31,13 @@ import {
   type BacklotSnapshot,
   type HarnessStatus,
   type PersistedRun,
+  type PiConfig,
   type TotaState,
   type WorkspaceSnapshot,
 } from './lib/bridge';
+import SettingsView, { type SettingsTab } from './components/SettingsView';
 
-type ViewId = 'today' | 'sessions' | 'routines' | 'memory' | 'settings';
+type ViewId = 'today' | 'sessions' | 'routines' | 'settings';
 type CommandMode = 'code' | 'review' | 'ask';
 
 function formatTimeAgo(ts: number): string {
@@ -74,21 +75,15 @@ function renderDiffLines(diff: string) {
 
 export default function App() {
   const [view, setView] = useState<ViewId>('today');
-  const [harness, setHarness] = useState<HarnessStatus>({
-    name: 'pi',
-    available: false,
-    cwd: '.',
-  });
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('pi');
+
+  const [harness, setHarness] = useState<HarnessStatus>({ name: 'pi', available: false, cwd: '.' });
+  const [piConfig, setPiConfig] = useState<PiConfig | null>(null);
   const [state, setState] = useState<TotaState | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [backlot, setBacklot] = useState<BacklotSnapshot | null>(null);
-  const [backlotUrl, setBacklotUrl] = useState('http://127.0.0.1:8000');
-  const [backlotToken, setBacklotToken] = useState('admin-service-token');
-  const [piProvider, setPiProvider] = useState('');
-  const [piModel, setPiModel] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Active session selection
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [fleetPaused, setFleetPaused] = useState(false);
 
@@ -97,16 +92,12 @@ export default function App() {
   const [cmdInput, setCmdInput] = useState('');
   const cmdRef = useRef<HTMLInputElement>(null);
 
-  // Real PR creation drawer inside Sessions / Today
+  // PR creation form
   const [showPrForm, setShowPrForm] = useState(false);
   const [prTitle, setPrTitle] = useState('');
   const [prBody, setPrBody] = useState('');
   const [prDraft, setPrDraft] = useState(true);
   const [prSubmitting, setPrSubmitting] = useState(false);
-
-  // Memory & AGENTS.md editor
-  const [agentsDraft, setAgentsDraft] = useState('');
-  const [newRuleText, setNewRuleText] = useState('');
 
   // New routine form
   const [showRoutineForm, setShowRoutineForm] = useState(false);
@@ -133,49 +124,79 @@ export default function App() {
     });
   }, []);
 
-  const refreshWorkspace = useCallback(async (cwd: string) => {
-    setRefreshing(true);
-    try {
-      const [snap, bl] = await Promise.all([
-        inspectWorkspace(cwd),
-        fetchBacklotSnapshot(backlotUrl, backlotToken),
-      ]);
-      setWorkspace(snap);
-      setBacklot(bl);
-      setAgentsDraft(snap.agentsMd);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [backlotToken, backlotUrl]);
+  const openSettings = (tab: SettingsTab) => {
+    setSettingsTab(tab);
+    setView('settings');
+  };
 
-  // Initial boot: load real state, probe pi, inspect active git repo
+  const refreshAll = useCallback(
+    async (cwdOverride?: string, urlOverride?: string, tokenOverride?: string) => {
+      setRefreshing(true);
+      try {
+        const cwd = cwdOverride ?? state?.activeWorkspace ?? harness.cwd;
+        const url = urlOverride ?? state?.backlotUrl ?? 'http://127.0.0.1:8000';
+        const token = tokenOverride ?? state?.backlotToken ?? 'admin-service-token';
+
+        const [h, pc, snap, bl] = await Promise.all([
+          getHarnessStatus(),
+          getPiConfig(),
+          inspectWorkspace(cwd),
+          fetchBacklotSnapshot(url, token),
+        ]);
+        setHarness(h);
+        setPiConfig(pc);
+        setWorkspace(snap);
+        setBacklot(bl);
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [harness.cwd, state?.activeWorkspace, state?.backlotToken, state?.backlotUrl],
+  );
+
+  // Initial boot
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [h, loaded] = await Promise.all([getHarnessStatus(), loadAppState()]);
+      const [h, pc, loaded] = await Promise.all([
+        getHarnessStatus(),
+        getPiConfig(),
+        loadAppState(),
+      ]);
       if (!mounted) return;
       setHarness(h);
-      const cwd = loaded.activeWorkspace && loaded.activeWorkspace !== '.' ? loaded.activeWorkspace : h.cwd;
+      setPiConfig(pc);
+
+      const initialCwd =
+        loaded.activeWorkspace && loaded.activeWorkspace !== '.' ? loaded.activeWorkspace : h.cwd;
+      const [snap, bl] = await Promise.all([
+        inspectWorkspace(initialCwd),
+        fetchBacklotSnapshot(loaded.backlotUrl, loaded.backlotToken),
+      ]);
+      if (!mounted) return;
+
       const normalized: TotaState = {
         ...loaded,
-        activeWorkspace: cwd,
-        recentWorkspaces: loaded.recentWorkspaces.includes(cwd)
+        activeWorkspace: snap.path,
+        recentWorkspaces: loaded.recentWorkspaces.includes(snap.path)
           ? loaded.recentWorkspaces
-          : [cwd, ...loaded.recentWorkspaces].slice(0, 6),
+          : [snap.path, ...loaded.recentWorkspaces].slice(0, 6),
       };
       setState(normalized);
+      setPrDraft(normalized.githubDraftDefault);
+      setWorkspace(snap);
+      setBacklot(bl);
       if (normalized.runs.length > 0) {
         setSelectedRunId(normalized.runs[0].id);
       }
-      await refreshWorkspace(cwd);
     })();
 
     return () => {
       mounted = false;
     };
-  }, [refreshWorkspace]);
+  }, []);
 
-  // Listen to real `pi --mode rpc` events
+  // Listen to real `pi --mode rpc` events & keyboard shortcuts (⌘K, ⌘,)
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void onHarnessEvent((ev) => {
@@ -216,12 +237,12 @@ export default function App() {
           }
 
           if (ev.type === 'turn_end') {
-            void refreshWorkspace(run.workspace);
+            void inspectWorkspace(run.workspace).then(setWorkspace);
             return { ...run, status: run.status === 'error' ? 'error' : 'done' };
           }
 
           if (ev.type === 'stopped') {
-            void refreshWorkspace(run.workspace);
+            void inspectWorkspace(run.workspace).then(setWorkspace);
             return { ...run, status: run.status === 'running' ? 'stopped' : run.status };
           }
 
@@ -252,6 +273,9 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         cmdRef.current?.focus();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setView('settings');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -260,18 +284,19 @@ export default function App() {
       unlisten?.();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [persist, refreshWorkspace]);
+  }, [persist]);
 
   const handlePickFolder = async () => {
     const picked = await pickWorkspaceFolder();
     if (!picked) return;
+    const snap = await inspectWorkspace(picked);
     persist((prev) => ({
       ...prev,
-      activeWorkspace: picked,
-      recentWorkspaces: [picked, ...prev.recentWorkspaces.filter((p) => p !== picked)].slice(0, 6),
+      activeWorkspace: snap.path,
+      recentWorkspaces: [snap.path, ...prev.recentWorkspaces.filter((p) => p !== snap.path)].slice(0, 6),
     }));
-    await refreshWorkspace(picked);
-    showToast(`Switched workspace to ${picked}`);
+    setWorkspace(snap);
+    showToast(`Switched workspace to ${snap.name}`);
   };
 
   const launchPiTask = async (prompt: string, mode: CommandMode, title?: string) => {
@@ -281,7 +306,7 @@ export default function App() {
       return;
     }
 
-    const cwd = state.activeWorkspace;
+    const cwd = workspace?.path ?? state.activeWorkspace;
     const runId = `run-${Date.now()}`;
     const memoryContext =
       state.memory.length > 0
@@ -323,7 +348,7 @@ export default function App() {
                   {
                     id: `e-${Date.now()}`,
                     role: 'error',
-                    text: 'pi CLI not found in PATH. Install @mariozechner/pi-coding-agent and restart Tota.',
+                    text: 'pi CLI not found. Open Settings (⌘,) → pi Harness to check your installation.',
                   },
                 ],
               }
@@ -339,8 +364,9 @@ export default function App() {
         prompt: `${prompt}${memoryContext}`,
         cwd,
         mode,
-        provider: piProvider.trim() || undefined,
-        model: piModel.trim() || undefined,
+        provider: piConfig?.defaultProvider || undefined,
+        model: piConfig?.defaultModel || undefined,
+        thinkingLevel: piConfig?.defaultThinkingLevel || undefined,
       });
       showToast(`Started pi (${mode}) in ${workspace?.name ?? cwd}`);
     } catch (err) {
@@ -366,7 +392,6 @@ export default function App() {
     if (!text) return;
     setCmdInput('');
 
-    // If viewing an active running/done session in Sessions view, send as follow-up!
     const currentRun = state?.runs.find((r) => r.id === selectedRunId);
     if (view === 'sessions' && currentRun && harness.available) {
       persist((prev) => ({
@@ -388,14 +413,14 @@ export default function App() {
         await sendHarnessFollowup(currentRun.id, text);
         return;
       } catch {
-        // Session process exited; start a fresh pi process carrying the follow-up
         await startHarnessRun({
           runId: currentRun.id,
           prompt: text,
           cwd: currentRun.workspace,
           mode: currentRun.mode,
-          provider: piProvider.trim() || undefined,
-          model: piModel.trim() || undefined,
+          provider: piConfig?.defaultProvider || undefined,
+          model: piConfig?.defaultModel || undefined,
+          thinkingLevel: piConfig?.defaultThinkingLevel || undefined,
         });
         return;
       }
@@ -437,44 +462,13 @@ export default function App() {
       setShowPrForm(false);
       setPrTitle('');
       setPrBody('');
-      await refreshWorkspace(workspace.path);
+      await refreshAll(workspace.path);
       showToast(`Created PR: ${url}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
       setPrSubmitting(false);
     }
-  };
-
-  const handleSaveAgentsMd = async () => {
-    if (!workspace) return;
-    try {
-      await saveAgentsMd(workspace.path, agentsDraft);
-      await refreshWorkspace(workspace.path);
-      showToast(`Saved ${workspace.name}/AGENTS.md`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleAddMemoryRule = (e: React.FormEvent) => {
-    e.preventDefault();
-    const rule = newRuleText.trim();
-    if (!rule) return;
-    persist((prev) => ({
-      ...prev,
-      memory: [
-        {
-          id: `mem-${Date.now()}`,
-          rule,
-          scope: workspace?.name ?? 'Global',
-          createdAt: Date.now(),
-        },
-        ...prev.memory,
-      ],
-    }));
-    setNewRuleText('');
-    showToast('Saved rule to ~/.tota/state.json');
   };
 
   const handleAddRoutine = (e: React.FormEvent) => {
@@ -509,7 +503,7 @@ export default function App() {
     <div className="app-shell">
       <div className="drag-bar" data-tauri-drag-region />
 
-      {/* Warm Arc-style Sidebar */}
+      {/* Warm Arc-style Sidebar — Work on top, Settings pinned cleanly at bottom */}
       <aside className="sidebar">
         <div className="brand-row">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -525,12 +519,16 @@ export default function App() {
             </svg>
             <span className="brand-name">Tota</span>
           </span>
-          <span className={`harness-chip ${harness.available ? 'live' : ''}`}>
-            {harness.available ? `pi ${harness.version ?? ''}`.trim() : 'pi missing'}
-          </span>
+          <button
+            className={`harness-chip ${harness.available ? 'live' : ''}`}
+            onClick={() => openSettings('pi')}
+            title="Configure pi harness"
+          >
+            {piConfig?.defaultProvider ? piConfig.defaultProvider : harness.available ? 'pi' : 'pi missing'}
+          </button>
         </div>
 
-        {/* Real Local Workspace Picker */}
+        {/* Workspace Switcher */}
         <button className="workspace-btn" onClick={handlePickFolder} title={workspace?.path ?? ''}>
           <div style={{ minWidth: 0 }}>
             <div
@@ -561,6 +559,7 @@ export default function App() {
           <FolderOpen size={14} color="var(--ink-2)" />
         </button>
 
+        {/* Primary Action */}
         <button
           className="compose-pill"
           onClick={() => {
@@ -575,6 +574,7 @@ export default function App() {
           <span className="compose-kbd">⌘K</span>
         </button>
 
+        {/* Work Navigation */}
         <nav className="nav-section">
           <button
             className={`nav-item ${view === 'today' ? 'active' : ''}`}
@@ -610,52 +610,46 @@ export default function App() {
             </span>
             <span className="nav-count">{state?.routines.length ?? 0}</span>
           </button>
+        </nav>
 
-          <button
-            className={`nav-item ${view === 'memory' ? 'active' : ''}`}
-            onClick={() => setView('memory')}
-          >
-            <span className="nav-item-left">
-              <Bot size={16} strokeWidth={1.9} color="#7C5CFC" />
-              Memory &amp; Rules
-            </span>
-            <span className="nav-count">{state?.memory.length ?? 0}</span>
-          </button>
+        <div className="sidebar-divider" />
 
+        {/* Live tool status shortcuts straight to their Settings tab */}
+        <div className="nav-section">
+          <div className="space-label">Tools</div>
+          <div className="tool-row" onClick={() => openSettings('pi')}>
+            <span>pi ({piConfig?.defaultProvider || 'unset'})</span>
+            <span className={harness.available ? 'dot-live' : 'dot-off'} />
+          </div>
+          <div className="tool-row" onClick={() => openSettings('slack')}>
+            <span>Slack</span>
+            <span className={backlot?.connected ? 'dot-live' : 'dot-off'} />
+          </div>
+          <div className="tool-row" onClick={() => openSettings('linear')}>
+            <span>Linear</span>
+            <span className={backlot?.connected ? 'dot-live' : 'dot-off'} />
+          </div>
+          <div className="tool-row" onClick={() => openSettings('github')}>
+            <span>GitHub</span>
+            <span className={workspace?.ghAvailable || backlot?.connected ? 'dot-live' : 'dot-off'} />
+          </div>
+        </div>
+
+        {/* Bottom: Classic Mac Settings (⌘,) + Fleet Pause */}
+        <div className="sidebar-bottom">
           <button
             className={`nav-item ${view === 'settings' ? 'active' : ''}`}
             onClick={() => setView('settings')}
           >
             <span className="nav-item-left">
-              <Shield size={16} strokeWidth={1.9} color="var(--ink-2)" />
-              Tools &amp; Trust
+              <Settings size={15} strokeWidth={1.9} color="var(--ink-2)" />
+              Settings
+            </span>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
+              ⌘,
             </span>
           </button>
-        </nav>
 
-        <div className="sidebar-divider" />
-
-        <div className="nav-section">
-          <div className="space-label">Detected tools</div>
-          <div className="tool-row" onClick={() => setView('settings')}>
-            <span>pi harness</span>
-            <span className={harness.available ? 'dot-live' : 'dot-off'} />
-          </div>
-          <div className="tool-row" onClick={() => setView('settings')}>
-            <span>GitHub CLI (gh)</span>
-            <span className={workspace?.ghAvailable ? 'dot-live' : 'dot-off'} />
-          </div>
-          <div className="tool-row" onClick={() => setView('settings')}>
-            <span>Slack (Backlot)</span>
-            <span className={backlot?.connected ? 'dot-live' : 'dot-off'} />
-          </div>
-          <div className="tool-row" onClick={() => setView('settings')}>
-            <span>Linear (Backlot)</span>
-            <span className={backlot?.connected ? 'dot-live' : 'dot-off'} />
-          </div>
-        </div>
-
-        <div className="sidebar-bottom">
           <div className="fleet-pill">
             <span>{fleetPaused ? 'Fleet paused' : `${activeRuns.length} running`}</span>
             <button
@@ -682,7 +676,7 @@ export default function App() {
         <div className="canvas-scroll">
           <div className="content-col">
             {/* ==================================================
-                VIEW 1: TODAY (100% Real Workspace + Live Runs + Open PRs)
+                VIEW 1: TODAY
                 ================================================== */}
             {view === 'today' && (
               <section>
@@ -691,15 +685,15 @@ export default function App() {
                     <h1 className="page-h1">Today</h1>
                     <p className="page-sub">
                       {workspace
-                        ? `${workspace.name} (${workspace.branch ?? 'no git'}) · ${workspace.changes.length} local change${workspace.changes.length === 1 ? '' : 's'} · ${workspace.openPrs.length} open PR${workspace.openPrs.length === 1 ? '' : 's'}`
+                        ? `${workspace.name} (${workspace.branch ?? 'no git'}) · ${workspace.changes.length} local changes · ${backlot?.issues.length ?? 0} Linear issues`
                         : 'Inspecting workspace…'}
                     </p>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       className="btn-calm"
-                      disabled={refreshing || !workspace}
-                      onClick={() => workspace && void refreshWorkspace(workspace.path)}
+                      disabled={refreshing}
+                      onClick={() => void refreshAll()}
                     >
                       <RefreshCw size={13} />
                       {refreshing ? 'Refreshing…' : 'Refresh'}
@@ -713,7 +707,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Real GitHub PR Creation Sheet */}
                 {showPrForm && (
                   <form className="calm-card" onSubmit={handleCreatePr} style={{ marginBottom: 20 }}>
                     <div style={{ fontWeight: 600, marginBottom: 10 }}>
@@ -730,7 +723,7 @@ export default function App() {
                       <textarea
                         className="field-textarea"
                         style={{ minHeight: 88, fontFamily: 'var(--font-sans)' }}
-                        placeholder="Summary of changes and test verification..."
+                        placeholder="Summary of changes and test verification…"
                         value={prBody}
                         onChange={(e) => setPrBody(e.target.value)}
                       />
@@ -756,7 +749,7 @@ export default function App() {
                   </form>
                 )}
 
-                {/* Real Local Git Changes & Diff */}
+                {/* Local Changes */}
                 <div className="section-title">
                   <span>Local changes ({workspace?.changes.length ?? 0})</span>
                   {workspace?.headSha && <span className="mono">HEAD {workspace.headSha}</span>}
@@ -797,300 +790,214 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="calm-card" style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                    Working tree is clean. Ask Tota below (<span className="mono">⌘K</span>) to implement a
-                    change or review code in <span className="mono">{workspace?.name}</span>.
+                    Working tree is clean. Ask Tota below (<span className="mono">⌘K</span>) to start a task in{' '}
+                    <span className="mono">{workspace?.name}</span>.
                   </div>
                 )}
 
-                {/* Real Open GitHub PRs via `gh pr list` */}
+                {/* Live Linear Issues from Backlot */}
                 <div className="section-title">
-                  <span>Open GitHub Pull Requests ({workspace?.openPrs.length ?? 0})</span>
-                  <span>{workspace?.ghAvailable ? 'Connected via gh CLI' : 'Run gh auth login to sync'}</span>
+                  <span>Linear issues ({backlot?.issues.length ?? 0})</span>
+                  <button className="btn-calm sm" onClick={() => openSettings('linear')}>
+                    Configure
+                  </button>
                 </div>
 
-                {workspace && workspace.openPrs.length > 0 ? (
-                  <div className="task-list">
-                    {workspace.openPrs.map((pr) => (
-                      <div className="calm-card" key={pr.number}>
-                        <div className="calm-card-row">
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>
-                              #{pr.number} · {pr.title}
-                            </div>
-                            <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 2 }}>
-                              Branch <span className="mono">{pr.headRefName}</span> · by {pr.author}
-                            </div>
+                {backlot?.connected && backlot.issues.length > 0 ? (
+                  <div className="feed-list">
+                    {backlot.issues.slice(0, 6).map((issue) => (
+                      <div className="feed-row" key={issue.id}>
+                        <span className="feed-key">{issue.identifier}</span>
+                        <div className="feed-main">
+                          <div className="feed-title-line">
+                            <span className="feed-title">{issue.title}</span>
+                            <span
+                              className={`soft-tag ${
+                                issue.state.toLowerCase() === 'done' ? 'sage' : ''
+                              }`}
+                            >
+                              {issue.state}
+                            </span>
                           </div>
+                          {issue.description && <div className="feed-desc">{issue.description}</div>}
+                        </div>
+                        <div className="feed-actions">
                           <button
-                            className="btn-calm primary sm"
+                            className="btn-calm sm"
+                            onClick={async () => {
+                              const ch = backlot.channels[0];
+                              if (!ch || !state) return;
+                              try {
+                                await postBacklotSlack(
+                                  ch.id,
+                                  `[Tota] Picked up Linear ${issue.identifier}: ${issue.title}`,
+                                  undefined,
+                                  state.backlotUrl,
+                                  state.backlotToken,
+                                );
+                                showToast(`Posted ${issue.identifier} update to Slack #${ch.name}`);
+                                await refreshAll();
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : String(err));
+                              }
+                            }}
+                          >
+                            Post to Slack
+                          </button>
+                          <button
+                            className="btn-calm subtle-accent sm"
                             onClick={() =>
                               void launchPiTask(
-                                `Run \`gh pr diff ${pr.number}\` and perform a thorough code review of PR #${pr.number} ("${pr.title}"). Highlight bugs, security risks, and missing tests with file paths and line numbers.`,
-                                'review',
-                                `Review PR #${pr.number} · ${pr.title}`,
+                                `Work on Linear issue ${issue.identifier}: "${issue.title}".\nDescription: ${issue.description}\nInspect the repo, propose a clear plan, and implement a clean fix with tests.`,
+                                'code',
+                                `${issue.identifier} · ${issue.title}`,
                               )
                             }
                           >
-                            Review with pi
+                            Solve with pi
                           </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <div className="calm-card" style={{ color: 'var(--ink-2)', fontSize: 13 }}>
-                    {workspace?.ghAvailable
-                      ? 'No open pull requests in this repository.'
-                      : 'Sign in with GitHub CLI (`gh auth login`) to see and review real pull requests here.'}
-                  </div>
-                )}
-
-                {/* Live Backlot Linear Issues & Slack Messages */}
-                <div className="section-title">
-                  <span>Linear issues ({backlot?.issues.length ?? 0})</span>
-                  <span>
-                    {backlot?.connected
-                      ? `Backlot · ${backlot.linearCount} total`
-                      : 'Start docker compose up -d to connect Backlot'}
-                  </span>
-                </div>
-
-                {backlot?.connected && backlot.issues.length > 0 ? (
-                  <div className="task-list" style={{ marginBottom: 18 }}>
-                    {backlot.issues.slice(0, 6).map((issue) => (
-                      <div className="calm-card" key={issue.id}>
-                        <div className="calm-card-row">
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <span className="soft-tag mono">{issue.identifier}</span>
-                              <strong style={{ fontSize: 14 }}>{issue.title}</strong>
-                              <span className="soft-tag">{issue.state}</span>
-                            </div>
-                            {issue.description && (
-                              <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 4 }}>
-                                {issue.description}
-                              </div>
-                            )}
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                            <button
-                              className="btn-calm sm"
-                              onClick={async () => {
-                                const ch = backlot.channels[0];
-                                if (!ch) {
-                                  showToast('No Slack channel available in Backlot');
-                                  return;
-                                }
-                                try {
-                                  await postBacklotSlack(
-                                    ch.id,
-                                    `[Tota] Picked up Linear ${issue.identifier}: ${issue.title}`,
-                                    undefined,
-                                    backlotUrl,
-                                    backlotToken,
-                                  );
-                                  showToast(`Posted ${issue.identifier} update to Slack #${ch.name}`);
-                                  if (workspace) await refreshWorkspace(workspace.path);
-                                } catch (err) {
-                                  showToast(err instanceof Error ? err.message : String(err));
-                                }
-                              }}
-                            >
-                              Post to Slack
-                            </button>
-                            <button
-                              className="btn-calm primary sm"
-                              onClick={() =>
-                                void launchPiTask(
-                                  `Work on Linear issue ${issue.identifier}: "${issue.title}".\nDescription: ${issue.description}\nInspect the repo, propose a clear plan, and implement a clean fix with tests.`,
-                                  'code',
-                                  `${issue.identifier} · ${issue.title}`,
-                                )
-                              }
-                            >
-                              Solve with pi
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
                   <div className="calm-card" style={{ color: 'var(--ink-2)', fontSize: 13, marginBottom: 18 }}>
-                    {backlot?.connected
-                      ? 'No Linear issues found in Backlot.'
-                      : 'Run `docker compose up -d` to stream emulated Linear issues from Backlot.'}
+                    Connect Linear or start <span className="mono">docker compose up -d</span> in Settings.
                   </div>
                 )}
 
+                {/* Live Slack Messages from Backlot */}
                 <div className="section-title">
                   <span>Slack messages ({backlot?.messages.length ?? 0})</span>
-                  <span>
-                    {backlot?.connected
-                      ? `Backlot · ${backlot.channels.length} channels`
-                      : 'Offline'}
-                  </span>
+                  <button className="btn-calm sm" onClick={() => openSettings('slack')}>
+                    Configure
+                  </button>
                 </div>
 
                 {backlot?.connected && backlot.messages.length > 0 ? (
-                  <div className="task-list" style={{ marginBottom: 18 }}>
+                  <div className="feed-list">
                     {backlot.messages.slice(0, 6).map((m) => (
-                      <div className="calm-card" key={`${m.channelId}-${m.ts}`}>
-                        <div className="calm-card-row">
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <span className="soft-tag mono">#{m.channelName}</span>
-                              <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-                                {m.user}
-                              </span>
-                            </div>
-                            <div style={{ fontSize: 13.5, color: 'var(--ink)', marginTop: 5 }}>
-                              {m.text}
-                            </div>
+                      <div className="feed-row slack" key={`${m.channelId}-${m.ts}`}>
+                        <span className="feed-key">#{m.channelName}</span>
+                        <div className="feed-main">
+                          <div className="feed-title">{m.text}</div>
+                          <div className="feed-desc mono" style={{ fontSize: 11.5 }}>
+                            {m.user}
                           </div>
-                          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                            <button
-                              className="btn-calm sm"
-                              onClick={async () => {
-                                try {
-                                  await postBacklotSlack(
-                                    m.channelId,
-                                    `Tota acknowledged: picking this up now.`,
-                                    m.ts,
-                                    backlotUrl,
-                                    backlotToken,
-                                  );
-                                  showToast(`Replied in #${m.channelName}`);
-                                  if (workspace) await refreshWorkspace(workspace.path);
-                                } catch (err) {
-                                  showToast(err instanceof Error ? err.message : String(err));
-                                }
-                              }}
-                            >
-                              Reply
-                            </button>
-                            <button
-                              className="btn-calm primary sm"
-                              onClick={() =>
-                                void launchPiTask(
-                                  `Triage this Slack message from #${m.channelName}: "${m.text}". Cross-check with the repository and suggest next steps or a fix.`,
-                                  'ask',
-                                  `Slack #${m.channelName} triage`,
-                                )
+                        </div>
+                        <div className="feed-actions">
+                          <button
+                            className="btn-calm sm"
+                            onClick={async () => {
+                              if (!state) return;
+                              try {
+                                await postBacklotSlack(
+                                  m.channelId,
+                                  'Tota acknowledged: picking this up now.',
+                                  m.ts,
+                                  state.backlotUrl,
+                                  state.backlotToken,
+                                );
+                                showToast(`Replied in #${m.channelName}`);
+                                await refreshAll();
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : String(err));
                               }
-                            >
-                              Triage with pi
-                            </button>
-                          </div>
+                            }}
+                          >
+                            Reply
+                          </button>
+                          <button
+                            className="btn-calm subtle-accent sm"
+                            onClick={() =>
+                              void launchPiTask(
+                                `Triage this Slack message from #${m.channelName}: "${m.text}". Cross-check with the repository and suggest next steps or a fix.`,
+                                'ask',
+                                `Slack #${m.channelName} triage`,
+                              )
+                            }
+                          >
+                            Triage with pi
+                          </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 ) : (
                   <div className="calm-card" style={{ color: 'var(--ink-2)', fontSize: 13, marginBottom: 18 }}>
-                    {backlot?.connected
-                      ? 'No Slack messages found.'
-                      : 'Run `docker compose up -d` to stream emulated Slack channels from Backlot.'}
+                    No Slack messages synced yet.
                   </div>
                 )}
 
-                {backlot?.connected && backlot.pullRequests.length > 0 && (
+                {/* Backlot & Local GitHub PRs */}
+                {(workspace?.openPrs.length || backlot?.pullRequests.length) ? (
                   <>
                     <div className="section-title">
-                      <span>Backlot GitHub PRs ({backlot.pullRequests.length})</span>
+                      <span>GitHub Pull Requests</span>
+                      <button className="btn-calm sm" onClick={() => openSettings('github')}>
+                        Configure
+                      </button>
                     </div>
-                    <div className="task-list" style={{ marginBottom: 18 }}>
-                      {backlot.pullRequests.map((pr) => (
-                        <div className="calm-card" key={`${pr.repo}-${pr.number}`}>
-                          <div className="calm-card-row">
-                            <div>
-                              <strong style={{ fontSize: 14 }}>
-                                {pr.repo} #{pr.number} · {pr.title}
-                              </strong>
-                              <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 2 }}>
-                                State: {pr.state}
-                              </div>
+                    <div className="feed-list">
+                      {(workspace?.openPrs ?? []).map((pr) => (
+                        <div className="feed-row" key={`gh-${pr.number}`}>
+                          <span className="feed-key">#{pr.number}</span>
+                          <div className="feed-main">
+                            <div className="feed-title">{pr.title}</div>
+                            <div className="feed-desc">
+                              {pr.headRefName} · by {pr.author}
                             </div>
-                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                              <span className="soft-tag sage">{pr.state}</span>
-                              <button
-                                className="btn-calm sm"
-                                onClick={() =>
-                                  void launchPiTask(
-                                    `Review Backlot PR ${pr.repo} #${pr.number}: "${pr.title}". Suggest improvements, edge cases, and test coverage.`,
-                                    'review',
-                                    `Review ${pr.repo} #${pr.number}`,
-                                  )
-                                }
-                              >
-                                Review with pi
-                              </button>
+                          </div>
+                          <div className="feed-actions">
+                            <button
+                              className="btn-calm subtle-accent sm"
+                              onClick={() =>
+                                void launchPiTask(
+                                  `Run \`gh pr diff ${pr.number}\` and perform a thorough code review of PR #${pr.number} ("${pr.title}").`,
+                                  'review',
+                                  `Review PR #${pr.number}`,
+                                )
+                              }
+                            >
+                              Review with pi
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {(backlot?.pullRequests ?? []).map((pr) => (
+                        <div className="feed-row slack" key={`bl-${pr.repo}-${pr.number}`}>
+                          <span className="feed-key">#{pr.number}</span>
+                          <div className="feed-main">
+                            <div className="feed-title-line">
+                              <span className="feed-title">{pr.title}</span>
+                              <span className="soft-tag">{pr.state}</span>
                             </div>
+                            <div className="feed-desc mono">{pr.repo}</div>
+                          </div>
+                          <div className="feed-actions">
+                            <button
+                              className="btn-calm subtle-accent sm"
+                              onClick={() =>
+                                void launchPiTask(
+                                  `Review Backlot PR ${pr.repo} #${pr.number}: "${pr.title}". Suggest improvements, edge cases, and test coverage.`,
+                                  'review',
+                                  `Review ${pr.repo} #${pr.number}`,
+                                )
+                              }
+                            >
+                              Review with pi
+                            </button>
                           </div>
                         </div>
                       ))}
                     </div>
                   </>
-                )}
-
-                {/* Real Recent Pi Sessions */}
-                <div className="section-title">
-                  <span>Recent pi sessions ({runs.length})</span>
-                </div>
-                {runs.length > 0 ? (
-                  <div className="task-list">
-                    {runs.slice(0, 6).map((r) => (
-                      <article
-                        key={r.id}
-                        className="task-item"
-                        onClick={() => {
-                          setSelectedRunId(r.id);
-                          setView('sessions');
-                        }}
-                      >
-                        <button className="task-summary">
-                          <span
-                            className={`ring-icon ${
-                              r.status === 'running'
-                                ? 'running'
-                                : r.status === 'done'
-                                  ? 'done'
-                                  : 'attention'
-                            }`}
-                          >
-                            {r.status === 'done' && <Check size={11} strokeWidth={3} />}
-                          </span>
-                          <div>
-                            <div className="task-title">{r.title}</div>
-                            <div className="task-meta">
-                              <span className="soft-tag">{r.mode}</span>
-                              <span>{r.messages.length} events</span>
-                              {r.shaAtRun && <span className="mono">{r.shaAtRun}</span>}
-                            </div>
-                          </div>
-                          <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                            {formatTimeAgo(r.createdAt)}
-                          </span>
-                        </button>
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="empty-state">
-                    <div style={{ fontWeight: 600, color: 'var(--ink)', marginBottom: 4 }}>
-                      No sessions yet
-                    </div>
-                    <div style={{ fontSize: 13 }}>
-                      Press <span className="mono">⌘K</span> or use the bar below to launch your first real{' '}
-                      <span className="mono">pi</span> coding or review task.
-                    </div>
-                  </div>
-                )}
+                ) : null}
               </section>
             )}
 
             {/* ==================================================
-                VIEW 2: SESSIONS (Live pi --mode rpc Stream)
+                VIEW 2: SESSIONS
                 ================================================== */}
             {view === 'sessions' && (
               <section>
@@ -1100,7 +1007,7 @@ export default function App() {
                     <p className="page-sub">
                       {selectedRun
                         ? `${selectedRun.mode.toUpperCase()} · ${selectedRun.workspace} · ${selectedRun.status}`
-                        : `Start a live pi --mode rpc session in ${workspace?.name ?? 'your workspace'}.`}
+                        : `Powered by pi (${piConfig?.defaultProvider || 'unconfigured'} / ${piConfig?.defaultModel || 'default'})`}
                     </p>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -1110,8 +1017,11 @@ export default function App() {
                         Stop
                       </button>
                     )}
+                    <button className="btn-calm" onClick={() => openSettings('pi')}>
+                      pi Settings
+                    </button>
                     <button
-                      className="btn-calm"
+                      className="btn-calm primary"
                       onClick={() => {
                         setSelectedRunId(null);
                         cmdRef.current?.focus();
@@ -1163,6 +1073,13 @@ export default function App() {
                             </div>
                           )}
                           {m.text}
+                          {m.role === 'error' && (
+                            <div style={{ marginTop: 10 }}>
+                              <button className="btn-calm sm" onClick={() => openSettings('pi')}>
+                                Open pi Settings (⌘,)
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ),
                     )}
@@ -1173,28 +1090,6 @@ export default function App() {
                         <span>pi is working in {selectedRun.workspace}…</span>
                       </div>
                     )}
-
-                    {workspace && workspace.changes.length > 0 && (
-                      <div style={{ marginTop: 20 }}>
-                        <div className="section-title">
-                          <span>Live workspace diff ({workspace.changes.length} files)</span>
-                          {workspace.ghAvailable && (
-                            <button
-                              className="btn-calm sm primary"
-                              onClick={() => {
-                                setView('today');
-                                setShowPrForm(true);
-                              }}
-                            >
-                              Create PR from diff
-                            </button>
-                          )}
-                        </div>
-                        <div className="code-sheet">
-                          <div className="diff-scroll">{renderDiffLines(workspace.diff)}</div>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <div className="empty-state">
@@ -1202,8 +1097,14 @@ export default function App() {
                       Ready for a live pi session
                     </div>
                     <div style={{ fontSize: 13, marginBottom: 14 }}>
-                      Type a coding, PR review, or investigation prompt in the bar below to spawn{' '}
-                      <span className="mono">pi --mode rpc</span> in <span className="mono">{workspace?.name}</span>.
+                      Type a prompt below, or open{' '}
+                      <button
+                        style={{ color: 'var(--accent)', fontWeight: 600 }}
+                        onClick={() => openSettings('pi')}
+                      >
+                        Settings → pi Harness
+                      </button>{' '}
+                      to pick your provider, model, and API key.
                     </div>
                     <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
                       <button
@@ -1218,18 +1119,6 @@ export default function App() {
                       >
                         Inspect this repo
                       </button>
-                      <button
-                        className="btn-calm"
-                        onClick={() =>
-                          void launchPiTask(
-                            'Check git status and recent commits, and suggest the next high-value improvement.',
-                            'ask',
-                            'Audit recent commits',
-                          )
-                        }
-                      >
-                        Audit recent commits
-                      </button>
                     </div>
                   </div>
                 )}
@@ -1237,7 +1126,7 @@ export default function App() {
             )}
 
             {/* ==================================================
-                VIEW 3: ROUTINES (Persisted + Executable Now!)
+                VIEW 3: ROUTINES
                 ================================================== */}
             {view === 'routines' && (
               <section>
@@ -1246,7 +1135,6 @@ export default function App() {
                     <h1 className="page-h1">Routines</h1>
                     <p className="page-sub">
                       Reusable autonomous instructions saved in <span className="mono">~/.tota/state.json</span>.
-                      Run any routine on demand with <span className="mono">pi</span>.
                     </p>
                   </div>
                   <button
@@ -1264,7 +1152,7 @@ export default function App() {
                       <div style={{ display: 'flex', gap: 8 }}>
                         <input
                           className="field-input"
-                          placeholder="Routine title (e.g. Pre-PR security & test check)"
+                          placeholder="Routine title"
                           value={newRoutineTitle}
                           onChange={(e) => setNewRoutineTitle(e.target.value)}
                           required
@@ -1284,7 +1172,7 @@ export default function App() {
                       <textarea
                         className="field-textarea"
                         style={{ minHeight: 80, fontFamily: 'var(--font-sans)' }}
-                        placeholder="Instruction for pi when this routine runs..."
+                        placeholder="Instruction for pi when this routine runs…"
                         value={newRoutineInstruction}
                         onChange={(e) => setNewRoutineInstruction(e.target.value)}
                         required
@@ -1341,264 +1229,51 @@ export default function App() {
             )}
 
             {/* ==================================================
-                VIEW 4: MEMORY & REAL AGENTS.md EDITOR
-                ================================================== */}
-            {view === 'memory' && (
-              <section>
-                <div className="page-head">
-                  <div>
-                    <h1 className="page-h1">Memory &amp; Rules</h1>
-                    <p className="page-sub">
-                      Rules here are injected into every <span className="mono">pi</span> run, and you can
-                      edit your repo’s actual <span className="mono">AGENTS.md</span> directly.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="section-title">
-                  <span>Team memory rules (injected into pi prompts)</span>
-                </div>
-
-                <form
-                  onSubmit={handleAddMemoryRule}
-                  style={{ display: 'flex', gap: 8, marginBottom: 14 }}
-                >
-                  <input
-                    className="field-input"
-                    value={newRuleText}
-                    onChange={(e) => setNewRuleText(e.target.value)}
-                    placeholder="Add a rule (e.g. Always run bun run build before finishing)..."
-                  />
-                  <button type="submit" className="btn-calm primary">
-                    Add rule
-                  </button>
-                </form>
-
-                <div className="calm-card" style={{ marginBottom: 24 }}>
-                  {state && state.memory.length > 0 ? (
-                    state.memory.map((item) => (
-                      <div className="memory-item" key={item.id}>
-                        <div>
-                          <div style={{ fontWeight: 550, fontSize: 13.5 }}>{item.rule}</div>
-                          <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 2 }}>
-                            Scope: {item.scope} · {formatTimeAgo(item.createdAt)}
-                          </div>
-                        </div>
-                        <button
-                          className="btn-calm sm"
-                          onClick={() =>
-                            persist((prev) => ({
-                              ...prev,
-                              memory: prev.memory.filter((m) => m.id !== item.id),
-                            }))
-                          }
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ))
-                  ) : (
-                    <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
-                      No custom memory rules saved yet.
-                    </div>
-                  )}
-                </div>
-
-                <div className="section-title">
-                  <span>Repository AGENTS.md ({workspace?.name}/AGENTS.md)</span>
-                  <button className="btn-calm sm primary" onClick={handleSaveAgentsMd}>
-                    Save AGENTS.md
-                  </button>
-                </div>
-                <textarea
-                  className="field-textarea"
-                  value={agentsDraft}
-                  onChange={(e) => setAgentsDraft(e.target.value)}
-                  placeholder="# Project instructions for pi and autonomous agents..."
-                />
-              </section>
-            )}
-
-            {/* ==================================================
-                VIEW 5: TOOLS & TRUST (Real local status + saved config)
+                VIEW 4: UNIFIED SETTINGS (⌘,)
                 ================================================== */}
             {view === 'settings' && state && (
-              <section>
-                <div className="page-head">
-                  <div>
-                    <h1 className="page-h1">Tools &amp; Trust</h1>
-                    <p className="page-sub">
-                      Live status of local tools and persisted settings stored in{' '}
-                      <span className="mono">~/.tota/state.json</span>.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="tool-grid">
-                  <div className="tool-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>pi Harness</strong>
-                      <span className={harness.available ? 'dot-live' : 'dot-off'} />
-                    </div>
-                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 6 }}>
-                      {harness.available ? `${harness.binaryPath} (${harness.version})` : 'Not found in PATH'}
-                    </div>
-                  </div>
-                  <div className="tool-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>GitHub CLI (gh)</strong>
-                      <span className={workspace?.ghAvailable ? 'dot-live' : 'dot-off'} />
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 6 }}>
-                      {workspace?.ghAvailable
-                        ? `Authenticated · ${workspace.openPrs.length} open PRs`
-                        : 'Run `gh auth login` in terminal'}
-                    </div>
-                  </div>
-                  <div className="tool-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>Git Workspace</strong>
-                      <span className={workspace?.isGit ? 'dot-live' : 'dot-off'} />
-                    </div>
-                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 6 }}>
-                      {workspace?.remoteUrl ?? workspace?.path ?? 'None'}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="section-title">
-                  <span>pi Harness model override (optional)</span>
-                </div>
-                <div className="calm-card" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>Provider (e.g. anthropic, openai, google)</div>
-                    <input
-                      className="field-input mono"
-                      value={piProvider}
-                      onChange={(e) => setPiProvider(e.target.value)}
-                      placeholder="Leave blank for pi default"
-                    />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>Model (e.g. claude-sonnet-4-5, gpt-4o)</div>
-                    <input
-                      className="field-input mono"
-                      value={piModel}
-                      onChange={(e) => setPiModel(e.target.value)}
-                      placeholder="Leave blank for pi default"
-                    />
-                  </div>
-                </div>
-
-                <div className="section-title">
-                  <span>Backlot local emulator (Slack · Linear · GitHub)</span>
-                  <button
-                    className="btn-calm sm primary"
-                    onClick={() => workspace && void refreshWorkspace(workspace.path)}
-                  >
-                    Sync Backlot
-                  </button>
-                </div>
-                <div className="calm-card" style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
-                  <div className="step-row" style={{ paddingTop: 0 }}>
-                    <span>Status</span>
-                    <span className={`soft-tag ${backlot?.connected ? 'sage' : 'coral'}`}>
-                      {backlot?.connected
-                        ? `Connected · ${backlot.slackCount} Slack · ${backlot.linearCount} Linear · ${backlot.githubCount} GitHub`
-                        : 'Disconnected (run docker compose up -d)'}
-                    </span>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                    <div>
-                      <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>Backlot URL</div>
-                      <input
-                        className="field-input mono"
-                        value={backlotUrl}
-                        onChange={(e) => setBacklotUrl(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>API Token</div>
-                      <input
-                        className="field-input mono"
-                        value={backlotToken}
-                        onChange={(e) => setBacklotToken(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="section-title">
-                  <span>Integrations &amp; guardrails</span>
-                </div>
-                <div className="calm-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 550, marginBottom: 4 }}>
-                      Slack Webhook / Channel (for future listener)
-                    </div>
-                    <input
-                      className="field-input"
-                      value={state.slackWebhook}
-                      onChange={(e) => persist((p) => ({ ...p, slackWebhook: e.target.value }))}
-                      placeholder="#eng-incidents or https://hooks.slack.com/..."
-                    />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 550, marginBottom: 4 }}>
-                      Linear Team Key
-                    </div>
-                    <input
-                      className="field-input"
-                      value={state.linearTeam}
-                      onChange={(e) => persist((p) => ({ ...p, linearTeam: e.target.value }))}
-                      placeholder="e.g. ENG or LIN"
-                    />
-                  </div>
-                  <div className="step-row">
-                    <div>
-                      <strong>Plan gate on sensitive paths</strong>
-                      <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>
-                        Require confirmation before editing auth or migration files
-                      </div>
-                    </div>
-                    <button
-                      className={`toggle-pill ${state.planGateSensitive ? '' : 'off'}`}
-                      onClick={() =>
-                        persist((p) => ({ ...p, planGateSensitive: !p.planGateSensitive }))
-                      }
-                    />
-                  </div>
-                </div>
-              </section>
+              <SettingsView
+                tab={settingsTab}
+                onTabChange={setSettingsTab}
+                state={state}
+                persist={persist}
+                workspace={workspace}
+                backlot={backlot}
+                piConfig={piConfig}
+                onRefreshAll={() => refreshAll()}
+                showToast={showToast}
+              />
             )}
           </div>
         </div>
 
-        {/* Always-Ready Floating Command Pill */}
-        <form className="floating-command" onSubmit={handleCommandSubmit}>
-          <button
-            type="button"
-            className="mode-chip"
-            onClick={() =>
-              setCmdMode((m) => (m === 'code' ? 'review' : m === 'review' ? 'ask' : 'code'))
-            }
-          >
-            {modeLabel}
-          </button>
-          <input
-            ref={cmdRef}
-            value={cmdInput}
-            onChange={(e) => setCmdInput(e.target.value)}
-            placeholder={
-              view === 'sessions' && selectedRun
-                ? `Send follow-up to "${selectedRun.title.slice(0, 36)}"…`
-                : `Ask pi (${cmdMode}) in ${workspace?.name ?? 'workspace'}…`
-            }
-          />
-          <button type="submit" className="btn-calm primary sm">
-            Run
-          </button>
-        </form>
+        {/* Floating Command Bar (hidden on Settings so Settings feels calm & uncluttered) */}
+        {view !== 'settings' && (
+          <form className="floating-command" onSubmit={handleCommandSubmit}>
+            <button
+              type="button"
+              className="mode-chip"
+              onClick={() =>
+                setCmdMode((m) => (m === 'code' ? 'review' : m === 'review' ? 'ask' : 'code'))
+              }
+            >
+              {modeLabel}
+            </button>
+            <input
+              ref={cmdRef}
+              value={cmdInput}
+              onChange={(e) => setCmdInput(e.target.value)}
+              placeholder={
+                view === 'sessions' && selectedRun
+                  ? `Send follow-up to "${selectedRun.title.slice(0, 36)}"…`
+                  : `Ask pi (${cmdMode}) in ${workspace?.name ?? 'workspace'}…`
+              }
+            />
+            <button type="submit" className="btn-calm primary sm">
+              Run
+            </button>
+          </form>
+        )}
       </main>
 
       <div className={`toast ${toast ? 'show' : ''}`}>{toast ?? ''}</div>
