@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
 import { GithubSource, ServiceSource } from './InboxSources';
+import Logo from './Logo';
 import { Menu, openLink, Toggle } from './ui';
 
 export type InboxSource = 'slack' | 'linear' | 'github';
@@ -71,7 +72,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
           <div className="catalog">
             {left.map((p) => (
               <button key={p.id} className="catalog-item" onClick={() => add(p)}>
-                <span className="monogram">{p.name[0]}</span>
+                <Logo id={p.id} name={p.name} />
                 <span className="catalog-text">
                   <span className="setting-title">{p.name}</span>
                   <span className="setting-help">{p.about}</span>
@@ -93,6 +94,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
             <div key={id} className="source">
               <button className="source-head" aria-expanded={open} onClick={() => onSource(open ? null : id)}>
                 <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
+                <Logo id={id} name={id} size={24} />
                 <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', github: 'GitHub' }[id]}</span>
                 <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>
                   {feed?.error ? 'Problem' : feed?.configured ? 'Connected' : tota.inboxLoading ? 'Checking…' : 'Not connected'}
@@ -129,7 +131,7 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
   return (
     <div className="source">
       <div className="integration">
-        <span className="monogram">{name[0]?.toUpperCase()}</span>
+        <Logo id={preset} name={name} />
         <div className="setting-text">
           <div className="setting-title">{name}</div>
           {s.enabled && s.status === 'connected' && !signing ? (
@@ -256,7 +258,12 @@ function Form({ draft, tota, onClose }: { draft: Draft; tota: Tota; onClose: () 
           </label>
         </div>
       )}
-      {preset && <div className="setting-title">{edit ? `Change ${preset.name}` : `Connect ${preset.name}`}</div>}
+      {preset && (
+        <div className="form-title">
+          <Logo id={preset.id} name={preset.name} />
+          <span className="setting-title">{edit ? `Change ${preset.name}` : `Connect ${preset.name}`}</span>
+        </div>
+      )}
       {preset?.token && (
         <p className="setting-help">
           {preset.token.help}{' '}

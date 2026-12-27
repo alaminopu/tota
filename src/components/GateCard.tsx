@@ -3,6 +3,7 @@ import { CircleHelp, ClipboardList, FileWarning, Gauge, Plug, Terminal } from 'l
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import Logo from './Logo';
 import { Md } from './ui';
 
 /** One decision the agent is waiting on. Used in Today and inside a task. */
@@ -117,8 +118,9 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   }
 
   if (gate.kind === 'tool') {
+    const preset = tota.integrations.find((s) => s.name === p.server)?.preset;
     return (
-      <Shell icon={<Plug size={16} />} title={`Allow ${p.tool} in ${p.server}?`} sub={String(p.reason ?? '')}>
+      <Shell icon={preset ? <Logo id={preset} name={String(p.server)} size={22} /> : <Plug size={16} />} title={`Allow ${p.tool} in ${p.server}?`} sub={String(p.reason ?? '')}>
         <pre className="gate-code">{JSON.stringify(p.arguments ?? {}, null, 2)}</pre>
         {noteField('If you decline, say why (optional)')}
         {buttons(

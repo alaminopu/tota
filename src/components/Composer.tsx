@@ -4,7 +4,7 @@ import type { Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, isActive, plural } from '../lib/format';
-import { useMarker } from './ui';
+import { ModeIcon, useMarker } from './ui';
 
 const HINTS: Record<Mode, string> = {
   code: 'Describe a change to make…',
@@ -12,27 +12,35 @@ const HINTS: Record<Mode, string> = {
   ask: 'Ask about this codebase…',
 };
 
+/** Unsent text and choices. Kept by the app, so every box shows the same draft and closing one loses nothing. */
+export function useDrafts() {
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [options, setOptions] = useState({ mode: 'code' as Mode, planFirst: false, withLocal: false });
+  /** Drafts being sent, by task id or `new`. */
+  const [sending, setSending] = useState<Record<string, boolean>>({});
+  const locks = useRef(new Set<string>());
+  return { texts, setTexts, options, setOptions, sending, setSending, locks: locks.current };
+}
+
 /** The bar at the bottom: starts a task, or replies to the open one. */
 export default function Composer({
   tota,
   run,
   onStarted,
-  inputRef,
+  drafts,
 }: {
   tota: Tota;
   run: Run | null;
   onStarted: (id: string) => void;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+  drafts: ReturnType<typeof useDrafts>;
 }) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [mode, setMode] = useState<Mode>('code');
-  const [planFirst, setPlanFirst] = useState(false);
-  const [withLocal, setWithLocal] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const { mode, planFirst, withLocal } = drafts.options;
+  const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
   const key = run?.id ?? 'new';
-  const text = drafts[key] ?? '';
-  const setText = (v: string) => setDrafts((d) => ({ ...d, [key]: v }));
+  const text = drafts.texts[key] ?? '';
+  const busy = !!drafts.sending[key];
+  const setText = (v: string) => drafts.setTexts((d) => ({ ...d, [key]: v }));
   const ws = tota.workspace;
   const projects = tota.config?.recentWorkspaces ?? [];
   const closed = run?.outcome === 'discarded';
@@ -44,13 +52,13 @@ export default function Composer({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [text, key, inputRef]);
+  }, [text, key]);
 
   const submit = async () => {
     const prompt = text.trim();
-    if (!prompt || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
+    if (!prompt || drafts.locks.has(key)) return;
+    drafts.locks.add(key);
+    drafts.setSending((s) => ({ ...s, [key]: true }));
     const ok = await tota.attempt(async () => {
       if (run) {
         await api.send(run.id, prompt);
@@ -66,8 +74,8 @@ export default function Composer({
       onStarted(started.id);
     });
     if (ok) setText('');
-    busyRef.current = false;
-    setBusy(false);
+    drafts.locks.delete(key);
+    drafts.setSending((s) => ({ ...s, [key]: false }));
   };
 
   if (closed) return null;
@@ -79,6 +87,7 @@ export default function Composer({
           rows={1}
           value={text}
           disabled={!ws?.exists}
+          readOnly={busy}
           aria-label={run ? 'Reply to this task' : 'New task'}
           placeholder={run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : HINTS[mode]}
           onChange={(e) => setText(e.target.value)}
@@ -94,14 +103,15 @@ export default function Composer({
             <>
               <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes}>
                 {(['code', 'review', 'ask'] as Mode[]).map((m) => (
-                  <button key={m} role="radio" aria-checked={mode === m} onClick={() => setMode(m)}>
+                  <button key={m} role="radio" aria-checked={mode === m} onClick={() => choose({ mode: m })}>
+                    <ModeIcon mode={m} bare />
                     {m[0].toUpperCase() + m.slice(1)}
                   </button>
                 ))}
               </div>
               {mode === 'code' ? (
                 <label className="check" title="The agent investigates, then waits for you to approve its plan">
-                  <input type="checkbox" checked={planFirst} onChange={(e) => setPlanFirst(e.target.checked)} />
+                  <input type="checkbox" checked={planFirst} onChange={(e) => choose({ planFirst: e.target.checked })} />
                   Plan first
                 </label>
               ) : (
@@ -139,7 +149,7 @@ export default function Composer({
         )}
         {!run && mode === 'code' && !!ws?.changedFiles && (
           <label className="check" title="Otherwise the task starts from your last commit">
-            <input type="checkbox" checked={withLocal} onChange={(e) => setWithLocal(e.target.checked)} />
+            <input type="checkbox" checked={withLocal} onChange={(e) => choose({ withLocal: e.target.checked })} />
             Include {plural(ws.changedFiles, 'uncommitted file')}
           </label>
         )}

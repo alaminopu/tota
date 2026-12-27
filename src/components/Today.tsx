@@ -5,7 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, isActive, modeName, money, needsYou, plural, timeAgo } from '../lib/format';
 import GateCard from './GateCard';
-import { Empty, StatusTag } from './ui';
+import { Empty, ModeIcon, StatusTag } from './ui';
 
 export function RunRow({ run, onOpen, showRepo }: { run: Run; onOpen: (id: string) => void; showRepo?: boolean }) {
   const last = [
@@ -17,6 +17,7 @@ export function RunRow({ run, onOpen, showRepo }: { run: Run; onOpen: (id: strin
   ].filter(Boolean);
   return (
     <button className="run-row" onClick={() => onOpen(run.id)}>
+      <ModeIcon mode={run.mode} />
       <span className="run-main">
         <span className="run-title">{run.title}</span>
         <span className="run-meta">{last.join(' · ')}</span>
