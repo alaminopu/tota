@@ -134,7 +134,7 @@ const boot: Boot = {
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
-  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, jira: new URLSearchParams(location.search).get('inbox') === 'all', gitlab: new URLSearchParams(location.search).get('inbox') === 'all', sentry: new URLSearchParams(location.search).get('inbox') === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', slackAs: new URLSearchParams(location.search).get('inbox') === 'all' ? 'user' : '', linear: true, jira: new URLSearchParams(location.search).get('inbox') === 'all', gitlab: new URLSearchParams(location.search).get('inbox') === 'all', sentry: new URLSearchParams(location.search).get('inbox') === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');

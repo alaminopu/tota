@@ -32,7 +32,7 @@ bun install
 bun run tauri:build
 ```
 
-Then open **Settings, Agent** and sign in with a ChatGPT or GitHub Copilot plan, or add an API key for a model provider.
+Then open **Settings, Agent** and add an API key for Claude or another provider, or sign in with a ChatGPT or GitHub Copilot plan.
 
 ## Docs
 
