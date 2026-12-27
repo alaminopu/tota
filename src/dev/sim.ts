@@ -1,0 +1,199 @@
+/** A stand-in for the engine: plays a believable task, so every button in the browser demo does something. */
+import { emit } from '@tauri-apps/api/event';
+import type { Boot, Changes, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
+import { wait } from './pace';
+
+const PLAN = `1. Apply each line's discount in \`total()\`
+2. Round once per line, so cents never drift
+3. Add a test that fails without the fix
+
+**Verify:** run \`bun test cart\``;
+
+const DONE = `The cart total now applies each line's discount.
+
+- \`total()\` rounds **once per line**
+- Added a test that failed before the change`;
+
+export function simulate({ boot, transcript, changes, integrations }: { boot: Boot; transcript: Record<string, Message[]>; changes: Changes; integrations: Integration[] }) {
+  const answers = new Map<string, (a: any) => void>();
+  let ids = 0;
+  const find = (id: string) => boot.runs.find((r) => r.id === id)!;
+  const show = (r: Run, change: Partial<Run> = {}) => {
+    Object.assign(r, change, { updatedAt: Date.now() });
+    if (boot.runs.includes(r)) void emit('tota:run', structuredClone(r));
+  };
+  const say = (r: Run, m: Omit<Message, 'id' | 'at'> & { id?: string }) => {
+    const message = { id: `d${++ids}`, at: Date.now(), ...m };
+    const all = (transcript[r.id] ??= []);
+    const i = all.findIndex((x) => x.id === message.id);
+    if (i < 0) all.push(message);
+    else all[i] = message;
+    void emit('tota:message', { runId: r.id, message });
+    return message.id;
+  };
+  const live = (r: Run) => boot.runs.includes(r) && r.status === 'running';
+  const tool = async (r: Run, name: string, text: string, ms: number, ok = true, output = '') => {
+    if (!live(r)) return;
+    const id = say(r, { role: 'tool', tool: name, text });
+    await wait(ms);
+    say(r, { id, role: 'tool', tool: name, text, ok: ok && live(r), output });
+    if (live(r)) show(r, { steps: r.steps + 1, costUsd: r.costUsd + 0.01 });
+    await wait(250);
+  };
+  const ask = (r: Run, kind: string, payload: Record<string, unknown>) => {
+    const id = `g${++ids}`;
+    show(r, { status: 'waiting', gates: [{ id, kind, payload }] });
+    return new Promise<any>((done) => answers.set(id, done));
+  };
+
+  const code = async (r: Run) => {
+    await wait(700);
+    await tool(r, 'read', 'src/cart/total.ts', 800);
+    await tool(r, 'grep', 'discount', 700);
+    await tool(r, 'read', 'src/cart/types.ts', 600);
+    if (!live(r)) return;
+    let reply = await ask(r, 'plan', { plan: PLAN });
+    while (!reply.approved) {
+      if (r.status === 'stopped') return;
+      say(r, { role: 'info', text: `You asked for changes.\n${reply.feedback ?? ''}` });
+      show(r, { status: 'running', gates: [] });
+      await wait(1500);
+      if (!live(r)) return;
+      reply = await ask(r, 'plan', { plan: `${PLAN}\n\n**Your note:** ${reply.feedback ?? ''}` });
+    }
+    say(r, { role: 'info', text: `You approved the plan.${reply.feedback ? `\n${reply.feedback}` : ''}` });
+    show(r, { status: 'running', gates: [] });
+    await wait(500);
+    await tool(r, 'write', 'src/cart/total.test.ts', 800);
+    await tool(r, 'bash', 'bun test cart', 1300, false, '1 failed, 11 passed');
+    await tool(r, 'edit', 'src/cart/total.ts', 900);
+    await tool(r, 'bash', 'bun test cart', 1400, true, '12 passed');
+    if (!live(r)) return;
+    say(r, { role: 'assistant', text: DONE });
+    await wait(1100);
+    if (!live(r)) return;
+    show(r, {
+      status: 'review', filesChanged: 2, additions: 7, deletions: 1,
+      evidence: {
+        summary: 'The cart total ignored line discounts. It now applies them per line and rounds once per line.',
+        verification: 'Ran the cart tests: 12 passed, including a new one that failed before the change.',
+        assumptions: ['Prices are always in cents'], untested: ['Multi-currency carts'], prTitle: 'Apply discounts per line in the cart total',
+      },
+    });
+  };
+
+  const read = async (r: Run) => {
+    await wait(700);
+    await tool(r, 'read', 'README.md', 700);
+    await tool(r, 'find', 'src/**/*.ts', 700);
+    if (!live(r)) return;
+    say(r, { role: 'assistant', text: 'This demo has no real agent behind it, so here is a sample answer.\n\n**Storefront** is a small shop: `src/cart` holds pricing, `src/images` resizes pictures, and `src/auth` handles sign-in. The riskiest part is rounding in `src/cart/total.ts`, which has few tests.' });
+    show(r, { status: 'done' });
+  };
+
+  const start = (req: StartRequest) => {
+    const now = Date.now();
+    const r: Run = {
+      id: `n${++ids}`, title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
+      untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: 'tota/cart-discounts',
+      model: 'anthropic/claude-sonnet', source: req.source, worktree: req.mode === 'code' ? '/w' : undefined,
+    };
+    boot.runs.unshift(r);
+    say(r, { role: 'user', text: req.prompt });
+    show(r);
+    void (r.mode === 'code' ? code(r) : read(r));
+    return structuredClone(r);
+  };
+
+  const server = (s: Integration) => {
+    const i = integrations.findIndex((x) => x.id === s.id);
+    if (i < 0) integrations.push(s);
+    else integrations[i] = s;
+    void emit('tota:integrations', structuredClone(integrations));
+  };
+  const connect = async ({ id }: { id: string }) => {
+    const s = integrations.find((x) => x.id === id)!;
+    server({ ...s, status: 'connecting', error: null });
+    await wait(1200);
+    server({ ...s, status: 'connected', error: null, tools: [{ name: 'search', description: `Search ${s.name}`, readOnly: true }, { name: 'create', description: `Create something in ${s.name}`, readOnly: false }] });
+  };
+  const routines = (list: Routine[]) => {
+    boot.routines = list;
+    void emit('tota:routines', structuredClone(list));
+  };
+
+  const commands: Record<string, (args: any) => unknown> = {
+    start_run: ({ req }) => start(req),
+    send_message: ({ id, text }) => {
+      const r = find(id);
+      say(r, { role: 'user', text });
+      if (r.status === 'running') return;
+      show(r, { status: 'running' });
+      void wait(1500).then(() => {
+        if (!live(r)) return;
+        say(r, { role: 'assistant', text: 'This demo has no real agent behind it. In the app, your message steers the same task and the changes update.' });
+        show(r, { status: r.filesChanged ? 'review' : 'done' });
+      });
+    },
+    answer_gate: ({ id, gate, response }) => {
+      const waiting = answers.get(gate);
+      answers.delete(gate);
+      if (waiting) return waiting(response);
+      const r = find(id);
+      show(r, { status: 'running', gates: [] });
+      void wait(3000).then(() => live(r) && show(r, { status: 'done' }));
+    },
+    stop_run: ({ id }) => {
+      const r = find(id);
+      const gate = r.gates[0]?.id;
+      show(r, { status: 'stopped', gates: [] });
+      say(r, { role: 'info', text: 'You stopped this task.' });
+      answers.get(gate)?.({ approved: false });
+      answers.delete(gate);
+    },
+    set_paused: ({ paused }) => {
+      boot.paused = paused;
+      if (paused) for (const r of boot.runs.filter((x) => ['running', 'waiting', 'queued'].includes(x.status))) commands.stop_run({ id: r.id });
+    },
+    publish_run: async ({ req }) => {
+      await wait(1300);
+      const pr = { url: 'https://github.com', number: 218, state: 'OPEN', isDraft: req.draft, checks: 'pending' as const, review: 'REVIEW_REQUIRED' };
+      const r = find(req.runId);
+      show(r, { status: 'done', outcome: 'pr', settledTree: changes.tree, pr });
+      void wait(2600).then(() => show(r, { pr: { ...pr, checks: 'pass' } }));
+      return { pr };
+    },
+    apply_run: ({ id, tree }) => show(find(id), { status: 'done', outcome: 'applied', appliedTree: tree, settledTree: tree }),
+    discard_run: ({ id }) => show(find(id), { status: 'done', outcome: 'discarded', filesChanged: 0, additions: 0, deletions: 0 }),
+    delete_run: ({ id }) => {
+      boot.runs.splice(boot.runs.indexOf(find(id)), 1);
+      void emit('tota:run-deleted', { id });
+    },
+    mark_seen: ({ ids: seen }) => boot.runs.filter((r) => seen.includes(r.id)).forEach((r) => show(r, { seen: true })),
+    save_routine: ({ routine }) => {
+      const r = routine.id ? routine : { ...routine, id: `r${++ids}`, createdAt: Date.now() };
+      routines(boot.routines.some((x) => x.id === r.id) ? boot.routines.map((x) => (x.id === r.id ? r : x)) : [...boot.routines, r]);
+    },
+    delete_routine: ({ id }) => routines(boot.routines.filter((r) => r.id !== id)),
+    run_routine: ({ id }) => {
+      const r = boot.routines.find((x) => x.id === id)!;
+      start({ prompt: r.instruction, title: r.title, mode: r.mode, workspace: r.workspace });
+      routines(boot.routines.map((x) => (x.id === id ? { ...x, lastFiredAt: Date.now() } : x)));
+    },
+    save_integration: ({ server: s }) => {
+      const old = integrations.find((x) => x.id === s.id);
+      const next: Integration = { status: 'off', tools: [], hasToken: false, envNames: [], ...old, ...s, id: s.id || `s${++ids}` };
+      server(next);
+      return structuredClone(next);
+    },
+    remove_integration: ({ id }) => {
+      integrations.splice(integrations.findIndex((x) => x.id === id), 1);
+      void emit('tota:integrations', structuredClone(integrations));
+    },
+    connect_integration: connect,
+    sign_in_integration: connect,
+    save_secret: () => boot.secrets,
+    test_pi_connection: async () => (await wait(900), { ok: true, message: 'Works. This is a demo, so nothing was sent.' }),
+  };
+  return commands;
+}
