@@ -312,10 +312,27 @@ pub async fn slack_messages(e: &Engine, from: &Channels) -> Result<Vec<SlackMess
     slack_history(e, from, "15", |_| true).await
 }
 
-/// Messages from people that mention Slack member `user`, in the same channels.
-pub async fn slack_mentions(e: &Engine, from: &Channels, user: &str) -> Result<Vec<SlackMessage>, String> {
+/// Older Slack mentions are history, not work.
+const MENTION_DAYS: u64 = 14;
+
+/// What people wrote to the user by name, for Today and the inbox alike: everything else said in a channel would
+/// bury it. Until the user says who they are, nothing is theirs.
+pub async fn slack_mentions(e: &Engine) -> Result<Vec<SlackMessage>, String> {
+    let cfg = e.config();
+    let user = cfg.desk.slack_user.trim();
+    if user.is_empty() {
+        return Ok(vec![]);
+    }
+    let since = crate::util::now_ms().saturating_sub(MENTION_DAYS * 24 * 3_600_000);
     // Bots are left out so that two agents can't keep each other busy.
-    slack_history(e, from, "100", |m| !m["bot_id"].is_string() && m["user"] != user && mentions(m["text"].as_str().unwrap_or(""), user)).await
+    let mut all = slack_history(e, &cfg.channels(), "100", |m| !m["bot_id"].is_string() && m["user"] != user && mentions(m["text"].as_str().unwrap_or(""), user)).await?;
+    all.retain(|m| slack_time(&m.ts) >= since);
+    Ok(all)
+}
+
+/// Slack counts in seconds with a fraction.
+pub fn slack_time(ts: &str) -> u64 {
+    (ts.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64
 }
 
 /// Looks at Slack's own text, where a mention is `<@U123>` or `<@U123|name>`.
@@ -837,13 +854,12 @@ pub async fn merge(e: &Engine, pr: &PullRequest, sha: &str, cwd: &Path) -> Resul
 }
 
 pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
-    let watched = e.config().channels();
     let slack_feed = async {
         let Some(ep) = slack(e) else { return Feed::off() };
         Feed::from(
             async {
                 let who = ep.slack_get("auth.test", &[]).await?;
-                Ok((text(&who["team"]), slack_messages(e, &watched).await?))
+                Ok((text(&who["team"]), slack_mentions(e).await?))
             }
             .await,
         )

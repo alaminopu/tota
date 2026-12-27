@@ -200,7 +200,10 @@ export function SlackIdentity({ tota }: { tota: Tota }) {
   const save = async (slackUser: string) => {
     setOpen(false);
     setQ('');
-    if (await tota.updateConfig((c) => ({ desk: { ...c.desk, slackUser } }))) void api.refreshDesk().catch(() => {});
+    if (await tota.updateConfig((c) => ({ desk: { ...c.desk, slackUser } }))) {
+      void api.refreshDesk().catch(() => {});
+      void tota.refreshInbox().catch(() => {});
+    }
   };
   const found = (people ?? []).filter((p) => p.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8);
   return (

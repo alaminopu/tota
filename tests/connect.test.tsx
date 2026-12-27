@@ -103,3 +103,9 @@ test('no screen decides for itself whether a service is connected', async () => 
   }
   expect(own).toEqual([]);
 });
+
+test('the inbox asks who you are in Slack until it knows, as only messages to you belong there', () => {
+  const tota = app('slack', { saved: true, tools: false, inbox: inboxWith('slack') });
+  const page = (slackUser: string) => renderToStaticMarkup(<InboxView tota={{ ...tota, config: { ...tota.config!, desk: { ...tota.config!.desk, slackUser } } }} onPr={no} onStarted={no} onSettings={no} />);
+  expect([page('').includes('Choose your name'), page('U1').includes('Choose your name')]).toEqual([true, false]);
+});

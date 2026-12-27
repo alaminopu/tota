@@ -133,7 +133,7 @@ const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: { [ws]: { setupCommand: '', runReviews: true } },
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', jiraProject: '', githubDraftDefault: true, dailyCapUsd: 25,
-    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, setUpProjects: true, agent: new URLSearchParams(location.search).has('cc') ? 'claude-code' : '', claudeModel: '', claudeEffort: '', inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', errors: 'prepare', perDay: 12, projects: {}, slackUser: '' },
+    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, setUpProjects: true, agent: new URLSearchParams(location.search).has('cc') ? 'claude-code' : '', claudeModel: '', claudeEffort: '', inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', errors: 'prepare', perDay: 12, projects: {}, slackUser: new URLSearchParams(location.search).has('nameless') ? '' : 'U2' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
@@ -252,7 +252,7 @@ mockIPC(
         if (kind === 'none') return { slack: off, linear: off, jira: off, github: off, gitlab: off, sentry: off };
         return {
           slack: kind !== 'all' ? off : { configured: true, account: 'Acme', items: [
-            { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: 'A customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false },
+            { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: '@Maya Osei a customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false },
           ] },
           jira: kind !== 'all' ? off : { configured: true, account: 'acme.atlassian.net', items: [
             { id: '10031', identifier: 'PAY-31', title: 'Refunds over €500 need a second approval', description: '', url: 'https://acme.atlassian.net/browse/PAY-31', priority: 1, state: 'Todo', labels: ['refunds'], assignee: 'You', updatedAt: ago(2) },
