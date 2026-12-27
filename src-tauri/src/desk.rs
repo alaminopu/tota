@@ -4,7 +4,7 @@
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
 use crate::integrations as api;
-use crate::store::{Config, Level, Paths, Run, Source, load, save};
+use crate::store::{Channels, Config, Level, Paths, Run, Source, load, save};
 use crate::util::{is_today, now_ms, truncate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -415,7 +415,7 @@ async fn slack(e: &Engine) -> Batch {
     Batch { source: "slack", place: "slack".into(), result }
 }
 
-async fn mentions(e: &Engine, channels: &[String], user: &str) -> Result<Vec<Found>, String> {
+async fn mentions(e: &Engine, channels: &Channels, user: &str) -> Result<Vec<Found>, String> {
     let since = now_ms().saturating_sub(MENTION_DAYS * 24 * 3_600_000);
     let mut all = api::slack_mentions(e, channels, user).await?;
     all.retain(|m| slack_time(&m.ts) >= since);

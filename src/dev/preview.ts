@@ -245,6 +245,7 @@ mockIPC(
       }
       case 'get_desk': return structuredClone(desk);
       case 'get_day': return day(args.date);
+      case 'slack_channels': return [{ id: 'C1', name: 'eng' }, { id: 'C2', name: 'incidents' }, { id: 'C3', name: 'checkout' }];
       case 'slack_people': return [{ id: 'U1', name: 'Lena Fischer' }, { id: 'U2', name: 'Maya Osei' }, { id: 'U3', name: 'Sam Reed' }];
       case 'list_integrations': return fresh ? [] : integrations;
       default:

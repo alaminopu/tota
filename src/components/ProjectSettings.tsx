@@ -35,6 +35,11 @@ export default function ProjectSettings({ tota, ws, onAutomation, onRemove }: { 
           const ok = await tota.updateConfig((now) => ({ desk: { ...now.desk, projects: retie(now.desk.projects, ws.path, kind, text).homes } }));
           if (ok && moved.length) tota.say(`${moved.join(', ')} moved here from another project`);
           recheck(ok);
+          if (ok && kind === 'channel' && text.trim()) {
+            const all = await api.slackChannels().catch(() => null);
+            const gone = all ? tied(tota.latest()!.desk.projects, ws.path, kind).filter((k) => !all.some((x) => `#${x.name}` === k)) : [];
+            if (gone.length) tota.say(`Slack has no public channel ${gone.join(', ')}. Check the name`, true);
+          }
           if (ok) void tota.refreshInbox().catch(() => {});
         }}
       />

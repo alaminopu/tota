@@ -3,7 +3,7 @@
 
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::integrations as api;
-use crate::store::{Routine, Source};
+use crate::store::{Channels, Routine, Source};
 use crate::util::{is_today, now_ms};
 use chrono::{DateTime, Local, NaiveTime};
 use std::collections::HashSet;
@@ -144,7 +144,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
             if channels.is_empty() {
                 return Err("Choose a Slack channel for this routine.".into());
             }
-            let msgs = api::slack_messages(engine, &channels).await?;
+            let msgs = api::slack_messages(engine, &Channels { only: channels, also: vec![] }).await?;
             Ok(msgs
                 .into_iter()
                 // Ignoring bots keeps two agents from triggering each other.
@@ -167,8 +167,11 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
         "linear" => {
             let label = t.label.trim().to_lowercase();
             let (_, issues) = api::linear_issues(engine).await?;
+            let cfg = engine.config();
             Ok(issues
                 .into_iter()
+                // Another project's issues are not this routine's.
+                .filter(|i| cfg.project_for("linear", &i.identifier).is_none_or(|p| *p == r.workspace))
                 .filter(|i| label.is_empty() || i.labels.iter().any(|l| l.to_lowercase() == label))
                 .map(|i| Event {
                     key: i.id.clone(),
