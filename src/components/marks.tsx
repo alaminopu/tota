@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 import {
-  AtSign, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
+NotebookPen,   AtSign, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
   Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft,
   Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search,
   SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon,
@@ -188,7 +188,7 @@ export const TOOL_ICONS: Record<string, LucideIcon> = {
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
-  plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
+  plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
   apply: [FileCheck2, 'sage'], push: [UploadCloud, 'blue'], open_pr: [GitPullRequest, 'sage'], update_pr: [GitPullRequest, 'blue'], merge: [GitMerge, 'violet'],
   autopilot_fix: [Wrench, 'amber'], autopilot_stopped: [Ban, 'coral'], post_review: [SearchCheck, 'sage'], report_back: [Link2, 'blue'], slack_reply: [MessageSquareReply, 'violet'],
   linear_issue: [CirclePlus, 'amber'], jira_issue: [CirclePlus, 'amber'], github_issue: [CirclePlus, 'amber'], gitlab_issue: [CirclePlus, 'amber'],

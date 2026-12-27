@@ -28,7 +28,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   /** What this task may do without asking from now on. */
   const kinds: string[] = Array.isArray(p.kinds) ? p.kinds : [];
   const always = p.auto && canEdit(run) ? (
-    <button className="btn" disabled={busy} title="Edits and runs commands without asking. It still asks before anything reaches beyond its copy." onClick={() => void tota.attempt(() => api.setAccess(run.id, 'free'))}>
+    <button className="btn" disabled={busy} title="Edits and runs commands without asking. It still asks before anything reaches beyond its copy." onClick={() => void tota.attempt(() => api.setAccess(run.id, run.autopilot ? 'auto' : 'free'))}>
       <CheckCheck size={14} className="ink-sage" />
       Don’t ask again
     </button>

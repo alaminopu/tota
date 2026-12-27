@@ -953,7 +953,6 @@ impl Engine {
                 "sensitive": cfg.sensitive_paths,
                 "gateSensitive": cfg.plan_gate_sensitive,
                 "planFirst": r.plan_first,
-                "autopilot": r.autopilot || r.sets_up,
                 "allowed": r.allowed,
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
@@ -1570,7 +1569,8 @@ impl Engine {
     /// Autopilot stops here and the user takes over.
     fn hand_back(&self, id: &str, why: &str) {
         self.audit("autopilot_stopped", why, Some(id));
-        self.update(id, |r| r.autopilot = false);
+        // The user is here now, so everything is asked again.
+        self.update(id, |r| (r.autopilot, r.no_ask) = (false, false));
         self.say(id, "info", format!("Autopilot is off for this task. {why}"));
         self.notify(id, "Needs you");
     }
@@ -1951,9 +1951,15 @@ impl Worker<'_> {
             return Flow::Reply(json!({ "type": "extension_ui_response", "id": gate.id, "value": no.to_string() }));
         }
         if let Some((r, answer)) = self.engine.get_run(self.id).ok().and_then(|r| settled(&r, &gate).map(|a| (r, a))) {
-            let word = if answer["approved"] == false { "Refused" } else { "Allowed" };
-            let what = ["command", "path"].iter().find_map(|k| gate.payload[*k].as_str()).unwrap_or(&gate.kind);
-            self.engine.audit("without_asking", &format!("{word}: {what}"), Some(&r.id));
+            let action = match gate.kind.as_str() {
+                "command" => Some(("command", &gate.payload["command"])),
+                "path" => Some(("sensitive_path", &gate.payload["path"])),
+                _ => None,
+            };
+            if let Some((action, what)) = action {
+                let word = if answer["approved"] == true { "Allowed" } else { "Refused" };
+                self.engine.audit(action, &format!("{word} without asking: {}", what.as_str().unwrap_or("")), Some(&r.id));
+            }
             return Flow::Reply(json!({ "type": "extension_ui_response", "id": gate.id, "value": answer.to_string() }));
         }
         let title = match gate.kind.as_str() {
@@ -1976,19 +1982,26 @@ impl Worker<'_> {
     }
 }
 
-/// The answer to a request that the user, by the access they gave the task, does not want to see.
+/// The answer to a request that the user, by the access the task has now, does not want to see.
 fn settled(r: &Run, gate: &Gate) -> Option<Value> {
-    if gate.payload["native"] == true {
+    let p = &gate.payload;
+    if p["native"] == true {
         return None;
     }
-    let acts = matches!(gate.kind.as_str(), "command" | "path");
+    let alone = r.autopilot || r.sets_up;
+    let yes = || Some(json!({ "approved": true }));
     match gate.kind.as_str() {
-        _ if acts && gate.payload["auto"] == true => r.no_ask.then(|| json!({ "approved": true })),
-        // Autopilot that was turned on halfway: the worker still asks as before.
-        _ if !r.autopilot => None,
-        "plan" => Some(json!({ "approved": true })),
+        "command" | "path" if r.no_ask && p["auto"] == true => yes(),
+        _ if !alone => None,
+        "command" if p["risky"] == true => {
+            let why = p["reason"].as_str().unwrap_or("").to_lowercase();
+            Some(json!({ "approved": false, "refused": format!("Not allowed while nobody is watching: {why}. Find another way, or leave it out and say so.") }))
+        }
+        // Others wrote some of what this task goes by.
+        "command" if p["outside"] == true => None,
+        // The edit stays in the copy, and Tota stops before publishing it.
+        "command" | "path" | "plan" => yes(),
         "question" => Some(json!({})),
-        _ if acts => Some(json!({ "approved": false, "feedback": "Nobody is watching. Find another way, or leave it out and say so." })),
         _ => None,
     }
 }
