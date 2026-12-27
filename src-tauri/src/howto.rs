@@ -102,7 +102,7 @@ fn put(e: &Engine, change: impl FnOnce(&mut BTreeMap<String, HowTo>)) -> Result<
 /// A task that began with someone else's words must not leave notes for later
 /// ones: an issue, a message, a pull request, or the logs of failed checks.
 pub fn may_write(r: &Run) -> bool {
-    r.edits() && !r.untrusted && r.source.is_none() && r.desk_key.is_none() && r.auto_rounds == 0 && r.auto_sha.is_none()
+    r.edits() && !r.untrusted && r.source.is_none() && r.desk_key.is_none() && !r.heard_others
 }
 
 /// From a task. What it leaves out stays as it was.

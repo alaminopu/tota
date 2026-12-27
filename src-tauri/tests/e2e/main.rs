@@ -139,6 +139,7 @@ fn script(messages: &[Value]) -> Value {
             say("Done."),
         ],
         "AUTO_SENSITIVE" => vec![call("write", json!({ "path": "src/auth/login.ts", "content": "x" })), say("Done.")],
+        "Reviewers" => vec![call("write", json!({ "path": "auto.txt", "content": format!("answer {users}\n") })), say("Answered.")],
         "The" if prompt.contains("assert failed: boom") => vec![call("write", json!({ "path": "auto.txt", "content": format!("fix {users}\n") })), say("Fixed.")],
         "MORE" => vec![call("write", json!({ "path": "more.txt", "content": "more\n" })), say(&format!("users={users}"))],
         "COMMIT" => vec![

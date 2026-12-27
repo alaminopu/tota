@@ -181,6 +181,8 @@ pub struct WorkspaceConfig {
 pub struct Onto {
     pub branch: String,
     pub sha: String,
+    /// How its checks were when the task started.
+    pub checks: String,
 }
 
 /// How far to go with each kind of work.
@@ -407,6 +409,9 @@ pub struct Run {
     /// The pull request's commit when its review started.
     #[serde(default)]
     pub reviewed_sha: Option<String>,
+    /// It was given logs or comments along the way, which others wrote.
+    #[serde(default)]
+    pub heard_others: bool,
     /// It works on a pull request the user opened, and pushes there.
     #[serde(default)]
     pub onto: Option<Onto>,

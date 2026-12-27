@@ -167,7 +167,7 @@ const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday
     task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 1, deletions: 1, at: now - 26 * 36e5 }),
     task({ kind: 'review', title: 'Rate limit the login endpoint', who: 'lena', source: gh(88), checks: 'pass', additions: 74, deletions: 9, at: now - 5 * 36e5, workspace: '/Users/you/projects/api' }),
     task({ kind: 'mention', title: 'Can you take a look at why staging deploys take 20 minutes now?', who: 'Lena', source: { kind: 'slack', id: '2', label: '#eng' }, at: now - 42e5 }),
-    task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'APPROVED', additions: 88, deletions: 12, at: now - 8e6 }),
+    task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'CHANGES_REQUESTED', comments: 2, additions: 88, deletions: 12, at: now - 8e6 }),
     task({ kind: 'pr', title: 'Cache product pages at the edge', source: gh(205), checks: 'fail', review: '', additions: 140, deletions: 31, at: now - 9e6 }),
     task({ kind: 'issue', title: 'Search ignores accents in product names', state: 'Todo', priority: 2, source: { kind: 'linear', id: 'i3', label: 'ENG-112' }, at: now - 36e5 }),
     task({ kind: 'issue', title: 'Refunds over €500 need a second approval', state: 'Todo', priority: 1, source: { kind: 'linear', id: 'i4', label: 'PAY-31' }, workspace: '', held: 'Choose a project for PAY', at: now - 72e5 }),
