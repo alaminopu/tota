@@ -392,7 +392,8 @@ impl Engine {
             proposals: vec![],
             report: None,
             include_uncommitted: req.include_uncommitted,
-            untrusted: req.untrusted,
+            // Anyone who uses the product can cause an error with words of their choosing.
+            untrusted: req.untrusted || req.source.as_ref().is_some_and(|s| s.kind == "sentry"),
             routine_id: req.routine_id,
             pr: req.onto.as_ref().and(req.source.as_ref()).map(|s| PullRequest {
                 url: s.url.clone(),
@@ -1512,8 +1513,12 @@ impl Engine {
         if !untested.is_empty() {
             body.push(format!("**Not tested**\n{}", untested.join("\n")));
         }
-        if let Some((src, name)) = r.source.as_ref().and_then(|s| Some((s, match s.kind.as_str() { "linear" => "Linear", "jira" => "Jira", _ => return None }))) {
+        if let Some((src, name)) = r.source.as_ref().and_then(|s| Some((s, match s.kind.as_str() { "linear" => "Linear", "jira" => "Jira", "sentry" => "Sentry", _ => return None }))) {
             body.push(format!("{name}: {}", if src.url.is_empty() { &src.label } else { &src.url }));
+            if name == "Sentry" {
+                // Sentry looks for this, and marks the error resolved once it is merged.
+                body.push(format!("Fixes {}", src.label));
+            }
         }
         let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or_else(|| r.title.clone());
         let req = PublishRequest {
@@ -1981,6 +1986,7 @@ fn describe_args(tool: &str, args: &Value) -> String {
                 "jira_comment" => "Jira comment",
                 "jira_issue" => "Jira issue",
                 "gitlab_issue" => "GitLab issue",
+                "sentry_comment" => "Sentry comment",
                 "github_issue" => "GitHub issue",
                 _ => "Draft",
             };

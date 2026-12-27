@@ -18,8 +18,8 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
   const set = (change: Partial<ProjectConfig>) =>
     tota.updateConfig((now) => ({ workspaces: { ...now.workspaces, [ws.path]: { ...now.workspaces[ws.path], setupCommand: now.workspaces[ws.path]?.setupCommand ?? '', ...change } } }));
   const recheck = (ok: boolean) => void (ok && api.refreshDesk().catch(() => {}));
-  const { reviews, mentions, ownPrs, issues } = c.desk;
-  const general = { reviews, mentions, ownPrs, issues };
+  const { reviews, mentions, ownPrs, issues, errors } = c.desk;
+  const general = { reviews, mentions, ownPrs, issues, errors };
   const which = useMarker<HTMLDivElement>();
   const models = tota.pi?.models ?? [];
   const single = c.recentWorkspaces.length < 2;
@@ -72,7 +72,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             </button>
           </div>
         </Setting>
-        {own.levels && <Levels desk={own.levels} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
+        {own.levels && <Levels desk={{ ...general, ...own.levels }} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
         {tota.boot?.platform === 'macos' && (
           <Setting
             title="Run the code when reviewing"
@@ -90,12 +90,13 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
         </Setting>
       </div>
 
-      {(tota.secrets.linear || tota.secrets.jira || tota.secrets.slack) && (
+      {(tota.secrets.linear || tota.secrets.jira || tota.secrets.sentry || tota.secrets.slack) && (
         <>
           <h2>Work that belongs here</h2>
           <div className="panel">
             {tota.secrets.linear && tie('team', 'Linear teams', 'ENG, WEB', single ? 'With one project, every team belongs here. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its team.')}
             {tota.secrets.jira && tie('jira', 'Jira projects', 'SHOP, WEB', single ? 'With one project here, every Jira project belongs to it. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its Jira project.')}
+            {tota.secrets.sentry && tie('sentry', 'Sentry projects', 'storefront', single ? 'With one project here, every Sentry project belongs to it. Fill this in before you add another.' : 'Their errors show here. Today also shows urgent ones that nobody has taken.')}
             {tota.secrets.slack && tie('channel', 'Slack channels', '#storefront', single ? 'With one project, every channel belongs here.' : 'Messages from these channels show here. The Tota bot has to be in them.')}
           </div>
         </>

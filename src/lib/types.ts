@@ -14,7 +14,7 @@ export interface Message {
 }
 
 export interface Source {
-  kind: 'linear' | 'jira' | 'slack' | 'github' | 'gitlab';
+  kind: 'linear' | 'jira' | 'sentry' | 'slack' | 'github' | 'gitlab';
   id: string;
   label: string;
   url?: string;
@@ -48,7 +48,7 @@ export interface Evidence {
 /** Something ready to leave Tota. Only you, or a setting you chose, sends it. */
 export interface Proposal {
   id: string;
-  kind: 'slack_reply' | 'linear_issue' | 'linear_comment' | 'jira_issue' | 'jira_comment' | 'github_issue' | 'gitlab_issue' | 'pr_review';
+  kind: 'slack_reply' | 'linear_issue' | 'linear_comment' | 'jira_issue' | 'jira_comment' | 'github_issue' | 'gitlab_issue' | 'sentry_comment' | 'pr_review';
   /** Where it goes: `#eng`, `ENG-103`, `PR #12`, `MR !12`. */
   target: string;
   title: string;
@@ -86,15 +86,16 @@ export interface DeskConfig {
   issues: Level;
   mentions: Level;
   ownPrs: Level;
+  errors: Level;
   perDay: number;
-  /** Which project a Linear team (`ENG`), a Jira project (`jira:ENG`) or `slack` belongs to. */
+  /** Which project a Linear team (`ENG`), a Jira project (`jira:ENG`), a Sentry project (`sentry:shop`) or `slack` belongs to. */
   projects: Record<string, string>;
   slackUser: string;
 }
 
 export interface DeskItem {
   key: string;
-  kind: 'review' | 'pr' | 'issue' | 'mention';
+  kind: 'review' | 'pr' | 'issue' | 'error' | 'mention';
   title: string;
   detail: string;
   who: string;
@@ -120,7 +121,7 @@ export interface DeskItem {
 export interface Desk {
   checkedAt: number;
   items: DeskItem[];
-  errors: { source: 'github' | 'gitlab' | 'linear' | 'jira' | 'slack'; message: string }[];
+  errors: { source: 'github' | 'gitlab' | 'linear' | 'jira' | 'sentry' | 'slack'; message: string }[];
   startedToday: number;
 }
 
@@ -234,7 +235,7 @@ export interface Workspace {
 }
 
 /** What Tota does by itself with each kind of work. */
-export type WorkLevels = Pick<DeskConfig, 'reviews' | 'mentions' | 'ownPrs' | 'issues'>;
+export type WorkLevels = Pick<DeskConfig, 'reviews' | 'mentions' | 'ownPrs' | 'issues' | 'errors'>;
 
 /** A project's own settings. */
 /** How a project runs, as found out by a task or written by you. */
@@ -286,7 +287,7 @@ export interface Config {
 }
 
 export interface Trigger {
-  kind: 'slack' | 'linear' | 'jira' | 'github' | 'schedule';
+  kind: 'slack' | 'linear' | 'jira' | 'sentry' | 'github' | 'schedule';
   channel: string;
   keyword: string;
   label: string;
@@ -355,6 +356,7 @@ export interface Inbox {
   jira: Feed<Issue>;
   github: Feed<Pr>;
   gitlab: Feed<Pr>;
+  sentry: Feed<Issue>;
 }
 
 export interface PiConfig {
@@ -393,7 +395,7 @@ export interface Boot {
   spentToday: number;
   /** By project folder. */
   howto: Record<string, HowTo>;
-  secrets: { slack: boolean; /** `user` with a personal token, `bot` with a bot's. */ slackAs: string; linear: boolean; jira: boolean; gitlab: boolean; gitlabHost: string; calendar: boolean };
+  secrets: { slack: boolean; /** `user` with a personal token, `bot` with a bot's. */ slackAs: string; linear: boolean; jira: boolean; gitlab: boolean; gitlabHost: string; sentry: boolean; calendar: boolean };
   platform: string;
   home: string;
 }

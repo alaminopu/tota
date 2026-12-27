@@ -1,4 +1,4 @@
-import type { CalEvent, Desk, DeskItem, Level, Proposal, Run } from './types';
+import type { CalEvent, Desk, DeskItem, Level, Proposal, Run, WorkLevels } from './types';
 import { isActive, listed as list, needsYou, plural } from './format';
 
 export const dayKey = (at: number | Date) => new Date(at).toLocaleDateString('sv');
@@ -37,9 +37,10 @@ function rank(r: Run) {
 export const sortNeeds = (runs: Run[]) => runs.map((r, i) => [r, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].updatedAt - b[0].updatedAt || a[1] - b[1]).map(([r]) => r);
 
 /** What the desk calls each kind of work, in the order it is shown. */
-export const KINDS: { kind: DeskItem['kind']; name: string; action: string; level: 'reviews' | 'mentions' | 'ownPrs' | 'issues' }[] = [
+export const KINDS: { kind: DeskItem['kind']; name: string; action: string; level: keyof WorkLevels }[] = [
   { kind: 'review', name: 'Waiting for your review', action: 'Review', level: 'reviews' },
   { kind: 'mention', name: 'Mentions', action: 'Look into it', level: 'mentions' },
+  { kind: 'error', name: 'Errors in production', action: 'Plan a fix', level: 'errors' },
   { kind: 'pr', name: 'Your pull requests', action: 'Look into it', level: 'ownPrs' },
   { kind: 'issue', name: 'Your issues', action: 'Plan it', level: 'issues' },
 ];
@@ -63,7 +64,7 @@ export function deskGroups(items: DeskItem[], runs: Run[], hidden: Set<string> =
 }
 function urgency(i: DeskItem) {
   // Linear counts from urgent (1) to low (4), and 0 is "none".
-  if (i.kind === 'issue') return i.priority || FAR;
+  if (i.kind === 'issue' || i.kind === 'error') return i.priority || FAR;
   if (i.kind === 'pr') return i.checks === 'fail' || i.comments || i.review === 'CHANGES_REQUESTED' ? 0 : i.review === 'APPROVED' ? 1 : i.isDraft ? 3 : 2;
   return 0;
 }
@@ -71,7 +72,7 @@ function urgency(i: DeskItem) {
 const PRIORITY = ['', 'Urgent', 'High', 'Medium', 'Low'];
 /** An item's state in a word or two, and whether it is good or bad news. */
 export function itemState(i: DeskItem): { text: string; tone: '' | 'coral' | 'sage' | 'amber' } | null {
-  if (i.kind === 'issue') return i.priority ? { text: PRIORITY[i.priority] ?? '', tone: i.priority === 1 ? 'coral' : i.priority === 2 ? 'amber' : '' } : null;
+  if (i.kind === 'issue' || i.kind === 'error') return i.priority ? { text: PRIORITY[i.priority] ?? '', tone: i.priority === 1 ? 'coral' : i.priority === 2 ? 'amber' : '' } : null;
   if (i.kind === 'mention') return null;
   if (i.checks === 'fail') return { text: 'Checks failed', tone: 'coral' };
   if (i.kind === 'review') return i.checks === 'pending' ? { text: 'Checks running', tone: '' } : null;
@@ -118,7 +119,7 @@ export const LEVELS: { value: Level; label: string }[] = [
   { value: 'do', label: 'Do it' },
 ];
 /** What each level means, said for the exact kind of work. */
-export const LEVEL_NOTES: Record<'reviews' | 'mentions' | 'ownPrs' | 'issues', Record<Level, string>> = {
+export const LEVEL_NOTES: Record<keyof WorkLevels, Record<Level, string>> = {
   reviews: {
     off: 'You start reviews yourself.',
     prepare: 'Reviews each pull request that waits for you. You read it and post it.',
@@ -134,6 +135,11 @@ export const LEVEL_NOTES: Record<'reviews' | 'mentions' | 'ownPrs' | 'issues', R
     prepare: 'Explains why checks fail, and makes the changes reviewers ask for. You push them.',
     do: 'Fixes failed checks and what reviewers ask for, and pushes to your pull request. It never merges it.',
   },
+  errors: {
+    off: 'You start on errors yourself.',
+    prepare: 'Finds the cause of each error and writes a plan. Nothing changes until you approve it.',
+    do: 'Fixes the cause and opens a pull request. It asks before each command, and never merges.',
+  },
   issues: {
     off: 'You start issues yourself.',
     prepare: 'Reads the code and writes a plan. Nothing changes until you approve it.',
@@ -145,6 +151,7 @@ export const PROPOSALS: Record<Proposal['kind'], { name: string; send: string; s
   slack_reply: { name: 'Reply in', send: 'Send reply', sent: 'Reply sent' },
   linear_issue: { name: 'New Linear issue in', send: 'Create issue', sent: 'Issue created' },
   jira_issue: { name: 'New Jira issue in', send: 'Create issue', sent: 'Issue created' },
+  sentry_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
   jira_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
   linear_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
   gitlab_issue: { name: 'New GitLab issue in', send: 'Create issue', sent: 'Issue created' },

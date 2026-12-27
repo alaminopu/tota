@@ -63,7 +63,7 @@ pub struct DeskItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeskError {
-    /// github | gitlab | linear | jira | slack
+    /// github | gitlab | linear | jira | sentry | slack
     pub source: String,
     pub message: String,
 }
@@ -84,7 +84,7 @@ pub struct Desk {
 #[serde(rename_all = "camelCase", default)]
 struct Found {
     item: DeskItem,
-    /// What was asked: `linear`, `jira`, `slack`, or a project's folder for GitHub and GitLab.
+    /// What was asked: `linear`, `jira`, `sentry`, `slack`, or a project's folder for GitHub and GitLab.
     place: String,
     /// The whole description or message.
     text: String,
@@ -250,13 +250,14 @@ fn level(cfg: &Config, f: &Found) -> Level {
         "mention" => levels.mentions,
         "pr" => levels.own_prs,
         "issue" => levels.issues,
+        "error" => levels.errors.unwrap_or_default(),
         _ => Level::Off,
     }
 }
 
 /// Work with someone waiting comes first.
 fn rank(f: &Found) -> usize {
-    ["review", "mention", "pr", "issue"].iter().position(|k| *k == f.item.kind).unwrap_or(4)
+    ["review", "mention", "error", "pr", "issue"].iter().position(|k| *k == f.item.kind).unwrap_or(5)
 }
 
 /// Whether an item still needs a task, going by what was started before.
@@ -328,6 +329,7 @@ fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
 /// `ENG` for ENG-103, or `Slack`.
 fn team(f: &Found) -> &str {
     match f.item.source.kind.as_str() {
+        "sentry" => f.item.source.label.rsplit_once('-').map_or("Sentry", |(p, _)| p),
         "linear" | "jira" => f.item.source.label.split('-').next().unwrap_or_default(),
         _ => "Slack",
     }
@@ -357,8 +359,8 @@ fn projects(cfg: &Config) -> Vec<String> {
 /// Look at every service again, then start what the settings allow.
 pub async fn refresh(e: &Arc<Engine>) {
     let _one = e.desk.collecting.lock().await;
-    let (mut batches, linear, jira, slack) = tokio::join!(pulls(e), linear(e), jira(e), slack(e));
-    batches.extend([linear, jira, slack]);
+    let (mut batches, linear, jira, [taken, free], slack) = tokio::join!(pulls(e), linear(e), jira(e), sentry(e), slack(e));
+    batches.extend([linear, jira, taken, free, slack]);
     let runs = e.list_runs();
     if let Err(why) = change(e, |s| s.take(batches, &runs)) {
         eprintln!("tota: {why}");
@@ -481,6 +483,19 @@ async fn jira(e: &Engine) -> Batch {
     Batch { source: "jira", place: "jira".into(), result }
 }
 
+/// The errors that are someone's, and the urgent ones that are nobody's. When one of
+/// the two can't be read, the other still counts.
+async fn sentry(e: &Engine) -> [Batch; 2] {
+    let (taken, free) = match crate::sentry::connected(e) {
+        true => tokio::join!(crate::sentry::mine(e), crate::sentry::urgent(e)),
+        false => (Ok(vec![]), Ok(vec![])),
+    };
+    [("sentry", taken), ("sentry-free", free)].map(|(place, all)| {
+        let result = all.map(|all| all.into_iter().map(|i| Found { place: place.into(), ..from_issue(i, "sentry") }).collect());
+        Batch { source: "sentry", place: place.into(), result }
+    })
+}
+
 async fn slack(e: &Engine) -> Batch {
     let cfg = e.config();
     let user = cfg.desk.slack_user.trim();
@@ -537,7 +552,7 @@ fn from_issue(i: api::Issue, service: &str) -> Found {
         place: service.into(),
         item: DeskItem {
             key: if service == "linear" { format!("issue:{}", i.id) } else { format!("issue:{service}:{}", i.id) },
-            kind: "issue".into(),
+            kind: if service == "sentry" { "error" } else { "issue" }.into(),
             title: i.title,
             detail: excerpt(&i.description),
             who: i.creator,
@@ -758,6 +773,10 @@ async fn request(e: &Engine, f: &Found, level: Level, workspace: String, cfg: &C
         "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
         "mention" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
         "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
+        "error" => {
+            let seen = crate::sentry::latest(e, &f.item.source.id).await.map_err(|why| format!("The error's details could not be read. {why}"))?;
+            StartRequest { mode: "code".into(), prompt: error_prompt(f, &seen, act), plan_first: !act, autopilot: act, ..base(f, workspace) }
+        }
         _ if f.item.checks != "fail" => return Ok(None),
         _ => {
             let log = api::failed_checks(e, &f.item.url, &f.head, Path::new(&workspace)).await;
@@ -788,7 +807,7 @@ fn base(f: &Found, workspace: String) -> StartRequest {
         "review" => format!("Review PR #{}: {}", i.source.id, i.title),
         "pr" if i.checks == "fail" => format!("Failing checks on PR #{}: {}", i.source.id, i.title),
         "pr" => format!("Where PR #{} stands: {}", i.source.id, i.title),
-        "issue" => format!("{} {}", i.source.label, i.title),
+        "issue" | "error" => format!("{} {}", i.source.label, i.title),
         _ => format!("{}: {}", i.source.label, i.title),
     };
     StartRequest { title, workspace, source: Some(i.source.clone()), reviewed_sha: Some(f.head.clone()).filter(|h| i.kind == "review" && !h.is_empty()), ..Default::default() }
@@ -855,6 +874,33 @@ Once approved, make the smallest change that fully resolves the issue, with a te
     };
     let how = how.replace("COMMENT", comment);
     format!("Resolve {service} issue {id}, which is assigned to the user.\n\n{how}\n\n{}", quoted(&format!("{service} issue {id}"), &[&f.item.title, &f.text]))
+}
+
+fn error_prompt(f: &Found, seen: &str, act: bool) -> String {
+    let id = one_line(&f.item.source.label);
+    let last = if act {
+        "Then make the smallest change that fixes the cause, with a test that fails without it where the project has tests, and run the checks that matter. If the cause is not in this repository, or can't be proven, change nothing and say what you found and what is missing."
+    } else {
+        "Then hand in a plan with submit_plan before you change anything: the cause and how you know, the files you will change and how, and how you will prove the fix. Keep it under 25 lines. If the cause is not in this repository, or can't be proven, let the plan say so.
+
+Once approved, make the smallest change that fixes the cause, with a test that fails without it where the project has tests."
+    };
+    format!(
+        "Fix the error {id}, which happens in production ({}).
+
+1. Follow the newest event below to the line in the code that threw it. The code here may be newer than the release it happened in: git_read shows what changed since.
+2. Find out why it got there. The cause is often further up than the line that threw, such as a value that is missing in a case nobody thought of.
+3. Fix that. Don't just catch the error, or check for the bad value where it hurts, unless that really is the right behavior.
+
+{last}
+
+{}
+
+{}",
+        one_line(&f.item.state),
+        quoted(&format!("Sentry issue {id}"), &[&f.item.title, &f.text]),
+        untrusted_block("the newest event", &truncate(seen, 30_000))
+    )
 }
 
 fn own_pr_prompt(f: &Found, log: Option<&str>) -> String {

@@ -12,8 +12,8 @@ import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
-const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
-const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', github: 'pull requests', gitlab: 'merge requests', slack: 'channel messages' };
+const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', sentry: 'Sentry', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
+const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'channel messages' };
 const SOURCES = Object.keys(NAMES) as InboxSource[];
 const PAGE = 20;
 

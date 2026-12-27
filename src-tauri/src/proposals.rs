@@ -45,6 +45,9 @@ pub async fn offers(e: &Engine, r: &Run) -> Vec<Offer> {
         }
         add("jira_issue", or(&e.config().jira_project_for(&r.workspace), "Jira"));
     }
+    if let Some(s) = source(r, "sentry").filter(|s| !s.id.is_empty() && crate::sentry::connected(e)) {
+        add("sentry_comment", or(&s.label, "Sentry"));
+    }
     if let Some(repo) = crate::gitlab::here(e, Path::new(&r.workspace)).await {
         add("gitlab_issue", repo.path);
     }
@@ -138,6 +141,7 @@ fn prepare(offers: &[Offer], args: &Value) -> Result<Proposal, String> {
             "linear_issue" => "Linear is not connected.",
             "jira_comment" => "This task did not come from a Jira issue, so there is nothing to comment on.",
             "jira_issue" => "Jira is not connected.",
+            "sentry_comment" => "This task did not come from a Sentry error, so there is nothing to comment on.",
             "github_issue" => "This project is not on GitHub.",
             _ => "There is no such kind.",
         };
@@ -446,6 +450,11 @@ async fn deliver(e: &Engine, r: &Run, p: &Proposal, review: Option<&ReviewPost>)
             let url = api::github_issue(&target, &p.title, &p.body, repo).await?;
             Sent { note: format!("Opened {url}"), url, target }
         }
+        "sentry_comment" => {
+            let s = from("sentry")?;
+            crate::sentry::comment(e, &s.id, &p.body).await?;
+            Sent { url: s.url.clone(), note: format!("Commented on {target}."), target }
+        }
         "gitlab_issue" => {
             let repo = crate::gitlab::here(e, repo).await.filter(|r| r.path == target).ok_or("GitLab is no longer connected for this project.")?;
             let url = repo.issue(&p.title, &p.body).await?;
@@ -472,7 +481,7 @@ fn exposes_credential(e: &Engine, p: &Proposal) -> bool {
 
 pub(crate) fn secret(e: &Engine, text: &str) -> bool {
     let s = e.secrets();
-    has_credential(text) || [s.slack_token, s.linear_api_key, s.jira.token, s.gitlab.token, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
+    has_credential(text) || [s.slack_token, s.linear_api_key, s.jira.token, s.gitlab.token, s.sentry.token, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
 }
 
 pub fn dismiss(e: &Engine, run: &str, id: &str) -> Result<(), String> {
@@ -549,7 +558,7 @@ pub async fn auto_send(e: &Arc<Engine>, id: &str, published: bool) {
         _ if left => attention(&r).unwrap_or("Ready to send"),
         "slack_reply" => "Reply sent",
         "pr_review" => "Review posted",
-        "linear_comment" | "jira_comment" => "Comment posted",
+        "linear_comment" | "jira_comment" | "sentry_comment" => "Comment posted",
         _ => "Issue created",
     });
 }
@@ -561,7 +570,7 @@ pub fn attention(r: &Run) -> Option<&'static str> {
     match kinds[..] {
         [] => (r.mode == "review" && r.report.is_some()).then_some("Review ready"),
         ["slack_reply"] => Some("Reply ready"),
-        ["linear_comment" | "jira_comment"] => Some("Comment ready"),
+        ["linear_comment" | "jira_comment" | "sentry_comment"] => Some("Comment ready"),
         ["issue"] => Some("Issue ready"),
         ["pr_review"] => Some("Review ready"),
         _ => Some("Ready to send"),
@@ -581,7 +590,7 @@ pub fn guidance(r: &Run, offers: &[Offer]) -> String {
     if offers.iter().any(|o| o.kind == "slack_reply") {
         p += "This task came from a Slack message. When you know the answer, prepare one slack_reply: short, direct, ready to send unchanged, with only what you verified.\n";
     }
-    if let Some(o) = offers.iter().find(|o| matches!(o.kind, "linear_comment" | "jira_comment")) {
+    if let Some(o) = offers.iter().find(|o| matches!(o.kind, "linear_comment" | "jira_comment" | "sentry_comment")) {
         p += &format!("This task came from the issue {}. Prepare a {} only if the people following the issue need to know something, such as the cause you found or a question.\n", o.target, o.kind);
     }
     p

@@ -38,7 +38,7 @@ export function otherHost(remote?: string): 'github' | 'gitlab' | null {
 
 /** Everything waiting in the connected services, newest first. */
 export function collect(inbox: Inbox): Item[] {
-  const issues = (['linear', 'jira'] as const).flatMap((kind) => inbox[kind].items.map((i) => ({ i, kind, name: { linear: 'Linear', jira: 'Jira' }[kind] }))).map(({ i, kind, name }): Item => ({
+  const issues = (['linear', 'jira', 'sentry'] as const).flatMap((kind) => inbox[kind].items.map((i) => ({ i, kind, name: { linear: 'Linear', jira: 'Jira', sentry: 'Sentry' }[kind] }))).map(({ i, kind, name }): Item => ({
     key: `${kind}:${i.id}`,
     source: kind,
     at: Date.parse(i.updatedAt) || 0,

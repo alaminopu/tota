@@ -83,13 +83,15 @@ pub struct DeskConfig {
     pub reviews: Level,
     /// Issues assigned to the user.
     pub issues: Level,
+    /// Errors in Sentry.
+    pub errors: Level,
     /// Slack messages that mention the user.
     pub mentions: Level,
     /// The user's own pull requests with failing checks.
     pub own_prs: Level,
     /// Tasks started by itself per day.
     pub per_day: u32,
-    /// Which project a Linear team (such as `ENG`), a Jira project (`jira:ENG`), a Slack channel (`#eng`) or
+    /// Which project a Linear team (such as `ENG`), a Jira project (`jira:ENG`), a Sentry project (`sentry:shop`), a Slack channel (`#eng`) or
     /// every other Slack message (`slack`) belongs to.
     pub projects: BTreeMap<String, String>,
     /// The user's own Slack member id.
@@ -102,6 +104,7 @@ impl Default for DeskConfig {
             on: false,
             reviews: Level::Prepare,
             issues: Level::Prepare,
+            errors: Level::Prepare,
             mentions: Level::Prepare,
             own_prs: Level::Prepare,
             per_day: 12,
@@ -117,7 +120,7 @@ impl Default for DeskConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct Proposal {
     pub id: String,
-    /// slack_reply | linear_issue | linear_comment | jira_issue | jira_comment | gitlab_issue | github_issue | pr_review
+    /// slack_reply | linear_issue | linear_comment | jira_issue | jira_comment | gitlab_issue | sentry_comment | github_issue | pr_review
     pub kind: String,
     /// Where it goes, in words: `#eng`, `ENG-103`, `PR #12`.
     pub target: String,
@@ -198,6 +201,9 @@ pub struct Onto {
 pub struct Levels {
     pub reviews: Level,
     pub issues: Level,
+    /// None in settings from before there were errors: as everywhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<Level>,
     pub mentions: Level,
     pub own_prs: Level,
 }
@@ -219,6 +225,7 @@ impl Config {
         match kind {
             "slack" => at(&label.to_lowercase()).or_else(|| at("slack")),
             "linear" => at(label.split('-').next().unwrap_or_default()),
+            "sentry" => at(&format!("sentry:{}", label.rsplit_once('-').map_or(label, |(p, _)| p).to_lowercase())),
             "jira" => at(&format!("jira:{}", label.split('-').next().unwrap_or_default())),
             _ => None,
         }
@@ -226,8 +233,9 @@ impl Config {
 
     pub fn levels_for(&self, workspace: &str) -> Levels {
         let d = &self.desk;
-        let general = Levels { reviews: d.reviews, issues: d.issues, mentions: d.mentions, own_prs: d.own_prs };
-        self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general)
+        let general = Levels { reviews: d.reviews, issues: d.issues, errors: Some(d.errors), mentions: d.mentions, own_prs: d.own_prs };
+        let own = self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general);
+        Levels { errors: own.errors.or(general.errors), ..own }
     }
 
     /// The Linear team new issues go to: the project's own if it has just one.
@@ -258,6 +266,12 @@ impl Config {
     /// The same for Jira projects.
     pub fn jira_projects(&self) -> Vec<String> {
         chosen(keys(&self.jira_project), self.jira_tied())
+    }
+
+    /// The Sentry projects to look at, or nothing if the user has not said which are theirs. Empty: all of them.
+    pub fn sentry_projects(&self) -> Option<Vec<String>> {
+        let own: Vec<String> = self.desk.projects.iter().filter(|(_, p)| !p.is_empty()).filter_map(|(k, _)| k.strip_prefix("sentry:")).map(String::from).collect();
+        (!own.is_empty() || self.recent_workspaces.len() == 1).then_some(own)
     }
 
     /// Jira projects that belong to one of the user's projects.
@@ -312,7 +326,7 @@ pub struct MemoryRule {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Trigger {
-    /// slack | linear | jira | github (pull requests, GitLab's too) | schedule
+    /// slack | linear | jira | sentry | github (pull requests, GitLab's too) | schedule
     pub kind: String,
     pub channel: String,
     pub keyword: String,
@@ -349,6 +363,7 @@ pub struct Secrets {
     pub linear_api_key: String,
     pub jira: JiraLogin,
     pub gitlab: GitlabLogin,
+    pub sentry: SentryLogin,
     /// A private calendar link (ICS), which works like a password.
     pub calendar_url: String,
 }
@@ -371,6 +386,15 @@ pub struct GitlabLogin {
     pub host: String,
     pub token: String,
     pub user: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SentryLogin {
+    /// Where the organization's data lives, such as us.sentry.io.
+    pub host: String,
+    pub org: String,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,7 +432,7 @@ pub struct Message {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Source {
-    /// linear | jira | slack | github | gitlab
+    /// linear | jira | sentry | slack | github | gitlab
     pub kind: String,
     pub id: String,
     pub label: String,
@@ -921,6 +945,10 @@ mod tests {
         c.workspaces.insert("/a".into(), WorkspaceConfig { levels: Some(Levels { issues: Level::Do, ..Default::default() }), ..Default::default() });
         assert_eq!((c.levels_for("/a").issues, c.levels_for("/a").reviews), (Level::Do, Level::Off));
         assert_eq!((c.levels_for("/b").issues, c.levels_for("").reviews), (Level::Prepare, Level::Prepare));
+        c.desk.errors = Level::Do;
+        assert_eq!(c.levels_for("/a").errors, Some(Level::Do), "a choice from before there were errors says nothing about them");
+        c.workspaces.get_mut("/a").unwrap().levels.as_mut().unwrap().errors = Some(Level::Off);
+        assert_eq!(c.levels_for("/a").errors, Some(Level::Off));
         // Settings saved before projects had their own.
         let old: WorkspaceConfig = serde_json::from_str(r#"{"setupCommand":"x","autoMerge":true}"#).unwrap();
         assert!(old.levels.is_none() && old.auto_merge && old.model.is_empty());

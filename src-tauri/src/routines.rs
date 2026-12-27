@@ -164,9 +164,13 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                 })
                 .collect())
         }
-        kind @ ("linear" | "jira") => {
+        kind @ ("linear" | "jira" | "sentry") => {
             let label = t.label.trim().to_lowercase();
-            let (name, (_, issues)) = if kind == "jira" { ("Jira", crate::jira::issues(engine).await?) } else { ("Linear", api::linear_issues(engine).await?) };
+            let (name, (_, issues)) = match kind {
+                "jira" => ("Jira", crate::jira::issues(engine).await?),
+                "sentry" => ("Sentry", crate::sentry::issues(engine, true).await?),
+                _ => ("Linear", api::linear_issues(engine).await?),
+            };
             let cfg = engine.config();
             Ok(issues
                 .into_iter()
@@ -202,7 +206,16 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
 async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<(), String> {
     let untrusted = ev.is_some();
     let (title, prompt, source) = match ev {
-        Some(ev) => (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source),
+        Some(mut ev) => {
+            if let Some(s) = ev.source.as_ref().filter(|s| s.kind == "sentry") {
+                ev.context += &match crate::sentry::latest(engine, &s.id).await {
+                    Ok(seen) => format!("\n\n{}", untrusted_block("the newest event", &crate::util::truncate(&seen, 30_000))),
+                    // The routine won't see this error again, so it goes on with what there is.
+                    Err(why) => format!("\n\nThe stack trace could not be read: {}", crate::util::truncate(&why, 300)),
+                };
+            }
+            (ev.title, format!("{}\n\n{}", r.instruction, ev.context), ev.source)
+        }
         None => (r.title.clone(), r.instruction.clone(), None),
     };
     engine
@@ -242,7 +255,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     match t.kind.as_str() {
         "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
-        "slack" | "linear" | "jira" | "github" | "schedule" => Ok(()),
+        "slack" | "linear" | "jira" | "sentry" | "github" | "schedule" => Ok(()),
         _ => Err("Choose a trigger.".into()),
     }
 }

@@ -369,6 +369,84 @@ export function CalendarSource({ tota }: { tota: Tota }) {
   );
 }
 
+export function SentrySource({ tota }: { tota: Tota }) {
+  const [form, setForm] = useState({ host: 'sentry.io', org: '', token: '' });
+  const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const feed = tota.inbox?.sentry;
+  const save = async (value: string) => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => tota.setSecrets(await api.saveSecret('sentry', value)), value ? 'Sentry is connected' : 'Sentry is disconnected');
+    if (ok) {
+      setForm({ host: 'sentry.io', org: '', token: '' });
+      setChanging(false);
+      void tota.refreshInbox().catch(() => {});
+      void api.refreshDesk().catch(() => {});
+    }
+    setBusy(false);
+  };
+  if (tota.secrets.sentry && !changing) {
+    return (
+      <div className="panel">
+        <Setting title="Status" help={tota.config!.recentWorkspaces.length > 1 ? 'Say which Sentry projects belong to a project in that project’s settings.' : undefined}>
+          <span className={feed?.error ? 'minus' : 'plus'}>{tota.inboxLoading ? 'Checking…' : feed?.error ?? `Connected${feed?.account ? ` to ${feed.account}` : ''}`}</span>
+          <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
+            Change token
+          </button>
+          <button className="btn" disabled={busy} onClick={() => void save('')}>
+            Disconnect
+          </button>
+        </Setting>
+      </div>
+    );
+  }
+  const host = form.host.trim().replace(/^https?:\/\//, '').split('/')[0] || 'sentry.io';
+  const field = (key: keyof typeof form, label: string, placeholder: string, type = 'text') => (
+    <label>
+      {label}
+      <input className="field" type={type} autoComplete="off" spellCheck={false} placeholder={placeholder} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+    </label>
+  );
+  return (
+    <div className="connect">
+      <div className="connect-steps">
+        <ol>
+          <li><span>Open your personal tokens in Sentry and click <b>Create New Token</b>.</span></li>
+          <li><span>Choose <b>Read</b> for Organization, and <b>Read &amp; Write</b> for Issue &amp; Event.</span></li>
+          <li><span>Create it, copy it and paste it here.</span></li>
+        </ol>
+        <button className="btn" onClick={() => openLink(`https://${host}/settings/account/api/auth-tokens/`)}>
+          Open personal tokens
+          <ExternalLink size={13} />
+        </button>
+        <p>For a Sentry of your own, enter its address first.</p>
+      </div>
+      <form
+        className="connect-form jira-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(JSON.stringify(form));
+        }}
+      >
+        {field('host', 'Sentry address', 'sentry.io')}
+        {field('org', 'Organization, if you have several', 'acme')}
+        {field('token', 'Personal token', 'sntryu_…', 'password')}
+        <div>
+          {changing && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setChanging(false)}>
+              Cancel
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || !form.token.trim()}>
+            {busy ? 'Checking…' : 'Connect'}
+          </button>
+        </div>
+        <p>The agent gets an error’s stack trace, but not who it happened to, what they sent or the values of variables. The token stays on this computer.</p>
+      </form>
+    </div>
+  );
+}
+
 export function GitlabSource({ tota }: { tota: Tota }) {
   const [form, setForm] = useState({ host: 'gitlab.com', token: '' });
   // A new token is for the same server, unless the user says otherwise.
