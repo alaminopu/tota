@@ -107,7 +107,8 @@ pub async fn issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
     let (own, any) = tokio::join!(search(&l, "is:unresolved", &own, 100), any);
     let mut all = own?;
     let known: std::collections::HashSet<String> = all.iter().map(|i| i.id.clone()).collect();
-    all.extend(any?.into_iter().filter(|i| !known.contains(&i.id)));
+    // Those of the user's projects are what matters, so they don't wait for the rest.
+    all.extend(any.unwrap_or_default().into_iter().filter(|i| !known.contains(&i.id)));
     Ok((l.org, all))
 }
 

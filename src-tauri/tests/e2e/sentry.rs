@@ -26,6 +26,9 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
     if rest.contains("is%3Aunassigned") && BUSY.load(Ordering::Relaxed) {
         return Some((429, "application/json", json!({ "detail": "slow down" }).to_string()));
     }
+    if BUSY.load(Ordering::Relaxed) && rest.starts_with("organizations/acme/issues/?") && !rest.contains("assigned") && !rest.contains("project=") {
+        return Some((429, "application/json", json!({ "detail": "slow down" }).to_string()));
+    }
     match rest.split('?').next().unwrap() {
         "organizations/acme/issues/" | "organizations/side/issues/" if rest.contains("assigned%3A") => ok(json!([issue("41", "PUMP-STATION-1", "medium")])),
         "organizations/acme/issues/" if rest.contains("is%3Aunassigned") => ok(json!([issue("41", "PUMP-STATION-1", "medium"), issue("42", "PUMP-STATION-2", "high"), issue("43", "PUMP-STATION-3", "low")])),
@@ -113,4 +116,5 @@ async fn sentry_errors_become_work_that_never_merges_itself() {
     desk::refresh(e).await;
     let d = desk::current(e);
     assert_eq!((d.items.iter().filter(|i| i.source.kind == "sentry").count(), d.errors.len()), (2, 1), "{d:#?}");
+    assert_eq!(sentry::issues(e).await.unwrap().1.len(), 1);
 }
