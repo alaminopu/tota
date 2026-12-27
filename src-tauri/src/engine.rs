@@ -386,7 +386,7 @@ impl Engine {
     /// Let a finished read-only task make changes from its next message on. It gets its
     /// own copy of the project.
     pub async fn allow_edits(self: &Arc<Self>, id: &str, plan_first: bool, include_uncommitted: bool) -> Result<(), String> {
-        let _held = self.reserve(id)?;
+        let _held = self.reserve_soon(id).await?;
         let r = self.get_run(id)?;
         if r.edits() {
             return Ok(());
@@ -447,6 +447,20 @@ impl Engine {
         }
         live.insert(id.into(), Owner::Action);
         Ok(Reserved(self, id.into()))
+    }
+
+    /// Like `reserve`, but a task that has just finished gets a moment to let go.
+    async fn reserve_soon(&self, id: &str) -> Result<Reserved<'_>, String> {
+        for _ in 0..40 {
+            if self.get_run(id)?.active() {
+                break;
+            }
+            if let Ok(held) = self.reserve(id) {
+                return Ok(held);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.reserve(id)
     }
 
     fn command(&self, id: &str, cmd: Cmd) -> bool {
