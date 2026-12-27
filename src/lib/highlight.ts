@@ -46,7 +46,7 @@ export function known(name?: string): string | undefined {
 
 /** Agents often leave out a block's language, and most of those blocks are commands to run. */
 export const looksLikeShell = (code: string) =>
-  /^\s*(?:#.*\n\s*)*(?:\$ )?(?:cd|git|gh|npm|npx|pnpm|yarn|bun|bunx|node|python3?|pip3?|uv|cargo|docker|brew|curl|sudo|mkdir|rm|cp|mv|ls|cat|echo|export|chmod|for \w+ in|go(?= (?:run|build|test|mod|get|install|vet|fmt|generate)\b)|make(?= [\w.-]+[ \t]*(?:\n|$)))\s+\S/.test(code);
+  /^\s*(?:#.*\n\s*)*(?:\$ )?(?:cd|git|gh|npm|npx|pnpm|yarn|bun|bunx|node|python3?|pip3?|uv|cargo|docker|brew|curl|sudo|mkdir|rm|cp|mv|ls|cat|echo|export|chmod|for \w+ in|go(?= (?:run|build|test|mod|get|install|vet|fmt|generate|env|version|list|tool|clean|doc|work)\b)|make(?= (?:-\S|\w+=|[\w.-]+[ \t]*(?:\n|$))))\s+\S/.test(code);
 
 /** Longer than this is shown plain, so a huge file cannot freeze the window. */
 const LIMIT = 120_000;
