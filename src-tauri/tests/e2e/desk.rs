@@ -489,4 +489,17 @@ async fn a_review_from_the_inbox_counts_for_its_commit() {
     }
     let started: Vec<_> = d.runs().into_iter().filter_map(|r| r.desk_key).collect();
     assert_eq!(started, [format!("review:{}", url(62))]);
+
+    // Reviews from before Tota noted the commit count until something happens.
+    std::fs::remove_file(d.t.repo.join("../gh.d/pr-view")).unwrap();
+    std::fs::write(d.t.repo.join("../gh.json"), "{}").unwrap();
+    for n in [63, 64] {
+        let source = Source { kind: "github".into(), id: n.to_string(), url: url(n), ..Default::default() };
+        let id = d.t.start_with("ECHO", "review", |r| r.source = Some(source)).await;
+        assert!(d.t.done(&id).await.reviewed_sha.is_none());
+    }
+    github(&d.t.repo, "pr-list-review", json!([pr(&url(63), "a", "", T1), pr(&url(64), "a", "", &later)]));
+    d.refresh().await;
+    let keys: Vec<_> = d.runs().into_iter().filter_map(|r| r.desk_key).collect();
+    assert!(keys.contains(&format!("review:{}", url(64))) && !keys.contains(&format!("review:{}", url(63))), "{keys:?}");
 }
