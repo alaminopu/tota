@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { ExternalLink, Link2 } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName } from '../lib/format';
 import { SlackIdentity } from './Automation';
-import { openLink, SavedInput, Setting, Toggle } from './ui';
+import Logo from './Logo';
+import { openLink, SavedInput, Setting, Toggle, radio, radioKeys } from './ui';
 
 export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'linear' }) {
   const c = tota.config!;
@@ -84,57 +86,112 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
   );
 }
 
-const LINKS = [
-  ['Google', 'Calendar settings, your calendar, Integrate calendar, then “Secret address in iCal format”'],
-  ['Outlook', 'Settings, Calendar, Shared calendars, Publish a calendar, then the ICS link'],
-  ['iCloud', 'Share the calendar in the Calendar app, turn on Public Calendar, then copy the link'],
+const CALENDARS: { id: string; name: string; open?: string; steps: React.ReactNode[]; note?: string }[] = [
+  {
+    id: 'googlecalendar',
+    name: 'Google',
+    open: 'https://calendar.google.com/calendar/r/settings',
+    steps: [<>In the settings, click your calendar’s name on the left.</>, <>Click <b>Integrate calendar</b>.</>, <>Copy the <b>Secret address in iCal format</b>.</>],
+    note: 'Not there? On a work or school account, an administrator may have turned it off.',
+  },
+  {
+    id: 'microsoftoutlook',
+    name: 'Outlook',
+    open: 'https://outlook.live.com/calendar/',
+    steps: [<>In the settings, open <b>Calendar</b>, then <b>Shared calendars</b>.</>, <>Under <b>Publish a calendar</b>, choose yours with all details and publish it.</>, <>Copy the <b>ICS</b> link.</>],
+    note: 'On a work or school account, an administrator may have turned this off.',
+  },
+  {
+    id: 'icloud',
+    name: 'iCloud',
+    open: 'https://www.icloud.com/calendar',
+    steps: [<>Click the share button next to your calendar’s name.</>, <>Turn on <b>Public Calendar</b>.</>, <>Copy the link.</>],
+  },
+  {
+    id: 'protoncalendar',
+    name: 'Proton',
+    open: 'https://calendar.proton.me/',
+    steps: [<>Open the settings of your calendar and find <b>Share with anyone</b>.</>, <>Click <b>Create link</b> and choose <b>Full view</b>. With Limited view, Tota can’t see what your meetings are.</>, <>Copy the link.</>],
+    note: 'Needs a paid Proton plan. With Full view, Proton’s servers can read this calendar when the link is used.',
+  },
+  { id: 'other', name: 'Other', steps: [<>Look for a way to share, publish or export your calendar as a link.</>, <>Copy the iCal or ICS address. It often ends in <b>.ics</b>.</>] },
 ];
 
 export function CalendarSource({ tota }: { tota: Tota }) {
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
-  const saved = tota.secrets.calendar;
+  const [picked, setPicked] = useState(CALENDARS[0].id);
+  const [changing, setChanging] = useState(false);
+  const from = CALENDARS.find((c) => c.id === picked)!;
   const save = async (value: string) => {
     setBusy(true);
     const ok = await tota.attempt(async () => tota.setSecrets(await api.saveSecret('calendar', value)), value ? 'Calendar connected' : 'Calendar disconnected');
-    if (ok) setLink('');
+    if (ok) {
+      setLink('');
+      setChanging(false);
+    }
     setBusy(false);
   };
+  if (tota.secrets.calendar && !changing) {
+    return (
+      <div className="connected">
+        <span>Your meetings show on Today. Tota only reads them.</span>
+        <button className="btn" disabled={busy} onClick={() => setChanging(true)}>
+          Use another calendar
+        </button>
+        <button className="btn" disabled={busy} onClick={() => void save('')}>
+          Disconnect
+        </button>
+      </div>
+    );
+  }
   return (
-    <div className="panel">
-      <Setting
-        title="Private calendar link"
-        help={
-          <>
-            Tota only reads it. Anyone with this link can see your calendar, so it is stored like a password.
-            <ul className="where">
-              {LINKS.map(([name, where]) => (
-                <li key={name}>
-                  <strong>{name}:</strong> {where}
-                </li>
-              ))}
-            </ul>
-          </>
-        }
-      >
-        <form
-          className="inline-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save(link.trim());
-          }}
-        >
-          <input className="field" type="password" autoComplete="off" aria-label="Calendar link" placeholder={saved ? '••••••••' : 'https://…/basic.ics'} value={link} onChange={(e) => setLink(e.target.value)} />
-          <button className="btn primary" disabled={busy || !link.trim()}>
-            {busy ? 'Checking…' : 'Save'}
+    <div className="connect">
+      <div className="providers" role="radiogroup" aria-label="Your calendar" onKeyDown={radioKeys}>
+        {CALENDARS.map((c) => (
+          <button key={c.id} {...radio(c.id === picked)} onClick={() => setPicked(c.id)}>
+            {c.id === 'other' ? <span className="logo other"><Link2 size={15} /></span> : <Logo id={c.id} name={c.name} size={28} />}
+            {c.name}
           </button>
-          {saved && (
-            <button type="button" className="btn" disabled={busy} onClick={() => void save('')}>
-              Disconnect
+        ))}
+      </div>
+      <div className="connect-steps" key={from.id}>
+        <ol>
+          {from.steps.map((s, i) => (
+            <li key={i}>
+              <span>{s}</span>
+            </li>
+          ))}
+        </ol>
+        {from.open && (
+          <button className="btn" onClick={() => openLink(from.open!)}>
+            Open {from.name} Calendar
+            <ExternalLink size={13} />
+          </button>
+        )}
+        {from.note && <p>{from.note}</p>}
+      </div>
+      <form
+        className="connect-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(link.trim());
+        }}
+      >
+        <label htmlFor="calendar-link">Paste the link here</label>
+        <div>
+          <input id="calendar-link" className="field" type="password" autoComplete="off" placeholder="https://" value={link} onChange={(e) => setLink(e.target.value)} />
+          {changing && (
+            <button type="button" className="btn" disabled={busy} onClick={() => { setLink(''); setChanging(false); }}>
+              Cancel
             </button>
           )}
-        </form>
-      </Setting>
+          <button className="btn primary" disabled={busy || !link.trim()}>
+            {busy ? 'Checking…' : 'Connect'}
+          </button>
+        </div>
+        <p>Tota only reads your calendar. The link works like a password, so it is saved as one and stays on this computer.</p>
+      </form>
     </div>
   );
 }

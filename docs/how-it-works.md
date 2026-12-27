@@ -28,7 +28,7 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
-To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, paste your calendar's private link in **Integrations**. If you have several projects, Tota asks once which project a Linear team or Slack belongs to.
+To see Slack mentions, connect Slack and tell Tota which person you are. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks once which project a Linear team or Slack belongs to.
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Replies, comments and new issues wait as drafts you can edit before sending.
 

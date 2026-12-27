@@ -711,8 +711,25 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .person { position: relative; }
 .picker-list button:is(:hover, [aria-selected='true']) { background: var(--hover); }
 .logo.calendar { width: 24px; height: 24px; border-radius: 6.5px; background: #d8483e; color: #fff; }
-.where { margin-top: 6px; padding: 0; list-style: none; }
-.where li { margin-top: 3px; }
+/* Settings inside a list row sit in it, not on a second card. */
+.source-body > .panel { background: var(--subtle); box-shadow: none; }
+.connected { display: flex; align-items: center; gap: 8px; padding-left: 24px; color: var(--ink-2); }
+.connected > span { flex: 1; }
+.connect { display: grid; gap: 18px; padding: 4px 0 6px 24px; }
+.providers { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.providers button { display: grid; justify-items: center; gap: 7px; padding: 12px 6px 10px; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--line-2); font-size: 12.5px; font-weight: 500; color: var(--ink-2); transition: background-color 0.15s, box-shadow 0.15s; }
+.providers button:hover { background: var(--subtle); }
+.providers button[aria-checked='true'] { background: var(--accent-bg); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-ink); }
+.logo.other { width: 28px; height: 28px; border-radius: 7.5px; background: var(--hover); color: var(--ink-2); }
+.connect-steps { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px 24px; animation: fade 0.2s; }
+.connect-steps ol { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.connect-steps li { display: flex; gap: 11px; counter-increment: step; }
+.connect-steps li::before { content: counter(step); flex-shrink: 0; width: 21px; height: 21px; border-radius: 50%; background: var(--hover); color: var(--ink-2); font: 600 11.5px/21px var(--sans); text-align: center; }
+.connect-steps b { font-weight: 600; }
+.connect-steps p, .connect-form p { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink-3); }
+.connect-form { display: grid; gap: 7px; }
+.connect-form label { font-weight: 550; }
+.connect-form > div { display: flex; gap: 8px; }
 
 @media (max-width: 1080px) {
   .day-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
