@@ -19,6 +19,8 @@ use tota_lib::store::*;
 
 static SLACK: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
 static POSTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// What Linear answers when asked for issues.
+static LINEAR: Mutex<Vec<Value>> = Mutex::new(vec![]);
 
 struct Env {
     root: PathBuf,
@@ -86,9 +88,10 @@ fn fake_gh(bin: &Path) {
         assert!(Command::new("rustc").arg(&src).arg("-o").arg(bin.join("gh.exe")).status().unwrap().success());
     } else {
         let gh = bin.join("gh");
-        // A test can answer `gh pr list` with a file ../gh.d/pr-list, and so on, or
+        // A test can answer `gh pr list` with a file ../gh.d/pr-list (pr-list-review
+        // for the ones that wait for the user's review), and so on, or
         // say what GitHub reports about PR 7 in ../gh.json, and read what was asked in ../gh.log.
-        let script = format!("#!/bin/sh\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
+        let script = format!("#!/bin/sh\ncase \"$*\" in *review-requested*) set -- pr list-review \"$@\";; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
         std::fs::write(&gh, script).unwrap();
         assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
     }
@@ -276,6 +279,13 @@ async fn serve(mut s: tokio::net::TcpStream) {
     } else if path.contains("/slack/api/") {
         let v = if path.contains("conversations.list") {
             json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })
+        } else if path.contains("users.list") {
+            let page = |members: Value, next: &str| json!({ "ok": true, "members": members, "response_metadata": { "next_cursor": next } });
+            if path.contains("cursor=two") {
+                page(json!([{ "id": "U1", "name": "maya", "real_name": "Maya B" }, { "id": "U4", "name": "gone", "deleted": true }]), "")
+            } else {
+                page(json!([{ "id": "U3", "name": "zoe" }, { "id": "U2", "name": "bot", "is_bot": true }, { "id": "USLACKBOT", "name": "slackbot" }, { "id": "U5", "name": "x", "profile": { "display_name": "ali" } }]), "two")
+            }
         } else if path.contains("conversations.history") {
             let m: Vec<Value> = SLACK.lock().unwrap().iter().rev().map(|(ts, t)| json!({ "ts": ts, "text": t, "user": "U1" })).collect();
             json!({ "ok": true, "messages": m })
@@ -286,6 +296,8 @@ async fn serve(mut s: tokio::net::TcpStream) {
             json!({ "ok": true, "user": { "name": "maya" } })
         };
         (200, "application/json", v.to_string())
+    } else if path.contains("/linear/graphql") {
+        (200, "application/json", json!({ "data": { "viewer": { "name": "Maya" }, "issues": { "nodes": *LINEAR.lock().unwrap() } } }).to_string())
     } else {
         let r = script(body["messages"].as_array().map(Vec::as_slice).unwrap_or(&[]));
         if let Some(e) = r["error"].as_str() {
