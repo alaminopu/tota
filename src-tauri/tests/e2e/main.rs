@@ -435,6 +435,16 @@ async fn code_run_is_isolated_reviewed_applied_and_resumable() {
     t.engine.apply(&id, &c.tree).await.unwrap();
     assert!(t.repo.join("more.txt").exists());
 
+    // Putting it away is not activity, and going on with it brings it back.
+    let before = t.engine.get_run(&id).unwrap();
+    t.engine.archive(&[id.clone(), "gone".into()], true);
+    let away = t.engine.get_run(&id).unwrap();
+    assert!(away.archived && away.updated_at == before.updated_at && Path::new(away.worktree.as_ref().unwrap()).exists());
+    t.engine.send(&id, "MORE please").unwrap();
+    t.engine.archive(std::slice::from_ref(&id), true);
+    assert!(!t.engine.get_run(&id).unwrap().archived, "a task that is running can't be put away");
+    assert!(!t.done(&id).await.archived);
+
     let wt = r.worktree.unwrap();
     t.engine.delete(&id).await.unwrap();
     assert!(!Path::new(&wt).exists());

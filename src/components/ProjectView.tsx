@@ -10,7 +10,8 @@ import InboxView from './InboxView';
 import ProjectSettings from './ProjectSettings';
 import type { PrPageOf } from './PullRequest';
 import RoutinesView from './RoutinesView';
-import { Board, RunRow } from './Today';
+import TaskList from './TaskList';
+import { Board } from './Today';
 import { Empty, useMarker } from './ui';
 
 export type ProjectTab = 'overview' | 'inbox' | 'tasks' | 'routines' | 'settings';
@@ -51,7 +52,7 @@ export default function ProjectView({
   const TABS: [ProjectTab, string, number][] = [
     ['overview', 'Overview', work.needs.length],
     ['inbox', 'Inbox', inbox],
-    ['tasks', 'Tasks', work.runs.length],
+    ['tasks', 'Tasks', work.runs.filter((r) => !r.archived).length],
     ['routines', 'Routines', routines],
     ['settings', 'Settings', 0],
   ];
@@ -96,7 +97,7 @@ export default function ProjectView({
           </div>
           {tab === 'overview' && <Board tota={tota} work={work} project={path} onOpen={onOpen} onSettings={onSettings} onPr={onPr} onAll={() => onTab('tasks')} />}
           {tab === 'inbox' && (ws ? <InboxView tota={tota} onPr={onPr} onStarted={onOpen} onSettings={onConnect} /> : <div className="line dim">Loading…</div>)}
-          {tab === 'tasks' && <Tasks runs={work.runs} onOpen={onOpen} />}
+          {tab === 'tasks' && <Tasks tota={tota} runs={work.runs} onOpen={onOpen} />}
           {tab === 'routines' && <RoutinesView tota={tota} project={path} onShowToday={() => onTab('overview')} />}
           {tab === 'settings' && (ws ? <ProjectSettings tota={tota} ws={ws} onOpen={onOpen} onAutomation={onAutomation} onRemove={onRemove} /> : <div className="line dim">Loading…</div>)}
         </>
@@ -105,17 +106,13 @@ export default function ProjectView({
   );
 }
 
-function Tasks({ runs, onOpen }: { runs: Tota['runs']; onOpen: (id: string) => void }) {
+function Tasks({ tota, runs, onOpen }: { tota: Tota; runs: Tota['runs']; onOpen: (id: string) => void }) {
   const [q, setQ] = useState('');
-  const found = runs.filter((r) => r.title.toLowerCase().includes(q.trim().toLowerCase()));
   if (runs.length === 0) return <Empty title="No tasks yet">Everything handed to an agent in this project is kept here.</Empty>;
   return (
     <div className="group">
       <input className="field search" type="search" placeholder="Search tasks" aria-label="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} />
-      {found.length === 0 && <Empty title="No tasks match" />}
-      {found.slice(0, 200).map((r) => (
-        <RunRow key={r.id} run={r} onOpen={onOpen} />
-      ))}
+      <TaskList tota={tota} runs={runs} query={q} onOpen={onOpen} />
     </div>
   );
 }

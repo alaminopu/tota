@@ -520,6 +520,9 @@ pub struct Run {
     /// The user has seen that this task failed.
     #[serde(default)]
     pub seen: bool,
+    /// The user put this task out of sight. It comes back when it goes on.
+    #[serde(default)]
+    pub archived: bool,
     /// Messages the agent has not been given yet.
     #[serde(default)]
     pub unsent: Vec<String>,

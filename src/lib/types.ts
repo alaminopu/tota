@@ -178,6 +178,8 @@ export interface Run {
   outcome?: 'applied' | 'discarded' | 'pr';
   /** The user has seen that this task failed. */
   seen?: boolean;
+  /** The user put this finished task out of sight. */
+  archived?: boolean;
   costUsd: number;
   steps: number;
   filesChanged: number;

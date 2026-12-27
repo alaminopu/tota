@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, Check, ChevronRight, Code2, ExternalLink, Folder, GitPullRequest, Square, Terminal, Trash2, Undo2, X,
+  AlertTriangle, ArrowLeft, Check, ChevronRight, Code2, ExternalLink, Folder, GitPullRequest, Square, Terminal, Undo2, X,
 } from 'lucide-react';
 import type { Changes, Message, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
@@ -19,6 +19,7 @@ import GateCard from './GateCard';
 import ProposalCard from './ProposalCard';
 import { PrChanges, postReview, usePr } from './PullRequest';
 import ReportView from './Report';
+import { putAway } from './Today';
 import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
 type Tab = 'report' | 'chat' | 'changes';
@@ -85,16 +86,7 @@ export default function RunView({
         run: () => void tota.attempt(() => api.discard(run.id), 'Changes discarded'),
       });
     }
-    menu.push({
-      label: 'Delete task',
-      icon: <Trash2 size={14} />,
-      danger: true,
-      confirm: hasTree && run.status === 'review' ? 'Delete task and its changes?' : 'Delete for good?',
-      run: () => void tota.attempt(async () => {
-        await api.remove(run.id);
-        onBack();
-      }),
-    });
+    menu.push(...putAway(run, tota, onBack));
   }
 
   // Comments on the code go out with the review they belong to.

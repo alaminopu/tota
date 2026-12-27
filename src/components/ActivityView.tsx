@@ -4,8 +4,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { ACTIONS, money, plural } from '../lib/format';
 import SpendChart from './SpendChart';
-import { RunRow } from './Today';
-import { Empty } from './ui';
+import TaskList from './TaskList';
 
 export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id: string) => void }) {
   const [data, setData] = useState<Activity | null>(null);
@@ -26,7 +25,6 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
   const prs = recent.filter((r) => r.pr);
   const merged = prs.filter((r) => r.pr!.state === 'MERGED').length;
   const kept = recent.filter((r) => r.outcome === 'applied').length;
-  const found = runs.filter((r) => r.title.toLowerCase().includes(q.trim().toLowerCase()));
 
   return (
     <section>
@@ -43,10 +41,7 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
       {data && !q && <SpendChart spend={data.spend} />}
       <div className="group">
         <h2>All tasks</h2>
-        {found.length === 0 && <Empty title={runs.length ? 'No tasks match' : 'No tasks yet'} />}
-        {found.slice(0, 200).map((r) => (
-          <RunRow key={r.id} run={r} onOpen={onOpen} showRepo />
-        ))}
+        <TaskList tota={tota} runs={runs} query={q} onOpen={onOpen} showRepo />
       </div>
       {!!data?.audit.length && !q && (
         <div className="group">

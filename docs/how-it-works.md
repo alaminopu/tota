@@ -33,7 +33,7 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 ## Your day
 
-**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. Pick another day to see what was worked on, decided and sent.
+**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub. Pick another day to see what was worked on, decided and sent.
 
 Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 
@@ -78,3 +78,7 @@ On your own failing pull requests, Tota starts from the newest commit of the bra
 For review comments, Tota waits two minutes so that a review arrives as a whole. It listens to people who may change the repository and to apps installed there, such as review bots, not to strangers on a public repository. It judges each comment, and says what it did or why nothing had to change. It does not reply on GitHub or resolve the comments. After five rounds by itself it stops and asks you.
 
 Merging is up to you, unless you turn on **Let Autopilot merge** in a project's settings. It then merges once the checks pass and any required review is approved, and only the exact commit that was checked.
+
+## Clearing out tasks
+
+The **⋯** next to a finished task archives or deletes it. An archived task keeps its conversation and changes, under **Activity** or its project's **Tasks**, and comes back when it goes on. Deleting also removes its copy of the project and any changes you did not apply. The **⋯** above the list does the same for every finished task shown, and leaves out those that still wait for you.

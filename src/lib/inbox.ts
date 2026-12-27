@@ -13,6 +13,8 @@ export interface Item {
   title: string;
   details: (string | false)[];
   failed?: boolean;
+  /** A pull request the user opened. */
+  mine?: boolean;
   url?: string;
   action: string;
   request: Omit<StartRequest, 'workspace'>;
@@ -52,6 +54,7 @@ export function collect(inbox: Inbox): Item[] {
     title: p.title,
     details: [`#${p.number}`, p.author, p.branch, p.isDraft && 'draft'],
     failed: p.checks === 'fail',
+    mine: !!inbox.github.account && p.author.toLowerCase() === inbox.github.account.toLowerCase(),
     url: p.url,
     action: 'Review',
     request: reviewRequest(String(p.number), p.title, p.url),
