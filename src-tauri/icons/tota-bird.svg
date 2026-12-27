@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="110" y1="64" x2="914" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#174435"/>
+      <stop offset="100%" stop-color="#0A1E17"/>
+    </linearGradient>
+    <linearGradient id="headBody" x1="340" y1="180" x2="660" y2="820" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#43E38E"/>
+      <stop offset="55%" stop-color="#22B36B"/>
+      <stop offset="100%" stop-color="#13784A"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="300" y1="420" x2="620" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#178556"/>
+      <stop offset="100%" stop-color="#0D4B32"/>
+    </linearGradient>
+    <linearGradient id="beakUpper" x1="650" y1="260" x2="835" y2="465" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7452"/>
+      <stop offset="100%" stop-color="#E03E2D"/>
+    </linearGradient>
+    <filter id="drop" x="-12%" y="-12%" width="128%" height="128%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#04110C" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <!-- macOS Squircle -->
+  <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#bg)"/>
+  <rect x="66" y="66" width="892" height="892" rx="210" stroke="rgba(255,255,255,0.13)" stroke-width="4"/>
+
+  <g filter="url(#drop)">
+    <!-- Long sleek parakeet tail feather -->
+    <path d="M352 678L204 868C194 880 208 896 222 888L452 752L352 678Z" fill="#0F5B3D"/>
+
+    <!-- Lower hooked mandible (dark coral) -->
+    <path d="M674 374L756 410C742 444 708 456 672 442L674 374Z" fill="#B52B1E"/>
+
+    <!-- Upper sharp hooked parrot beak -->
+    <path d="M672 266C762 266 832 324 836 420C837 444 824 466 806 476C798 430 764 396 710 388L668 380L672 266Z" fill="url(#beakUpper)"/>
+
+    <!-- Sleek geometric parrot silhouette (head, crest, chest) -->
+    <path d="M300 712C300 456 392 214 574 196C652 188 708 238 708 318C708 358 696 394 676 426C696 474 686 554 620 628L468 764C392 820 300 788 300 712Z" fill="url(#headBody)"/>
+
+    <!-- Crisp folded geometric wing -->
+    <path d="M342 688C342 528 432 414 554 396C586 391 612 418 602 452C572 544 484 656 370 718C352 728 342 712 342 688Z" fill="url(#wing)"/>
+
+    <!-- Sunlit emerald-gold wing ridge accent -->
+    <path d="M396 632C424 536 482 466 554 440" stroke="#9BF072" stroke-width="18" stroke-linecap="round" stroke-opacity="0.85"/>
+
+    <!-- Sharp eye with subtle rim -->
+    <circle cx="596" cy="296" r="44" fill="#DDFCEB" fill-opacity="0.22"/>
+    <circle cx="596" cy="296" r="28" fill="#091913"/>
+    <circle cx="606" cy="286" r="9" fill="#FFFFFF"/>
+  </g>
+</svg>

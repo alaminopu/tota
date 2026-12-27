@@ -303,7 +303,19 @@ export default function App() {
       {/* Warm Arc-style Sidebar */}
       <aside className="sidebar">
         <div className="brand-row">
-          <span className="brand-name">Tota</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#113328" />
+              <path d="M22 42L13 54C12.4 54.8 13.3 55.8 14.2 55.3L28 47L22 42Z" fill="#0F5B3D" />
+              <path d="M42 23L47 25.5C46 27.6 44 28.4 42 27.5V23Z" fill="#B52B1E" />
+              <path d="M42 16.5C47.6 16.5 52 20.2 52.3 26.2C52.4 27.8 51.5 29.1 50.4 29.8C49.9 26.9 47.8 24.8 44.4 24.3L41.8 23.8L42 16.5Z" fill="#F0533A" />
+              <path d="M18.8 44.5C18.8 28.5 24.5 13.4 35.9 12.2C40.8 11.7 44.3 14.9 44.3 19.9C44.3 22.4 43.5 24.6 42.3 26.6C43.5 29.6 42.9 34.6 38.8 39.2L29.3 47.8C24.5 51.3 18.8 49.3 18.8 44.5Z" fill="#29C777" />
+              <path d="M21.4 43C21.4 33 27 25.9 34.6 24.8C36.6 24.5 38.3 26.1 37.6 28.3C35.8 34 30.3 41 23.1 44.9C22 45.5 21.4 44.5 21.4 43Z" fill="#136E47" />
+              <circle cx="37.2" cy="18.5" r="2.2" fill="#091913" />
+              <circle cx="37.9" cy="17.8" r="0.7" fill="#FFFFFF" />
+            </svg>
+            <span className="brand-name">Tota</span>
+          </span>
           <span className={`harness-chip ${harness.available ? 'live' : ''}`}>
             {harness.available ? `pi ${harness.version ?? ''}`.trim() : 'pi offline'}
           </span>
