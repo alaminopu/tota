@@ -175,6 +175,14 @@ pub struct WorkspaceConfig {
     pub access: String,
 }
 
+/// The branch of someone's pull request, and the commit to start from.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Onto {
+    pub branch: String,
+    pub sha: String,
+}
+
 /// How far to go with each kind of work.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -396,6 +404,9 @@ pub struct Run {
     /// The pull request's commit when its review started.
     #[serde(default)]
     pub reviewed_sha: Option<String>,
+    /// It works on a pull request the user opened, and pushes there.
+    #[serde(default)]
+    pub onto: Option<Onto>,
     /// The desk item this task was started for by itself.
     #[serde(default)]
     pub desk_key: Option<String>,

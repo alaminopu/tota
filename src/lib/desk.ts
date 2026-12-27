@@ -132,7 +132,7 @@ export const LEVEL_NOTES: Record<'reviews' | 'mentions' | 'ownPrs' | 'issues', R
   ownPrs: {
     off: 'You look into failures yourself.',
     prepare: 'Finds out why the checks fail and tells you how to fix it.',
-    do: 'Finds out why the checks fail and tells you how to fix it.',
+    do: 'Fixes the cause and pushes it to your pull request. It never merges it.',
   },
   issues: {
     off: 'You start issues yourself.',

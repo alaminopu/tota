@@ -447,6 +447,8 @@ pub struct MyPr {
     pub review: String,
     pub additions: u64,
     pub deletions: u64,
+    /// Its branch is in another repository.
+    pub fork: bool,
 }
 
 pub fn github_connected(error: &str) -> bool {
@@ -470,7 +472,7 @@ pub async fn my_pull_requests(cwd: &Path) -> Result<Vec<MyPr>, String> {
 }
 
 async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>, String> {
-    let fields = "number,title,headRefName,url,author,isDraft,statusCheckRollup,updatedAt,additions,deletions,reviewDecision,headRefOid,body";
+    let fields = "number,title,headRefName,url,author,isDraft,statusCheckRollup,updatedAt,additions,deletions,reviewDecision,headRefOid,isCrossRepository,body";
     let args = [&["pr", "list", "--limit", "30", "--json", fields], which].concat();
     let raw = run("gh", &args, cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub gave an answer Tota could not read.")?;
@@ -482,6 +484,7 @@ async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>
         review: text(&p["reviewDecision"]),
         additions: p["additions"].as_u64().unwrap_or(0),
         deletions: p["deletions"].as_u64().unwrap_or(0),
+        fork: p["isCrossRepository"] == true,
     };
     Ok(v.as_array().into_iter().flatten().map(one).collect())
 }

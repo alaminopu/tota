@@ -23,20 +23,18 @@ export function Levels({ desk, set }: { desk: WorkLevels; set: (change: Partial<
     <>
       {ROWS.map((r) => (
         <Setting key={r.kind} icon={<span className={`tile level-${r.kind}`}>{r.icon}</span>} title={r.title} help={<span key={desk[r.kind]} className="level-note">{LEVEL_NOTES[r.kind][desk[r.kind]]}</span>}>
-          <LevelPicker label={r.title} kind={r.kind} value={desk[r.kind]} onChange={(v) => set({ [r.kind]: v })} />
+          <LevelPicker label={r.title} value={desk[r.kind]} onChange={(v) => set({ [r.kind]: v })} />
         </Setting>
       ))}
     </>
   );
 }
 
-function LevelPicker({ label, kind, value, onChange }: { label: string; kind: Kind; value: DeskConfig['reviews']; onChange: (v: DeskConfig['reviews']) => void }) {
+function LevelPicker({ label, value, onChange }: { label: string; value: DeskConfig['reviews']; onChange: (v: DeskConfig['reviews']) => void }) {
   const ref = useMarker<HTMLDivElement>();
-  // Explaining a failure is as far as it goes, so there is no last step to hand over.
-  const levels = LEVELS.filter((l) => kind !== 'ownPrs' || l.value !== 'do');
   return (
     <div className="segmented" role="radiogroup" aria-label={label} ref={ref} onKeyDown={radioKeys}>
-      {levels.map((l) => (
+      {LEVELS.map((l) => (
         <button key={l.value} {...radio(value === l.value)} onClick={() => onChange(l.value)}>
           {l.label}
         </button>

@@ -4,7 +4,7 @@
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
 use crate::integrations as api;
-use crate::store::{Config, Level, Paths, Run, Source, load, save};
+use crate::store::{Config, Level, Onto, Paths, Run, Source, load, save};
 use crate::util::{is_today, now_ms, truncate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -83,6 +83,8 @@ struct Found {
     text: String,
     /// Pull requests: the newest commit.
     head: String,
+    /// Pull requests: the branch is in another repository.
+    fork: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -242,14 +244,19 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     let new_commit = !read && before.is_some_and(|b| b.head != f.head);
     match f.item.kind.as_str() {
         "review" => new_commit || (before.is_none() && run.is_none()),
-        "pr" => f.item.checks == "fail" && (new_commit || before.is_none()) && !runs.iter().any(|r| opened(r, f)),
+        "pr" => f.item.checks == "fail" && (new_commit || before.is_none()) && !runs.iter().any(|r| opened(r, f) || pushed(r, f)),
         _ => before.is_none() && run.is_none(),
     }
 }
 
 /// This task published the pull request, and looks after it.
 fn opened(r: &Run, f: &Found) -> bool {
-    f.item.kind == "pr" && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
+    r.onto.is_none() && f.item.kind == "pr" && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
+}
+
+/// This task pushed the pull request's newest commit, so it looks at those checks itself.
+fn pushed(r: &Run, f: &Found) -> bool {
+    r.onto.is_some() && r.published_sha.as_ref() == Some(&f.head) && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
 }
 
 /// The newest task for an item. `runs` has the newest first.
@@ -424,11 +431,12 @@ async fn mentions(e: &Engine, channels: &[String], user: &str) -> Result<Vec<Fou
 }
 
 fn from_pr(p: api::MyPr, workspace: &str) -> Found {
-    let api::MyPr { pr, to_review, body, head, review, additions, deletions } = p;
+    let api::MyPr { pr, to_review, body, head, review, additions, deletions, fork } = p;
     let kind = if to_review { "review" } else { "pr" };
     Found {
         place: workspace.into(),
         head,
+        fork,
         item: DeskItem {
             key: format!("{kind}:{}", pr.url),
             kind: kind.into(),
@@ -630,6 +638,8 @@ async fn request(f: &Found, level: Level, workspace: String) -> Result<Option<St
             let log = api::failed_checks(&f.item.url, &f.head, Path::new(&workspace)).await;
             let log = log.map_err(|why| format!("The failing checks could not be read: {}", why.lines().next().unwrap_or_default()))?;
             return Ok(match log {
+                // A branch in someone's fork can't be pushed to from here.
+                api::Checks::Failed(log) if act && !f.fork && !f.head.is_empty() => Some(fix_request(f, workspace, &log)),
                 api::Checks::Failed(log) => Some(own_pr_request(f, workspace, Some(&log))),
                 api::Checks::Wait | api::Checks::Moved => None,
             });
@@ -639,6 +649,12 @@ async fn request(f: &Found, level: Level, workspace: String) -> Result<Option<St
 
 fn own_pr_request(f: &Found, workspace: String, log: Option<&str>) -> StartRequest {
     StartRequest { mode: "ask".into(), prompt: own_pr_prompt(f, log), untrusted: true, ..base(f, workspace) }
+}
+
+/// Fixes the checks on the pull request's own branch, and pushes there.
+fn fix_request(f: &Found, workspace: String, log: &str) -> StartRequest {
+    let onto = Onto { branch: f.item.state.clone(), sha: f.head.clone() };
+    StartRequest { mode: "code".into(), prompt: fix_prompt(f, log), autopilot: true, onto: Some(onto), ..base(f, workspace) }
 }
 
 fn base(f: &Found, workspace: String) -> StartRequest {
@@ -740,6 +756,25 @@ A great answer starts with the cause in one or two sentences and quotes the line
 {about}
 
 {}",
+        untrusted_block("the failed checks", log)
+    )
+}
+
+fn fix_prompt(f: &Found, log: &str) -> String {
+    let n = &f.item.source.id;
+    format!(
+        "The checks fail on the user's own pull request #{n}, whose newest commit is checked out here. Make them pass.
+
+1. Find the cause in the logs below and in the code. pr_read shows the pull request's diff and description.
+2. Fix the cause with the smallest change that is right. Keep what the pull request is for. Never skip, delete or loosen a test or check to make it pass.
+3. Run what failed, here, and make sure it passes now.
+
+If the failure comes from outside this change, such as a check that fails at random or a service that was down, change nothing and say so. What you change is pushed to the pull request as one commit, so the title in submit_evidence should say what was fixed.
+
+{}
+
+{}",
+        quoted(&format!("the user's GitHub pull request #{n}"), &[&f.item.title, &f.text]),
         untrusted_block("the failed checks", log)
     )
 }

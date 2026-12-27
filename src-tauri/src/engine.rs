@@ -67,6 +67,8 @@ pub struct StartRequest {
     pub reviewed_sha: Option<String>,
     #[serde(skip)]
     pub auto_send: bool,
+    #[serde(skip)]
+    pub onto: Option<Onto>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -366,6 +368,7 @@ impl Engine {
             auto_rounds: 0,
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
+            onto: req.onto.clone(),
             desk_key: req.desk_key,
             auto_send: req.auto_send,
             proposals: vec![],
@@ -373,6 +376,13 @@ impl Engine {
             include_uncommitted: req.include_uncommitted,
             untrusted: req.untrusted,
             routine_id: req.routine_id,
+            pr: req.onto.as_ref().and(req.source.as_ref()).map(|s| PullRequest {
+                url: s.url.clone(),
+                number: s.id.parse().unwrap_or(0),
+                state: "OPEN".into(),
+                checks: "fail".into(),
+                ..Default::default()
+            }),
             source: req.source,
             base_sha: None,
             head_sha: None,
@@ -381,7 +391,6 @@ impl Engine {
             worktree: None,
             session_file: None,
             evidence: None,
-            pr: None,
             outcome: None,
             settled_tree: None,
             applied_tree: None,
@@ -659,7 +668,10 @@ impl Engine {
         let short = id.trim_start_matches("run-");
         let dest = self.paths.worktrees().join(base_name(&repo)).join(short);
         let branch = format!("tota/{}-{}", slug(&r.title), &short[short.len().saturating_sub(6)..]);
-        let wt = git::create_worktree(&repo, &dest, &branch, r.include_uncommitted).await?;
+        let wt = match &r.onto {
+            Some(o) => git::create_worktree_onto(&repo, &dest, &branch, &o.branch, &o.sha).await?,
+            None => git::create_worktree(&repo, &dest, &branch, r.include_uncommitted).await?,
+        };
         // Resolve links (/tmp, /var) so paths match what the sandbox sees.
         let dest = real_path(&dest).unwrap_or(dest);
         self.update(id, |r| {
@@ -1219,15 +1231,27 @@ impl Engine {
         if r.pr.is_none() && !git::remote_has_branch(&repo, &base).await {
             return Err(format!("The base branch `{base}` is not on the `origin` remote, so a pull request can't target it. Push it first, or use Apply."));
         }
+        // The user's own pull request may have been merged or closed since.
+        if let (Some(_), Some(pr)) = (&r.onto, &r.pr) {
+            let now = integrations::pr_status(&pr.url, &repo).await?;
+            if now.state != "OPEN" {
+                return Err("The pull request is no longer open, so there is nothing to update.".into());
+            }
+        }
+        let target = r.onto.as_ref().map_or(&branch, |o| &o.branch);
         // Tasks from before head_sha existed fall back to their own base.
         let parent = r.published_sha.as_ref().or(r.head_sha.as_ref()).or(r.base_sha.as_ref()).ok_or("This task has no base commit.")?;
         let commit = git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?;
-        git::push(&repo, &commit, &branch).await?;
+        // Never forced, so a commit someone else pushed stays.
+        git::push(&repo, &commit, target).await.map_err(|e| match &r.onto {
+            Some(_) if e.contains("rejected") => "Someone pushed another commit to the pull request, so this was not pushed.".into(),
+            _ => e,
+        })?;
         if let Some(wt) = &r.worktree {
             git::follow(&repo, Path::new(wt), &commit, &branch).await;
         }
         self.update(id, |r| r.published_sha = Some(commit));
-        self.audit("push", &format!("{branch} to origin"), Some(id));
+        self.audit("push", &format!("{target} to origin"), Some(id));
 
         let url = match &r.pr {
             Some(pr) if pr.state == "OPEN" => pr.url.clone(),
@@ -1378,7 +1402,7 @@ impl Engine {
         if let Some(src) = r.source.as_ref().filter(|s| s.kind == "linear") {
             body.push(format!("Linear: {}", if src.url.is_empty() { &src.label } else { &src.url }));
         }
-        let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or(r.title);
+        let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or_else(|| r.title.clone());
         let req = PublishRequest {
             run_id: id.into(),
             tree: changes.tree,
@@ -1387,11 +1411,12 @@ impl Engine {
             draft: self.config().github_draft_default,
             report_back: false,
         };
+        let fresh = r.pr.is_none();
         match self.publish(req).await {
-            Ok(_) => self.notify(id, "Pull request is up"),
+            Ok(_) => self.notify(id, if r.onto.is_some() { "Pushed a fix to your pull request" } else { "Pull request is up" }),
             // A message from the user got in first. Autopilot carries on after it.
             Err(_) if self.busy(id) => {}
-            Err(e) => self.hand_back(id, &format!("The pull request could not be opened: {e}")),
+            Err(e) => self.hand_back(id, &format!("The pull request could not be {}: {e}", if fresh { "opened" } else { "updated" })),
         }
     }
 
@@ -1444,7 +1469,8 @@ impl Engine {
         }
         let allowed = self.config().workspaces.get(&r.workspace).is_some_and(|w| w.auto_merge);
         let approved = matches!(pr.review.as_str(), "" | "APPROVED");
-        if allowed && approved && pr.checks == "pass" && !r.untrusted {
+        // The user opened that one, so the user merges it.
+        if allowed && approved && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
             let Ok(_held) = self.reserve(id) else { return };
             match integrations::merge(pr, sha, repo).await {
                 Ok(()) => {
