@@ -6,7 +6,8 @@ import { api } from '../lib/api';
 import { deskGroups, itemState, KINDS, taskOf } from '../lib/desk';
 import { baseName, timeAgo } from '../lib/format';
 import { reviewRequest } from '../lib/inbox';
-import { homeOf, ProjectPicker } from './Automation';
+import { homeOf } from '../lib/projects';
+import { ProjectPicker } from './Automation';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import type { PrPageOf } from './PullRequest';
@@ -100,7 +101,7 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
           <StatusTag run={run} />
         </button>
       ) : homeless ? (
-        <ProjectPicker tota={tota} home={homeOf(i.source.label, i.source.kind)} label={`Project for ${i.source.label}`} />
+        <ProjectPicker tota={tota} home={homeOf(tota.config!.desk.projects, i.source.kind, i.source.label)} label={`Project for ${i.source.label}`} />
       ) : (i.kind !== 'pr' || i.checks === 'fail') && (
         <button className="btn" disabled={busy} onClick={() => void start()}>
           {busy ? 'Starting…' : KINDS.find((k) => k.kind === i.kind)!.action}
@@ -117,6 +118,3 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
     </div>
   );
 }
-
-/** How many things are on the desk without a task yet. */
-export const todoCount = (desk: Desk | null) => desk?.items.filter((i) => !i.dismissed && !i.runId).length ?? 0;

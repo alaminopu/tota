@@ -8,12 +8,12 @@ import Picker from './Picker';
 import { ModeIcon, useMarker, radio, radioKeys } from './ui';
 
 const HINTS: Record<Mode, string> = {
-  code: 'Describe a change to make…',
+  code: 'Describe a change to make',
   review: 'What should be reviewed? For example: my uncommitted changes, or PR 12',
-  ask: 'Ask about this codebase…',
+  ask: 'Ask about the code',
 };
 
-const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note: Record<Mode, string> }> = {
+export const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note: Record<Mode, string> }> = {
   read: {
     label: 'Read only',
     icon: <Eye size={14} />,
@@ -52,22 +52,25 @@ export function useDrafts() {
 export default function Composer({
   tota,
   run,
+  project,
   onStarted,
   drafts,
 }: {
   tota: Tota;
   run: Run | null;
+  /** New tasks go here, and nowhere else. */
+  project?: string | null;
   onStarted: (id: string) => void;
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { mode } = drafts.options;
   const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
-  const key = run?.id ?? 'new';
+  const key = run?.id ?? (project ? `new:${project}` : 'new');
   const text = drafts.texts[key] ?? '';
   const busy = !!drafts.sending[key];
   const setText = (v: string) => drafts.setTexts((d) => ({ ...d, [key]: v }));
-  const ws = tota.workspace;
+  const ws = run || !project || tota.workspace?.path === project ? tota.workspace : null;
   const projects = tota.config?.recentWorkspaces ?? [];
   const closed = run?.outcome === 'discarded';
   const modes = useMarker<HTMLDivElement>();
@@ -75,8 +78,9 @@ export default function Composer({
   const canSwitch = !run || !isActive(run.status);
   // A task that edits already has its copy, so only Autopilot is left to choose.
   const edits = !!run && canEdit(run);
-  const slot = run?.id ?? mode;
-  const access = edits ? (run.autopilot ? 'auto' : 'edit') : drafts.access[slot] ?? (!run && mode === 'code' ? 'edit' : 'read');
+  const slot = run?.id ?? `${ws?.path}:${mode}`;
+  const usual = (ws && tota.config?.workspaces[ws.path]?.access) || 'edit';
+  const access = edits ? (run.autopilot ? 'auto' : 'edit') : drafts.access[slot] ?? (!run && mode === 'code' ? usual : 'read');
   /** Sending this makes a new copy of the project. */
   const copies = canSwitch && !edits && access !== 'read';
   const canAddLocal = copies && !!ws?.changedFiles && (!run || run.workspace === ws.path);
@@ -115,7 +119,7 @@ export default function Composer({
     if (ok) {
       setText('');
       // Editing is never left on by accident where it is not the default.
-      if (slot !== 'code') drafts.setAccess((a) => ({ ...a, [slot]: undefined }));
+      if (run || mode !== 'code') drafts.setAccess((a) => ({ ...a, [slot]: undefined }));
     }
     drafts.locks.delete(key);
     drafts.setSending((s) => ({ ...s, [key]: false }));
@@ -132,7 +136,7 @@ export default function Composer({
           disabled={!ws?.exists}
           readOnly={busy}
           aria-label={run ? 'Reply to this task' : 'New task'}
-          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : HINTS[mode]}
+          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : `${HINTS[mode]}${mode !== 'review' ? `${project ? ` in ${baseName(project)}` : ''}…` : ''}`}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -170,18 +174,18 @@ export default function Composer({
         </div>
       </div>
       <div className="shelf-foot">
-        {!run && ws && projects.length > 1 ? (
+        {!run && !project && ws && projects.length > 1 ? (
           <Picker
             label="Project for this task"
             className="quiet"
             value={ws.path}
             options={projects.map((p) => ({ value: p, label: baseName(p), icon: <Folder size={13} /> }))}
-            onChange={(p) => void tota.attempt(() => tota.openWorkspace(p))}
+            onChange={(p) => void tota.attempt(async () => (await tota.openWorkspace(p)) === null && tota.say(`Folder not found: ${p}`, true))}
           />
         ) : (
           <span className="shelf-item">
             <Folder size={12} />
-            <span className="shelf-text">{run ? baseName(run.workspace) : ws?.name}</span>
+            <span className="shelf-text">{run ? baseName(run.workspace) : project ? baseName(project) : ws?.name}</span>
           </span>
         )}
         {branch && (

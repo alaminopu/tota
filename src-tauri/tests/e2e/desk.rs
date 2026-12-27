@@ -539,6 +539,33 @@ async fn live_pr() {
     println!("{}: {} characters", f.path, tota_lib::pr::file(&url, &v.head, &f.path, &here).await.unwrap().len());
 }
 
+/// Each project decides for itself what Tota does there, and with which model.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_can_have_its_own_settings() {
+    use tota_lib::store::{Levels, WorkspaceConfig};
+    let Some(d) = desk("desk-own").await else { return };
+    let web = d.web.display().to_string();
+    github(&d.t.repo, "pr-list-review", json!([pr(&format!("{APP}/81"), "a", "", T1)]));
+    github(&d.web, "pr-list-review", json!([pr("https://github.com/acme/web/pull/82", "a", "", T1)]));
+    d.levels(Level::Prepare, Level::Off, Level::Off, Level::Off);
+    d.set(|c| drop(c.workspaces.insert(web.clone(), WorkspaceConfig { levels: Some(Levels::default()), ..Default::default() })));
+    d.refresh().await;
+    d.run(&format!("review:{APP}/81")).await;
+    assert_eq!(d.runs().len(), 1, "nothing starts in the project that turned it off");
+
+    d.set(|c| c.workspaces.get_mut(&web).unwrap().levels = Some(Levels { reviews: Level::Prepare, ..Default::default() }));
+    d.refresh().await;
+    d.run("review:https://github.com/acme/web/pull/82").await;
+
+    // A model of its own, which a task can still override.
+    d.set(|c| c.workspaces.get_mut(&web).unwrap().model = "acme/none".into());
+    let ask = |model: Option<&str>| StartRequest { prompt: "ECHO".into(), mode: "ask".into(), workspace: web.clone(), model: model.map(String::from), ..Default::default() };
+    assert_eq!(d.t.engine.start(ask(None)).await.unwrap().model.as_deref(), Some("acme/none"));
+    assert_eq!(d.t.engine.start(ask(Some("acme/other"))).await.unwrap().model.as_deref(), Some("acme/other"));
+    d.all_done().await;
+}
+
 /// A review is about the commit whose changes it read last, whatever was pushed or said since.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
@@ -556,5 +583,46 @@ async fn a_review_knows_which_commit_it_read() {
     for (say, now) in [("ECHO".to_string(), "a"), (read(91, "checks"), "a"), (read(90, "diff"), "a"), (read(91, "diff"), "b")] {
         d.t.engine.send(&id, &say).unwrap();
         assert_eq!(sha(&id).await, now, "{say}");
+    }
+}
+
+/// What belongs to one project never starts work in another, and one project's settings don't hide the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_keep_their_own_work() {
+    use tota_lib::store::{Routine, Trigger};
+    let Some(d) = desk("desk-keep").await else { return };
+    // As the app stores them. On Windows, git writes paths differently.
+    let app = tota_lib::git::inspect(&d.t.repo.display().to_string()).await.path;
+    let web = tota_lib::git::inspect(&d.web.display().to_string()).await.path;
+    let routine = |id: &str, workspace: &str| Routine { id: id.into(), title: id.into(), enabled: true, workspace: workspace.into(), mode: "ask".into(), instruction: "ECHO".into(), trigger: Trigger { kind: "linear".into(), ..Default::default() }, ..Default::default() };
+    d.t.engine.update_routines(|all| all.extend([routine("app", &app), routine("web", &web)])).unwrap();
+    d.set(|c| drop(c.desk.projects.insert("ENG".into(), web.clone())));
+    tota_lib::routines::tick(&d.t.engine).await;
+    LINEAR.lock().unwrap().push(issue("ENG", 91, T1));
+    tota_lib::routines::tick(&d.t.engine).await;
+    d.all_done().await;
+    assert_eq!(d.runs().iter().map(|r| r.workspace.clone()).collect::<Vec<_>>(), std::slice::from_ref(&web), "only the routine in the issue's project");
+
+    // Its project was removed. The one that is left does not get the work.
+    d.levels(Level::Off, Level::Prepare, Level::Off, Level::Off);
+    d.set(|c| {
+        c.desk.projects.insert("ENG".into(), String::new());
+        c.recent_workspaces = vec![app.clone()];
+    });
+    LINEAR.lock().unwrap().push(issue("ENG", 92, T2));
+    let all = d.refresh().await;
+    let i = item(&all, "issue:id-ENG-92");
+    assert!(i.held.is_some() && i.run_id.is_none() && i.workspace.is_empty(), "{all:#?}");
+
+    // A project's channel that no longer exists doesn't stop the others.
+    let ask = mention("UKEEP", "hello?");
+    for general in ["", "#eng"] {
+        d.set(|c| {
+            c.desk.slack_user = "UKEEP".into();
+            c.slack_channels = general.into();
+            c.desk.projects.insert("#renamed".into(), app.clone());
+        });
+        let all = d.refresh().await;
+        assert!(all.items.iter().any(|i| i.key == ask), "{all:#?}");
     }
 }

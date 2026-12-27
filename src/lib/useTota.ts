@@ -139,14 +139,14 @@ export function useTota() {
 
   const opening = useRef(0);
   const openWorkspace = useCallback(
-    async (path: string) => {
+    /** The path that is open now, which is the whole repository's. Null when the folder is gone, undefined when another was picked meanwhile. */
+    async (path: string): Promise<string | null | undefined> => {
       const turn = ++opening.current;
       const w = await api.inspectWorkspace(path);
       // Another project was picked in the meantime.
-      if (turn !== opening.current) return;
+      if (turn !== opening.current) return undefined;
       if (!w.exists) {
-        say(`Folder not found: ${path}`, true);
-        return;
+        return null;
       }
       wsPath.current = w.path;
       setWorkspace(w);
@@ -157,10 +157,37 @@ export function useTota() {
       }));
       // Still the open project, even if a pick after it led nowhere.
       if (wsPath.current === w.path) void refreshInbox();
-      if (turn !== opening.current) return;
+      if (turn !== opening.current) return undefined;
       if (path.startsWith(`${w.path}/`) || path.startsWith(`${w.path}\\`)) say(`${baseName(path)} is part of the ${w.name} repository, so ${w.name} is open`);
+      return w.path;
     },
     [refreshInbox, say, updateConfig],
+  );
+
+  /**
+   * Takes a project off the list, with everything that would start work in it. Nothing on disk changes. Its teams and
+   * channels wait for you to choose another project, instead of quietly moving to one.
+   */
+  const removeProject = useCallback(
+    (path: string) =>
+      attempt(async () => {
+        await Promise.all(routines.filter((r) => r.enabled && r.workspace === path).map((r) => api.saveRoutine({ ...r, enabled: false })));
+        const left = latest.current!.recentWorkspaces.filter((p) => p !== path);
+        const current = wsPath.current === path;
+        if (current) {
+          opening.current++;
+          wsPath.current = '';
+          setWorkspace(null);
+          setInbox(null);
+        }
+        const saved = await updateConfig((c) => ({
+          recentWorkspaces: c.recentWorkspaces.filter((p) => p !== path),
+          activeWorkspace: current ? '' : c.activeWorkspace,
+          desk: { ...c.desk, projects: Object.fromEntries(Object.entries(c.desk.projects).map(([k, p]) => [k, p === path ? '' : p])) },
+        }));
+        if (saved && current && left[0]) await openWorkspace(left[0]);
+      }),
+    [attempt, openWorkspace, routines, updateConfig],
   );
 
   const setPaused = useCallback(
@@ -174,7 +201,7 @@ export function useTota() {
 
   return {
     boot, fatal, config, runs, routines, paused, spentToday, secrets, workspace, pi, inbox, inboxLoading, integrations, desk, toast,
-    say, attempt, updateConfig, openWorkspace, setPaused, setSecrets, refreshWorkspace, refreshInbox, refreshPi,
+    say, attempt, latest: () => latest.current, updateConfig, openWorkspace, removeProject, setPaused, setSecrets, refreshWorkspace, refreshInbox, refreshPi,
   };
 }
 export type Tota = ReturnType<typeof useTota>;

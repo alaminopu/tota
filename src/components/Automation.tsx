@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { AtSign, CircleDot, Folder, GitPullRequest, SearchCheck, Sparkles } from 'lucide-react';
-import type { DeskConfig } from '../lib/types';
+import type { DeskConfig, WorkLevels } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVEL_NOTES, LEVELS } from '../lib/desk';
 import { baseName } from '../lib/format';
+import { homeOf, projectFor } from '../lib/projects';
 import Picker from './Picker';
 import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
 type Kind = 'reviews' | 'mentions' | 'ownPrs' | 'issues';
-const ROWS: { kind: Kind; title: string; icon: React.ReactNode }[] = [
-  { kind: 'reviews', title: 'Pull requests waiting for your review', icon: <SearchCheck size={15} /> },
-  { kind: 'mentions', title: 'Slack messages that mention you', icon: <AtSign size={15} /> },
-  { kind: 'ownPrs', title: 'Your pull requests with failing checks', icon: <GitPullRequest size={15} /> },
-  { kind: 'issues', title: 'Issues assigned to you', icon: <CircleDot size={15} /> },
+export const ROWS: { kind: Kind; title: string; short: string; icon: React.ReactNode }[] = [
+  { kind: 'reviews', title: 'Pull requests waiting for your review', short: 'Reviews', icon: <SearchCheck size={15} /> },
+  { kind: 'mentions', title: 'Slack messages that mention you', short: 'Mentions', icon: <AtSign size={15} /> },
+  { kind: 'ownPrs', title: 'Your pull requests with failing checks', short: 'Failing checks', icon: <GitPullRequest size={15} /> },
+  { kind: 'issues', title: 'Issues assigned to you', short: 'Issues', icon: <CircleDot size={15} /> },
 ];
 
 /** Settings for work Tota begins by itself. `set` keeps the changes; nothing here starts anything. */
-export function Levels({ desk, set }: { desk: DeskConfig; set: (change: Partial<DeskConfig>) => void }) {
+export function Levels({ desk, set }: { desk: WorkLevels; set: (change: Partial<WorkLevels>) => void }) {
   return (
     <>
       {ROWS.map((r) => (
@@ -82,8 +83,9 @@ export function AutomationCard({ tota, onLater }: { tota: Tota; onLater: () => v
   );
 }
 
-export default function AutomationTab({ tota }: { tota: Tota }) {
+export default function AutomationTab({ tota, onProject }: { tota: Tota; onProject: (path: string) => void }) {
   const c = tota.config!;
+  const own = c.recentWorkspaces.filter((p) => c.workspaces[p]?.levels);
   const set = async (change: Partial<DeskConfig>) => {
     if (await tota.updateConfig((now) => ({ desk: { ...now.desk, ...change } }))) void api.refreshDesk().catch(() => {});
   };
@@ -107,6 +109,19 @@ export default function AutomationTab({ tota }: { tota: Tota }) {
       <div className={`panel ${c.desk.on ? '' : 'asleep'}`}>
         <Levels desk={c.desk} set={(change) => void set(change)} />
       </div>
+      {own.length > 0 && (
+        <p className="foot-note">
+          {own.map((p, i) => (
+            <React.Fragment key={p}>
+              {i > 0 && (i === own.length - 1 ? ' and ' : ', ')}
+              <button className="link" onClick={() => onProject(p)}>
+                {baseName(p)}
+              </button>
+            </React.Fragment>
+          ))}{' '}
+          {own.length === 1 ? 'has its' : 'have their'} own choices.
+        </p>
+      )}
       <Projects tota={tota} />
       {tota.secrets.slack && (
         <>
@@ -119,9 +134,6 @@ export default function AutomationTab({ tota }: { tota: Tota }) {
     </>
   );
 }
-
-/** The Linear team or Slack an item's project is looked up under. */
-export const homeOf = (label: string, kind: string) => (kind === 'slack' ? 'slack' : label.split('-')[0]);
 
 export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string; label: string }) {
   const c = tota.config!;
@@ -143,14 +155,14 @@ export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string;
 function Projects({ tota }: { tota: Tota }) {
   const c = tota.config!;
   const homes = new Set(Object.keys(c.desk.projects));
-  tota.desk?.items.forEach((i) => ['issue', 'mention'].includes(i.kind) && homes.add(homeOf(i.source.label, i.source.kind)));
+  tota.desk?.items.forEach((i) => ['issue', 'mention'].includes(i.kind) && !projectFor(c.desk.projects, i.source.kind, i.source.label) && homes.add(homeOf(c.desk.projects, i.source.kind, i.source.label)));
   if (c.recentWorkspaces.length < 2 || homes.size === 0) return null;
   return (
     <>
       <h2>Where the work belongs</h2>
       <div className="panel">
         {[...homes].sort().map((h) => (
-          <Setting key={h} title={h === 'slack' ? 'Slack messages' : `Linear team ${h}`}>
+          <Setting key={h} title={h === 'slack' ? (homes.size > 1 && [...homes].some((x) => x.startsWith('#')) ? 'Other Slack messages' : 'Slack messages') : h.startsWith('#') ? `Slack channel ${h}` : `Linear team ${h}`}>
             <ProjectPicker tota={tota} home={h} label={`Project for ${h}`} />
           </Setting>
         ))}

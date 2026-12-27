@@ -1,20 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import type { Tota } from '../lib/useTota';
-import { api } from '../lib/api';
 import { money } from '../lib/format';
 import AgentTab from './AgentTab';
 import AutomationTab from './Automation';
+import { Rules } from './ProjectSettings';
 import { SavedInput, Setting, Toggle, useMarker } from './ui';
 
-export type SettingsTab = 'agent' | 'automation' | 'workspace' | 'limits';
+export type SettingsTab = 'agent' | 'automation' | 'rules' | 'limits';
 const TABS: [SettingsTab, string][] = [
   ['agent', 'Agent'],
   ['automation', 'Automation'],
-  ['workspace', 'Workspace'],
+  ['rules', 'Rules'],
   ['limits', 'Limits'],
 ];
 
-export default function SettingsView({ tota, tab, onTab }: { tota: Tota; tab: SettingsTab; onTab: (t: SettingsTab) => void }) {
+export default function SettingsView({ tota, tab, onTab, onProject }: { tota: Tota; tab: SettingsTab; onTab: (t: SettingsTab) => void; onProject: (path: string) => void }) {
   const tabs = useMarker<HTMLDivElement>();
   return (
     <section className="settings">
@@ -29,85 +29,18 @@ export default function SettingsView({ tota, tab, onTab }: { tota: Tota; tab: Se
         ))}
       </div>
       {tab === 'agent' && <AgentTab tota={tota} />}
-      {tab === 'automation' && <AutomationTab tota={tota} />}
-      {tab === 'workspace' && <WorkspaceTab key={tota.workspace?.path} tota={tota} />}
+      {tab === 'automation' && <AutomationTab tota={tota} onProject={onProject} />}
+      {tab === 'rules' && <RulesTab tota={tota} />}
       {tab === 'limits' && <LimitsTab tota={tota} />}
     </section>
   );
 }
 
-function WorkspaceTab({ tota }: { tota: Tota }) {
-  const ws = tota.workspace;
-  const config = tota.config!;
-  const [agents, setAgents] = useState(ws?.agentsMd ?? '');
-  const [rule, setRule] = useState('');
-  const [everywhere, setEverywhere] = useState(false);
-  if (!ws?.exists) return <p className="dim">Open a project first.</p>;
-  const rules = config.memory.filter((m) => !m.workspace || m.workspace === ws.path);
+function RulesTab({ tota }: { tota: Tota }) {
   return (
     <>
-      <div className="panel">
-        <Setting title="Setup command" help="Runs once in each task’s fresh copy of the project. $TOTA_WORKSPACE is your original folder.">
-          <SavedInput
-            className="mono"
-            aria-label="Setup command"
-            placeholder="bun install"
-            value={config.workspaces[ws.path]?.setupCommand ?? ''}
-            onSave={(setupCommand) => void tota.updateConfig((c) => ({ workspaces: { ...c.workspaces, [ws.path]: { ...c.workspaces[ws.path], setupCommand } } }))}
-          />
-        </Setting>
-        <Setting title="Let Autopilot merge" help="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
-          <Toggle
-            on={!!config.workspaces[ws.path]?.autoMerge}
-            label="Let Autopilot merge"
-            onChange={(autoMerge) => void tota.updateConfig((c) => ({ workspaces: { ...c.workspaces, [ws.path]: { ...c.workspaces[ws.path], setupCommand: c.workspaces[ws.path]?.setupCommand ?? '', autoMerge } } }))}
-          />
-        </Setting>
-      </div>
-      <h2>Rules for every task</h2>
-      <div className="panel">
-        {rules.map((m) => (
-          <Setting key={m.id} title={m.rule} help={m.workspace ? `Only in ${ws.name}` : 'All projects'}>
-            <button className="btn" onClick={() => void tota.updateConfig((c) => ({ memory: c.memory.filter((x) => x.id !== m.id) }))}>
-              Remove
-            </button>
-          </Setting>
-        ))}
-        <form
-          className="panel-foot"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const next = { id: `m-${Date.now()}`, rule: rule.trim(), workspace: everywhere ? '' : ws.path, createdAt: Date.now() };
-            if (next.rule && (await tota.updateConfig((c) => ({ memory: [...c.memory, next] })))) setRule('');
-          }}
-        >
-          <input className="field" aria-label="New rule" placeholder="Always add a test with a bug fix" value={rule} onChange={(e) => setRule(e.target.value)} />
-          <label className="check">
-            <input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} />
-            All projects
-          </label>
-          <button className="btn" disabled={!rule.trim()}>
-            Add rule
-          </button>
-        </form>
-      </div>
-      <h2>AGENTS.md</h2>
-      <p className="dim">Project instructions, stored in the repository. Tasks see them once they are committed.</p>
-      <textarea className="field mono" aria-label="AGENTS.md" rows={12} value={agents} onChange={(e) => setAgents(e.target.value)} />
-      <div className="btns end">
-        <button
-          className="btn primary"
-          disabled={agents === ws.agentsMd}
-          onClick={() =>
-            void tota.attempt(async () => {
-              await api.saveAgentsMd(ws.path, agents);
-              await tota.refreshWorkspace();
-            }, 'AGENTS.md saved')
-          }
-        >
-          Save AGENTS.md
-        </button>
-      </div>
+      <p className="tab-note">Every task in every project follows these. A project can have more of its own, in its settings.</p>
+      <Rules tota={tota} />
     </>
   );
 }

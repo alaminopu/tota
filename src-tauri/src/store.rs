@@ -86,7 +86,8 @@ pub struct DeskConfig {
     pub own_prs: Level,
     /// Tasks started by itself per day.
     pub per_day: u32,
-    /// Which project a Linear team (by key, such as `ENG`) or `slack` belongs to.
+    /// Which project a Linear team (such as `ENG`), a Slack channel (`#eng`) or
+    /// every other Slack message (`slack`) belongs to.
     pub projects: BTreeMap<String, String>,
     /// The user's own Slack member id.
     pub slack_user: String,
@@ -166,6 +167,77 @@ pub struct WorkspaceConfig {
     pub setup_command: String,
     /// Merge Autopilot's pull requests once their checks pass.
     pub auto_merge: bool,
+    /// What Tota does by itself here. Unset: as everywhere.
+    pub levels: Option<Levels>,
+    /// `provider/model` for new tasks. Empty: pi's own choice.
+    pub model: String,
+    /// What a new Code task may do, as the task box calls it. Empty: edit.
+    pub access: String,
+}
+
+/// How far to go with each kind of work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Levels {
+    pub reviews: Level,
+    pub issues: Level,
+    pub mentions: Level,
+    pub own_prs: Level,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Channels {
+    /// Chosen in the general settings. Empty: some of those the bot is in.
+    pub only: Vec<String>,
+    /// Those that belong to a project. They are read too, if they exist.
+    pub also: Vec<String>,
+}
+
+impl Config {
+    /// The project a Linear issue (by its label, such as `ENG-103`) or a Slack
+    /// message (by its channel, such as `#eng`) belongs to, or nothing. Empty
+    /// when its project was removed, so that it is not quietly given to another.
+    pub fn project_for(&self, kind: &str, label: &str) -> Option<&String> {
+        let at = |key: &str| self.desk.projects.get(key);
+        match kind {
+            "slack" => at(&label.to_lowercase()).or_else(|| at("slack")),
+            "linear" => at(label.split('-').next().unwrap_or_default()),
+            _ => None,
+        }
+    }
+
+    pub fn levels_for(&self, workspace: &str) -> Levels {
+        let d = &self.desk;
+        let general = Levels { reviews: d.reviews, issues: d.issues, mentions: d.mentions, own_prs: d.own_prs };
+        self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general)
+    }
+
+    /// The Linear team new issues go to: the project's own if it has just one.
+    pub fn team_for(&self, workspace: &str) -> String {
+        let mut own = self.desk.projects.iter().filter(|(k, p)| *p == workspace && *k != "slack" && !k.starts_with('#')).map(|(k, _)| k);
+        match (own.next(), own.next()) {
+            (Some(one), None) => one.clone(),
+            _ => self.linear_team.trim().to_uppercase(),
+        }
+    }
+
+    /// The Linear teams to read. None means all of them, and a project's own
+    /// are added to a choice.
+    pub fn teams(&self) -> Vec<String> {
+        let mut all: Vec<String> = Some(self.linear_team.trim().to_uppercase()).filter(|t| !t.is_empty()).into_iter().collect();
+        if !all.is_empty() {
+            all.extend(self.desk.projects.iter().filter(|(k, p)| *k != "slack" && !k.starts_with('#') && !p.is_empty()).map(|(k, _)| k.clone()));
+            all.sort();
+            all.dedup();
+        }
+        all
+    }
+
+    /// The Slack channels to read.
+    pub fn channels(&self) -> Channels {
+        let own = self.desk.projects.iter().filter(|(_, p)| !p.is_empty()).filter_map(|(k, _)| k.strip_prefix('#'));
+        Channels { only: crate::integrations::parse_channels(&self.slack_channels), also: own.map(String::from).collect() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -701,4 +773,32 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() < 80
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projects_have_their_own_work() {
+        let mut c = Config { slack_channels: "#general".into(), linear_team: "ops".into(), ..Default::default() };
+        for (k, p) in [("ENG", "/a"), ("#web", "/a"), ("slack", "/b"), ("OLD", "")] {
+            c.desk.projects.insert(k.into(), p.into());
+        }
+        let place = |kind: &str, label: &str| c.project_for(kind, label).map(String::as_str);
+        assert_eq!((place("linear", "ENG-1"), place("linear", "OLD-1"), place("linear", "X-1")), (Some("/a"), Some(""), None));
+        assert_eq!((place("slack", "#Web"), place("slack", "#other")), (Some("/a"), Some("/b")));
+        assert_eq!((c.team_for("/a"), c.team_for("/b")), ("ENG".into(), "OPS".into()));
+        assert_eq!(c.channels(), Channels { only: vec!["general".into()], also: vec!["web".into()] });
+        assert_eq!(c.teams(), ["ENG", "OPS"]);
+        c.linear_team.clear();
+        assert!(c.teams().is_empty(), "every team stays every team");
+
+        c.workspaces.insert("/a".into(), WorkspaceConfig { levels: Some(Levels { issues: Level::Do, ..Default::default() }), ..Default::default() });
+        assert_eq!((c.levels_for("/a").issues, c.levels_for("/a").reviews), (Level::Do, Level::Off));
+        assert_eq!((c.levels_for("/b").issues, c.levels_for("").reviews), (Level::Prepare, Level::Prepare));
+        // Settings saved before projects had their own.
+        let old: WorkspaceConfig = serde_json::from_str(r#"{"setupCommand":"x","autoMerge":true}"#).unwrap();
+        assert!(old.levels.is_none() && old.auto_merge && old.model.is_empty());
+    }
 }

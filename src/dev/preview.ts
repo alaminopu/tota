@@ -130,7 +130,7 @@ const boot: Boot = {
     maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
-  runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true, calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', linear: true, calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
@@ -199,7 +199,7 @@ mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
       case 'boot': return structuredClone(boot);
-      case 'save_config': return Object.assign(boot.config, args.config);
+      case 'save_config': return structuredClone(Object.assign(boot.config, args.config));
       case 'inspect_workspace': {
         // Like the engine: a folder inside a repository opens the repository.
         const path = args.path.replace(/(\/projects\/[^/]+)\/.*/, '$1');
@@ -245,6 +245,7 @@ mockIPC(
       }
       case 'get_desk': return structuredClone(desk);
       case 'get_day': return day(args.date);
+      case 'slack_channels': return [{ id: 'C1', name: 'eng' }, { id: 'C2', name: 'incidents' }, { id: 'C3', name: 'checkout' }];
       case 'slack_people': return [{ id: 'U1', name: 'Lena Fischer' }, { id: 'U2', name: 'Maya Osei' }, { id: 'U3', name: 'Sam Reed' }];
       case 'list_integrations': return fresh ? [] : integrations;
       default:

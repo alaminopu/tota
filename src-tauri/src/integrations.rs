@@ -1,7 +1,7 @@
 //! Slack, Linear and GitHub, for the inbox and routines.
 
 use crate::engine::Engine;
-use crate::store::{PullRequest, Source};
+use crate::store::{Channels, PullRequest, Source};
 use crate::util::{now_ms, run};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -249,14 +249,14 @@ pub fn parse_channels(raw: &str) -> Vec<String> {
         .collect()
 }
 
-pub async fn slack_messages(e: &Engine, only: &[String]) -> Result<Vec<SlackMessage>, String> {
-    slack_history(e, only, "15", |_| true).await
+pub async fn slack_messages(e: &Engine, from: &Channels) -> Result<Vec<SlackMessage>, String> {
+    slack_history(e, from, "15", |_| true).await
 }
 
 /// Messages from people that mention Slack member `user`, in the same channels.
-pub async fn slack_mentions(e: &Engine, only: &[String], user: &str) -> Result<Vec<SlackMessage>, String> {
+pub async fn slack_mentions(e: &Engine, from: &Channels, user: &str) -> Result<Vec<SlackMessage>, String> {
     // Bots are left out so that two agents can't keep each other busy.
-    slack_history(e, only, "100", |m| !m["bot_id"].is_string() && m["user"] != user && mentions(m["text"].as_str().unwrap_or(""), user)).await
+    slack_history(e, from, "100", |m| !m["bot_id"].is_string() && m["user"] != user && mentions(m["text"].as_str().unwrap_or(""), user)).await
 }
 
 /// Looks at Slack's own text, where a mention is `<@U123>` or `<@U123|name>`.
@@ -270,22 +270,30 @@ pub async fn slack_site(e: &Engine) -> Option<String> {
     who["url"].as_str().map(|u| u.trim_end_matches('/').to_string())
 }
 
-async fn slack_history(e: &Engine, only: &[String], limit: &str, keep: impl Fn(&Value) -> bool) -> Result<Vec<SlackMessage>, String> {
+async fn slack_history(e: &Engine, from: &Channels, limit: &str, keep: impl Fn(&Value) -> bool) -> Result<Vec<SlackMessage>, String> {
     let ep = slack(e).ok_or("Slack is not connected.")?;
     let all = slack_channels(e).await?;
     let demo = emulated().is_some();
+    let Channels { only, also } = from;
+    let (own, rest): (Vec<Channel>, Vec<Channel>) = all.iter().cloned().partition(|c| also.contains(&c.name) && !only.contains(&c.name));
     let picked: Vec<Channel> = if only.is_empty() {
-        all.into_iter().filter(|c| c.is_member || demo).take(8).collect()
+        rest.into_iter().filter(|c| c.is_member || demo).take(8).collect()
     } else {
         let missing: Vec<&String> = only.iter().filter(|n| !all.iter().any(|c| &c.name == *n)).collect();
         if !missing.is_empty() {
             return Err(format!("Slack channel not found: #{}", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", #")));
         }
-        all.into_iter().filter(|c| only.contains(&c.name)).collect()
+        rest.into_iter().filter(|c| only.contains(&c.name)).collect()
     };
+    let must = picked.len();
     let mut out = vec![];
-    for c in picked {
-        let v = ep.slack_get("conversations.history", &[("channel", &c.id), ("limit", limit)]).await?;
+    for (i, c) in picked.into_iter().chain(own).enumerate() {
+        let v = match ep.slack_get("conversations.history", &[("channel", &c.id), ("limit", limit)]).await {
+            Ok(v) => v,
+            // One project's channel must not hide everyone else's messages.
+            Err(_) if i >= must => continue,
+            Err(why) => return Err(why),
+        };
         for m in v["messages"].as_array().into_iter().flatten().filter(|m| keep(m)) {
             let body = text(&m["text"]);
             if body.trim().is_empty() || matches!(m["subtype"].as_str(), Some("channel_join" | "channel_leave")) {
@@ -353,10 +361,10 @@ fn readable(e: &Engine, raw: &str) -> String {
 }
 
 pub async fn linear_issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
-    let team = e.config().linear_team.trim().to_uppercase();
+    let teams = e.config().teams();
     let mut filter = json!({ "state": { "type": { "nin": ["completed", "canceled"] } } });
-    if !team.is_empty() {
-        filter["team"] = json!({ "key": { "eq": team } });
+    if !teams.is_empty() {
+        filter["team"] = json!({ "key": { "in": teams } });
     }
     issues(e, filter).await
 }
@@ -573,7 +581,7 @@ pub async fn merge(pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String
 }
 
 pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
-    let watched = parse_channels(&e.config().slack_channels);
+    let watched = e.config().channels();
     let slack_feed = async {
         let Some(ep) = slack(e) else { return Feed::off() };
         Feed::from(
@@ -642,10 +650,9 @@ pub struct NewIssue {
     pub team: String,
 }
 
-/// Create an issue in the chosen team, or in the only one there is.
-pub async fn linear_create(e: &Engine, title: &str, body: &str) -> Result<NewIssue, String> {
+/// Create an issue in the team with this key, or in the only one there is.
+pub async fn linear_create(e: &Engine, chosen: &str, title: &str, body: &str) -> Result<NewIssue, String> {
     let ep = linear(e).ok_or("Linear is not connected.")?;
-    let chosen = e.config().linear_team.trim().to_uppercase();
     let filter = if chosen.is_empty() { json!({}) } else { json!({ "key": { "eq": chosen } }) };
     let q = "query($filter: TeamFilter) { teams(first: 50, filter: $filter) { nodes { id key } } }";
     let d = ep.graphql(q, json!({ "filter": filter })).await?;

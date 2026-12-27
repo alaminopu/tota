@@ -4,7 +4,7 @@ import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
-import { collect, dismissItems, findTask, restoreItem, sortInbox, type Item } from '../lib/inbox';
+import { dismissItems, findTask, inboxOf, restoreItem, type Item } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import type { PrPageOf } from './PullRequest';
@@ -27,8 +27,9 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const missing = SOURCES.filter((s) => inbox && !inbox[s].configured);
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
-  const { todo, handed, dismissed: put } = sortInbox(inbox ? collect(inbox) : [], runs, dismissed, ws?.path, filter);
-  const open = sortInbox(inbox ? collect(inbox) : [], runs, dismissed, ws?.path).todo;
+  const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });
+  const { todo, handed, dismissed: put } = sorted(filter);
+  const open = sorted(null).todo;
 
   const start = (i: Item) => void tota.attempt(async () => onStarted((await api.start({ ...i.request, workspace: ws!.path })).id));
   const list = useRef<HTMLDivElement>(null);
@@ -41,11 +42,8 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
 
   return (
     <section>
-      <header className="page-head">
-        <div>
-          <h1>Inbox</h1>
-          <p>Work from your other tools that you can hand to an agent in {ws?.name}.</p>
-        </div>
+      <header className="tab-head">
+        <p>Issues, pull requests and messages you can hand to an agent.</p>
         {connected.length > 0 && (
           <button className="btn" disabled={tota.inboxLoading} onClick={() => void tota.attempt(tota.refreshInbox)}>
             <RefreshCw size={13} className={tota.inboxLoading ? 'spin' : ''} />

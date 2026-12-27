@@ -227,11 +227,26 @@ export interface Workspace {
   agentsMd: string;
 }
 
+/** What Tota does by itself with each kind of work. */
+export type WorkLevels = Pick<DeskConfig, 'reviews' | 'mentions' | 'ownPrs' | 'issues'>;
+
+/** A project's own settings. */
+export interface ProjectConfig {
+  setupCommand: string;
+  autoMerge?: boolean;
+  /** Unset: as everywhere. */
+  levels?: WorkLevels | null;
+  /** `provider/model`, or empty for the general one. */
+  model?: string;
+  /** What a new Code task may do. Empty: edit. */
+  access?: Access | '';
+}
+
 export interface Config {
   version: number;
   activeWorkspace: string;
   recentWorkspaces: string[];
-  workspaces: Record<string, { setupCommand: string; autoMerge?: boolean }>;
+  workspaces: Record<string, ProjectConfig>;
   memory: { id: string; rule: string; workspace: string; createdAt: number }[];
   slackChannels: string;
   linearTeam: string;

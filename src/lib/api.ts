@@ -45,6 +45,7 @@ export const api = {
   refreshDesk: () => invoke<void>('refresh_desk'),
   startDeskItem: (key: string) => invoke<T.Run>('start_desk_item', { key }),
   dismissDeskItem: (key: string, away: boolean) => invoke<void>('dismiss_desk_item', { key, away }),
+  slackChannels: () => invoke<{ id: string; name: string }[]>('slack_channels'),
   slackPeople: () => invoke<{ id: string; name: string }[]>('slack_people'),
   sendProposal: (id: string, proposal: string, title: string, body: string) => invoke<T.Proposal>('send_proposal', { id, proposal, title, body }),
   dismissProposal: (id: string, proposal: string) => invoke<void>('dismiss_proposal', { id, proposal }),

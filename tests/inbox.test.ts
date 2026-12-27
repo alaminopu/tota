@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { collect, dismissItems, restoreItem, sortInbox } from '../src/lib/inbox';
+import { collect, dismissItems, inboxOf, restoreItem, sortInbox } from '../src/lib/inbox';
 import type { Inbox, Run } from '../src/lib/types';
 
 const on = (items: unknown[]) => ({ configured: true, account: '', items });
@@ -55,4 +55,13 @@ test('a Slack message is dismissed with a whole number, which is all the app can
   const [item] = collect({ linear: off, github: off, slack: { ...off, items: [{ channelId: 'C1', channel: 'help', ts: '1767225600.000123', user: 'Sam', text: 'Hi', isBot: false }] } });
   expect(Number.isInteger(dismissItems({}, [item])[item.key])).toBe(true);
   expect(sortInbox([item], [], dismissItems({}, [item])).dismissed).toHaveLength(1);
+});
+
+test('a project shows its own work, and what has no project yet', () => {
+  const here = (homes: Record<string, string>, path: string) => keys(inboxOf(inbox(), homes, path, [], {}).todo);
+  expect(here({}, '/a')).toEqual(['github', 'linear', 'slack']);
+  expect(here({ ENG: '/b', '#eng': '/a' }, '/a')).toEqual(['github', 'slack']);
+  expect(here({ ENG: '/b', '#eng': '/a' }, '/b')).toEqual(['github', 'linear']);
+  // Their project was removed.
+  expect(here({ ENG: '', '#eng': '' }, '/a')).toEqual(['github']);
 });
