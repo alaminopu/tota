@@ -5,7 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, canEdit, isActive, plural } from '../lib/format';
 import Picker from './Picker';
-import { ModeIcon, useMarker } from './ui';
+import { ModeIcon, useMarker, radio, radioKeys } from './ui';
 
 const HINTS: Record<Mode, string> = {
   code: 'Describe a change to make…',
@@ -144,9 +144,9 @@ export default function Composer({
         <div className="composer-bar">
           {!run && (
             <>
-              <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes}>
+              <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes} onKeyDown={radioKeys}>
                 {(['code', 'review', 'ask'] as Mode[]).map((m) => (
-                  <button key={m} role="radio" aria-checked={mode === m} onClick={() => choose({ mode: m })}>
+                  <button key={m} {...radio(mode === m)} onClick={() => choose({ mode: m })}>
                     <ModeIcon mode={m} bare />
                     {m[0].toUpperCase() + m.slice(1)}
                   </button>

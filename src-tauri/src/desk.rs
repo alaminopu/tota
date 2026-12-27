@@ -344,10 +344,10 @@ impl Saved {
         self.errors = errors;
         self.checked_at = now_ms();
         self.failed.retain(|k, _| keys.contains(k));
-        // A review the user started counts for the newest commit, unless something happened since.
+        // A review the user started counts for the commit it read.
         for f in self.found.iter().filter(|f| f.item.kind == "review") {
             if let Some(r) = run_for(runs, f) {
-                self.started.entry(f.item.key.clone()).or_insert_with(|| Started { at: r.created_at, head: if f.item.at <= r.created_at { f.head.clone() } else { String::new() } });
+                self.started.entry(f.item.key.clone()).or_insert_with(|| Started { at: r.created_at, head: r.reviewed_sha.clone().unwrap_or_else(|| f.head.clone()) });
             }
         }
         forget_oldest(&mut self.started, |s| s.at);

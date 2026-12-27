@@ -509,6 +509,16 @@ pub enum Checks {
     Failed(String),
 }
 
+/// The newest commit of a pull request, if GitHub says so soon.
+pub async fn pr_head(url: &str, cwd: &Path) -> Option<String> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let raw = crate::util::run_env("gh", &["pr", "view", url, "--json", "headRefOid"], cwd, &[], 10).await.ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    v["headRefOid"].as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
 /// Names and logs of the checks that failed on commit `sha`, or nothing if
 /// GitHub's answer is about another commit or some checks are still running.
 pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Checks, String> {
