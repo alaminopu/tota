@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName } from '../lib/format';
+import { SlackIdentity } from './Automation';
 import { openLink, SavedInput, Setting, Toggle } from './ui';
 
 export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'linear' }) {
@@ -69,6 +70,7 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
           )}
         </form>
       </Setting>
+      {kind === 'slack' && saved && <SlackIdentity tota={tota} />}
       {kind === 'slack' ? (
         <Setting title="Channels in your inbox" help="Separate with commas. Leave empty for channels the bot has joined.">
           <SavedInput aria-label="Channels" placeholder="#engineering, #incidents" value={c.slackChannels} onSave={(slackChannels) => void set({ slackChannels })} />
@@ -78,6 +80,61 @@ export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'lin
           <SavedInput aria-label="Team key" placeholder="ENG" value={c.linearTeam} onSave={(linearTeam) => void set({ linearTeam })} />
         </Setting>
       )}
+    </div>
+  );
+}
+
+const LINKS = [
+  ['Google', 'Calendar settings, your calendar, Integrate calendar, then “Secret address in iCal format”'],
+  ['Outlook', 'Settings, Calendar, Shared calendars, Publish a calendar, then the ICS link'],
+  ['iCloud', 'Share the calendar in the Calendar app, turn on Public Calendar, then copy the link'],
+];
+
+export function CalendarSource({ tota }: { tota: Tota }) {
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState(false);
+  const saved = tota.secrets.calendar;
+  const save = async (value: string) => {
+    setBusy(true);
+    const ok = await tota.attempt(async () => tota.setSecrets(await api.saveSecret('calendar', value)), value ? 'Calendar connected' : 'Calendar disconnected');
+    if (ok) setLink('');
+    setBusy(false);
+  };
+  return (
+    <div className="panel">
+      <Setting
+        title="Private calendar link"
+        help={
+          <>
+            Tota only reads it. Anyone with this link can see your calendar, so it is stored like a password.
+            <ul className="where">
+              {LINKS.map(([name, where]) => (
+                <li key={name}>
+                  <strong>{name}:</strong> {where}
+                </li>
+              ))}
+            </ul>
+          </>
+        }
+      >
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(link.trim());
+          }}
+        >
+          <input className="field" type="password" autoComplete="off" aria-label="Calendar link" placeholder={saved ? '••••••••' : 'https://…/basic.ics'} value={link} onChange={(e) => setLink(e.target.value)} />
+          <button className="btn primary" disabled={busy || !link.trim()}>
+            {busy ? 'Checking…' : 'Save'}
+          </button>
+          {saved && (
+            <button type="button" className="btn" disabled={busy} onClick={() => void save('')}>
+              Disconnect
+            </button>
+          )}
+        </form>
+      </Setting>
     </div>
   );
 }

@@ -11,6 +11,8 @@ import { languageOf } from '../lib/highlight';
 import { Code } from './Code';
 import Diff from './Diff';
 import GateCard from './GateCard';
+import ProposalCard from './ProposalCard';
+import ReportView from './Report';
 import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
 type Tab = 'chat' | 'changes';
@@ -132,7 +134,9 @@ export default function RunView({
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
-          {run.mode === 'review' && !active && !run.outcome && lastReply && (canEdit(run) ? run.source?.kind === 'github' : run.status === 'done') && (
+          {!active && run.report && <ReportView report={run.report} />}
+          {!active && run.proposals?.map((p) => <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} />)}
+          {run.mode === 'review' && !run.report && !active && !run.outcome && lastReply && (canEdit(run) ? run.source?.kind === 'github' : run.status === 'done') && (
             <ReviewActions run={run} review={lastReply} tota={tota} onStarted={onStarted} />
           )}
           {run.status === 'review' && (
@@ -283,12 +287,12 @@ const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSet
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes',
+  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes',
+  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing',
 };
 
 function Tools({ tools, live }: { tools: Message[]; live: boolean }) {

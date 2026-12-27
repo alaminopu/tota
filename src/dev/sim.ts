@@ -1,6 +1,6 @@
 /** A stand-in for the engine: plays a believable task, so every button in the browser demo does something. */
 import { emit } from '@tauri-apps/api/event';
-import type { Boot, Changes, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
+import type { Boot, Changes, Desk, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
 import { wait } from './pace';
 
 const PLAN = `1. Apply each line's discount in \`total()\`
@@ -14,7 +14,7 @@ const DONE = `The cart total now applies each line's discount.
 - \`total()\` rounds **once per line**
 - Added a test that failed before the change`;
 
-export function simulate({ boot, transcript, changes, integrations }: { boot: Boot; transcript: Record<string, Message[]>; changes: Changes; integrations: Integration[] }) {
+export function simulate({ boot, transcript, changes, integrations, desk }: { boot: Boot; transcript: Record<string, Message[]>; changes: Changes; integrations: Integration[]; desk: Desk }) {
   const answers = new Map<string, (a: any) => void>();
   // Never the same as an id in the sample data.
   let ids = 0;
@@ -135,6 +135,31 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
 
   const commands: Record<string, (args: any) => unknown> = {
     start_run: ({ req }) => start(req),
+    start_desk_item: ({ key }) => {
+      const i = desk.items.find((x) => x.key === key)!;
+      const mode = i.kind === 'review' ? 'review' : i.kind === 'issue' ? 'code' : 'ask';
+      const r = start({ prompt: i.detail || i.title, title: i.kind === 'review' ? `Review PR ${i.source.label}: ${i.title}` : `${i.source.label} ${i.title}`, mode, workspace: i.workspace, source: i.source });
+      i.runId = r.id;
+      void emit('tota:desk', structuredClone(desk));
+      return r;
+    },
+    dismiss_desk_item: ({ key, away }) => {
+      desk.items.find((x) => x.key === key)!.dismissed = away;
+      void emit('tota:desk', structuredClone(desk));
+    },
+    refresh_desk: () => {
+      for (const i of desk.items) if (!i.workspace) i.workspace = boot.config.desk.projects[i.source.label.split('-')[0]] ?? '';
+      void emit('tota:desk', structuredClone(desk));
+    },
+    send_proposal: async ({ id, proposal, body }) => {
+      await wait(700);
+      const r = find(id);
+      show(r, { proposals: r.proposals!.map((p) => (p.id === proposal ? { ...p, body, state: 'sent', url: 'https://example.com' } : p)) });
+    },
+    dismiss_proposal: ({ id, proposal }) => {
+      const r = find(id);
+      show(r, { proposals: r.proposals!.map((p) => (p.id === proposal ? { ...p, state: 'dismissed' } : p)) });
+    },
     set_autopilot: ({ id, on }) => show(find(id), { autopilot: on }),
     send_message: ({ id, text, allowEdits, autopilot }) => {
       const r = find(id);

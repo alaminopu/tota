@@ -1,14 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Check, ExternalLink, Inbox, RefreshCw, Undo2 } from 'lucide-react';
-import type { Run } from '../lib/types';
+import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural, timeAgo } from '../lib/format';
 import { collect, dismissItems, findTask, restoreItem, sortInbox, type Item } from '../lib/inbox';
-import type { InboxSource } from './IntegrationsView';
 import Logo from './Logo';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
+type InboxSource = keyof Feeds;
 const NAMES: Record<InboxSource, string> = { linear: 'Linear', github: 'GitHub', slack: 'Slack' };
 const GIVES: Record<InboxSource, string> = { linear: 'open issues', github: 'pull requests', slack: 'channel messages' };
 const SOURCES = Object.keys(NAMES) as InboxSource[];

@@ -5,7 +5,7 @@ import { api, errorText } from './api';
 import { withProject } from './projects';
 import { createSaver } from './saver';
 import { baseName, isActive, needsYou } from './format';
-import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
+import type { Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
 /** App state. The Rust engine is the source of truth; this mirrors its events. */
 export function useTota() {
@@ -27,6 +27,7 @@ export function useTota() {
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [integrations, setIntegrations] = useState<Integration[]>([]);
+  const [desk, setDesk] = useState<Desk | null>(null);
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null);
   const toastTimer = useRef(0);
   const wsPath = useRef('');
@@ -92,6 +93,7 @@ export function useTota() {
         setRuns((all) => all.filter((r) => r.id !== payload.id)),
       ),
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
+      listen<Desk>('tota:desk', ({ payload }) => setDesk(payload)),
       listen<Integration[]>('tota:integrations', ({ payload }) => setIntegrations(payload)),
     ];
     // Subscribe first so nothing is missed between loading and listening.
@@ -108,6 +110,7 @@ export function useTota() {
         setSecrets(b.secrets);
         wsPath.current = b.config.activeWorkspace;
         void refreshPi();
+        void api.desk().then((d) => alive && setDesk((now) => now ?? d));
         void api.integrations().then((all) => alive && setIntegrations(all));
         await refreshWorkspace();
         void refreshInbox();
@@ -170,7 +173,7 @@ export function useTota() {
   );
 
   return {
-    boot, fatal, config, runs, routines, paused, spentToday, secrets, workspace, pi, inbox, inboxLoading, integrations, toast,
+    boot, fatal, config, runs, routines, paused, spentToday, secrets, workspace, pi, inbox, inboxLoading, integrations, desk, toast,
     say, attempt, updateConfig, openWorkspace, setPaused, setSecrets, refreshWorkspace, refreshInbox, refreshPi,
   };
 }
@@ -211,6 +214,25 @@ export function useMessages(id: string | null): Message[] | null {
     };
   }, [id]);
   return messages;
+}
+
+/** One day's calendar and work, read again every few minutes and when the window comes back. */
+export function useDay(date: string, calendar: boolean): { day: Day | null } {
+  const [day, setDay] = useState<Day | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => void api.day(date).then((d) => alive && setDay(d)).catch(() => {});
+    load();
+    const t = window.setInterval(load, 5 * 60_000);
+    window.addEventListener('focus', load);
+    return () => {
+      alive = false;
+      window.clearInterval(t);
+      window.removeEventListener('focus', load);
+    };
+  }, [date, calendar]);
+  // Never the day before's while the next one loads.
+  return { day: day?.date === date ? day : null };
 }
 
 /** Marks failed tasks as seen once they are on screen in the focused window. */

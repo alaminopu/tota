@@ -8,13 +8,14 @@ export interface Option<T extends string> {
   note?: string;
 }
 
-/** A small button that opens a list of choices above it. */
+/** A small button that opens a list of choices, above it unless `below` is set. */
 export default function Picker<T extends string>({
   label,
   value,
   options,
   onChange,
   disabled,
+  below,
   className = '',
 }: {
   label: string;
@@ -22,6 +23,7 @@ export default function Picker<T extends string>({
   options: Option<T>[];
   onChange: (v: T) => void;
   disabled?: boolean;
+  below?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -70,7 +72,7 @@ export default function Picker<T extends string>({
         <ChevronDown size={12} className="picker-arrow" />
       </button>
       {open && (
-        <div className="picker-list" role="menu" aria-label={label} ref={list}>
+        <div className={`picker-list ${below ? 'below' : ''}`} role="menu" aria-label={label} ref={list}>
           {options.map((o) => (
             <button
               key={o.value}

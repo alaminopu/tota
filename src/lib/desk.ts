@@ -1,0 +1,147 @@
+import type { CalEvent, DeskItem, Level, Proposal, Run } from './types';
+import { isActive, needsYou } from './format';
+
+export const dayKey = (at: number | Date) => new Date(at).toLocaleDateString('sv');
+/** Noon, so moving by whole days never trips over a clock change. */
+export const fromKey = (key: string) => new Date(`${key}T12:00:00`);
+export const moveDay = (key: string, days: number) => {
+  const d = fromKey(key);
+  d.setDate(d.getDate() + days);
+  return dayKey(d);
+};
+/** The seven days of the week a date is in, starting on Monday. */
+export function weekOf(key: string) {
+  const monday = moveDay(key, -((fromKey(key).getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => moveDay(monday, i));
+}
+export const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export const greeting = (hour: number) => (hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening');
+export function span(ms: number) {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+}
+
+export const readyProposals = (r: Run) => (r.proposals ?? []).filter((p) => p.state === 'ready');
+
+/** What to deal with first. Someone else waits for a reply or a review; a failure can wait. */
+function rank(r: Run) {
+  if (r.status === 'waiting') return r.gates.some((g) => g.kind !== 'plan') ? 0 : 1;
+  if (readyProposals(r).some((p) => p.kind === 'slack_reply')) return 2;
+  if (r.report?.verdict === 'changes') return 3;
+  if (readyProposals(r).length) return 4;
+  if (r.status === 'review') return 5;
+  return 6;
+}
+export const sortNeeds = (runs: Run[]) => runs.map((r, i) => [r, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].updatedAt - b[0].updatedAt || a[1] - b[1]).map(([r]) => r);
+
+/** What the desk calls each kind of work, in the order it is shown. */
+export const KINDS: { kind: DeskItem['kind']; name: string; action: string; level: 'reviews' | 'mentions' | 'ownPrs' | 'issues' }[] = [
+  { kind: 'review', name: 'Waiting for your review', action: 'Review', level: 'reviews' },
+  { kind: 'mention', name: 'Mentions', action: 'Look into it', level: 'mentions' },
+  { kind: 'pr', name: 'Your pull requests', action: 'Look into it', level: 'ownPrs' },
+  { kind: 'issue', name: 'Your issues', action: 'Plan it', level: 'issues' },
+];
+
+const FAR = 9;
+/** Items that belong on the list: not put away, and not already shown under a task that is busy or waiting for the user. */
+export function deskGroups(items: DeskItem[], runs: Run[], hidden: Set<string> = new Set()) {
+  const shown = items.filter((i) => {
+    const run = runs.find((r) => r.id === i.runId);
+    return !i.dismissed && !hidden.has(i.key) && !(run && (isActive(run.status) || needsYou(run)));
+  });
+  return KINDS.map((k) => ({
+    ...k,
+    items: shown
+      .filter((i) => i.kind === k.kind)
+      .sort((a, b) => Number(!!a.runId) - Number(!!b.runId) || urgency(a) - urgency(b) || b.at - a.at),
+  })).filter((g) => g.items.length > 0);
+}
+function urgency(i: DeskItem) {
+  // Linear counts from urgent (1) to low (4), and 0 is "none".
+  if (i.kind === 'issue') return i.priority || FAR;
+  if (i.kind === 'pr') return i.checks === 'fail' || i.review === 'CHANGES_REQUESTED' ? 0 : i.review === 'APPROVED' ? 1 : i.isDraft ? 3 : 2;
+  return 0;
+}
+
+const PRIORITY = ['', 'Urgent', 'High', 'Medium', 'Low'];
+/** An item's state in a word or two, and whether it is good or bad news. */
+export function itemState(i: DeskItem): { text: string; tone: '' | 'coral' | 'sage' | 'amber' } | null {
+  if (i.kind === 'issue') return i.priority ? { text: PRIORITY[i.priority] ?? '', tone: i.priority === 1 ? 'coral' : i.priority === 2 ? 'amber' : '' } : null;
+  if (i.kind === 'mention') return null;
+  if (i.checks === 'fail') return { text: 'Checks failed', tone: 'coral' };
+  if (i.kind === 'review') return i.checks === 'pending' ? { text: 'Checks running', tone: '' } : null;
+  if (i.review === 'CHANGES_REQUESTED') return { text: 'Changes requested', tone: 'amber' };
+  if (i.isDraft) return { text: 'Draft', tone: '' };
+  if (i.checks === 'pending') return { text: 'Checks running', tone: '' };
+  if (i.review === 'APPROVED') return { text: 'Approved', tone: 'sage' };
+  return { text: 'Awaiting review', tone: '' };
+}
+
+/** Timed events that matter now: the one going on, and the next one. */
+export function aroundNow(events: CalEvent[], now: number) {
+  const timed = events.filter((e) => !e.allDay);
+  return { current: timed.find((e) => e.start <= now && e.end > now), next: timed.find((e) => e.start > now) };
+}
+
+const list = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
+const count = (n: number, one: string, many = `${one}s`) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/** The morning in one sentence. */
+export function brief(needs: Run[], working: number, todo: number, meetings: number) {
+  const reviews = needs.filter((r) => r.report && readyProposals(r).length).length;
+  const replies = needs.filter((r) => readyProposals(r).some((p) => p.kind === 'slack_reply')).length;
+  const changes = needs.filter((r) => r.status === 'review').length;
+  const asks = needs.filter((r) => r.status === 'waiting').length;
+  const ready = [
+    reviews && count(reviews, 'review'),
+    replies && count(replies, 'reply', 'replies'),
+    changes && count(changes, 'change'),
+  ].filter(Boolean) as string[];
+  const out: string[] = [];
+  if (ready.length) out.push(`${list(ready)} ready for you`);
+  if (asks) out.push(`${count(asks, 'task')} waiting for an answer`);
+  if (!out.length && working) out.push(`${count(working, 'task')} in progress, nothing waiting on you`);
+  if (!out.length) out.push(todo ? `${count(todo, 'thing')} on your desk` : 'Nothing is waiting on you');
+  if (meetings) out.push(`${count(meetings, 'meeting')} left today`);
+  const text = out.join(', ');
+  return `${text[0].toUpperCase()}${text.slice(1)}.`;
+}
+
+export const LEVELS: { value: Level; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'prepare', label: 'Prepare' },
+  { value: 'do', label: 'Do it' },
+];
+/** What each level means, said for the exact kind of work. */
+export const LEVEL_NOTES: Record<'reviews' | 'mentions' | 'ownPrs' | 'issues', Record<Level, string>> = {
+  reviews: {
+    off: 'You start reviews yourself.',
+    prepare: 'Reviews each pull request that waits for you. You read it and post it.',
+    do: 'Reviews each pull request and posts the review as a comment. It never approves for you.',
+  },
+  mentions: {
+    off: 'You start on messages yourself.',
+    prepare: 'Looks into the message and writes a reply. You send it.',
+    do: 'Looks into the message and replies in the thread as the Tota bot.',
+  },
+  ownPrs: {
+    off: 'You look into failures yourself.',
+    prepare: 'Finds out why the checks fail and tells you how to fix it.',
+    do: 'Finds out why the checks fail and tells you how to fix it.',
+  },
+  issues: {
+    off: 'You start issues yourself.',
+    prepare: 'Reads the code and writes a plan. Nothing changes until you approve it.',
+    do: 'Does the whole issue and opens a pull request.',
+  },
+};
+
+export const PROPOSALS: Record<Proposal['kind'], { name: string; send: string; sent: string }> = {
+  slack_reply: { name: 'Reply in', send: 'Send reply', sent: 'Reply sent' },
+  linear_issue: { name: 'New Linear issue in', send: 'Create issue', sent: 'Issue created' },
+  linear_comment: { name: 'Comment on', send: 'Post comment', sent: 'Comment posted' },
+  github_issue: { name: 'New GitHub issue in', send: 'Create issue', sent: 'Issue created' },
+  pr_review: { name: 'Review of', send: 'Post review', sent: 'Review posted' },
+};
