@@ -85,7 +85,7 @@ const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: {},
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
-    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true,
+    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {},
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true }, platform: 'macos', home: '~/.tota',
@@ -124,16 +124,34 @@ mockIPC(
         ), spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
       case 'get_pi_config':
         return { binaryPath: '/usr/local/bin/pi', version: '1.12.0', defaultProvider: 'anthropic', defaultModel: '', recommended: fresh ? {} : { anthropic: 'claude-sonnet', 'openai-codex': 'gpt-codex' }, kinds: fresh ? {} : { anthropic: 'api_key', 'openai-codex': 'oauth' }, defaultThinkingLevel: 'medium', outdated: new URLSearchParams(location.search).has('oldpi'), configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
-      case 'fetch_inbox':
+      case 'fetch_inbox': {
+        // ?inbox=none, ?inbox=all, or two connected services by default.
+        const kind = new URLSearchParams(location.search).get('inbox');
+        const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+        const off = { configured: false, account: '', items: [] };
+        if (kind === 'none') return { slack: off, linear: off, github: off };
         return {
-          slack: { configured: false, account: '', items: [] },
-          linear: { configured: true, account: 'You', items: [{ id: 'i2', identifier: 'ENG-107', title: 'Capacity model refresh for Q2', description: '', url: 'https://linear.app', priority: 2, state: 'Backlog', labels: ['infra'], assignee: 'Raj' }] },
-          github: { configured: true, account: 'you', items: [{ number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com', author: 'maya', isDraft: false, checks: 'pass' }] },
+          slack: kind !== 'all' ? off : { configured: true, account: 'Acme', items: [
+            { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: 'A customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false },
+          ] },
+          linear: { configured: true, account: 'You', items: [
+            { id: 'i2', identifier: 'ENG-107', title: 'Capacity model refresh for Q2', description: '', url: 'https://linear.app', priority: 2, state: 'Backlog', labels: ['infra'], assignee: 'Raj', updatedAt: ago(5) },
+            { id: 'i3', identifier: 'ENG-112', title: 'Search ignores accents in product names', description: '', url: 'https://linear.app', priority: 2, state: 'Todo', labels: ['bug'], assignee: '', updatedAt: ago(1) },
+          ] },
+          github: { configured: true, account: 'you', items: [
+            { number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com/a/b/pull/209', author: 'maya', isDraft: false, checks: 'pass', updatedAt: ago(3) },
+            { number: 214, title: 'Bump the image library', branch: 'bump-sharp', url: 'https://github.com/a/b/pull/214', author: 'raj', isDraft: false, checks: 'fail', updatedAt: ago(26) },
+          ] },
         };
+      }
       case 'list_integrations': return fresh ? [] : integrations;
       case 'answer_gate': {
         const r = boot.runs.find((x) => x.id === args.id)!;
         void emit('tota:run', { ...r, status: 'running', gates: [] });
+        return;
+      }
+      case 'mark_seen': {
+        for (const r of boot.runs.filter((x) => args.ids.includes(x.id))) void emit('tota:run', Object.assign(r, { seen: true }));
         return;
       }
       default: console.info('preview:', cmd, args);

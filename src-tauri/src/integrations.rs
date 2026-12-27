@@ -42,6 +42,8 @@ pub struct Issue {
     pub state: String,
     pub labels: Vec<String>,
     pub assignee: String,
+    /// As the service gives it, for example 2026-01-31T12:00:00Z.
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -54,6 +56,7 @@ pub struct Pr {
     pub author: String,
     pub is_draft: bool,
     pub checks: String,
+    pub updated_at: String,
 }
 
 /// One tool's state. `configured` without `error` means it works.
@@ -308,7 +311,7 @@ pub async fn linear_issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
         filter["team"] = json!({ "key": { "eq": team } });
     }
     let q = "query($filter: IssueFilter) { viewer { name } issues(first: 50, orderBy: updatedAt, filter: $filter) { nodes { \
-        id identifier title description url priority state { name } labels { nodes { name } } assignee { name } } } }";
+        id identifier title description url priority updatedAt state { name } labels { nodes { name } } assignee { name } } } }";
     let d = ep.graphql(q, json!({ "filter": filter })).await?;
     let items = d["issues"]["nodes"]
         .as_array()
@@ -324,6 +327,7 @@ pub async fn linear_issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
             state: text(&n["state"]["name"]),
             labels: n["labels"]["nodes"].as_array().into_iter().flatten().map(|l| text(&l["name"])).collect(),
             assignee: text(&n["assignee"]["name"]),
+            updated_at: text(&n["updatedAt"]),
         })
         .collect();
     Ok((text(&d["viewer"]["name"]), items))
@@ -349,7 +353,7 @@ fn checks(rollup: &Value) -> String {
 pub async fn pull_requests(workspace: &str) -> Result<Vec<Pr>, String> {
     let raw = run(
         "gh",
-        &["pr", "list", "--limit", "30", "--json", "number,title,headRefName,url,author,isDraft,statusCheckRollup"],
+        &["pr", "list", "--limit", "30", "--json", "number,title,headRefName,url,author,isDraft,statusCheckRollup,updatedAt"],
         Path::new(workspace),
     )
     .await?;
@@ -365,6 +369,7 @@ pub async fn pull_requests(workspace: &str) -> Result<Vec<Pr>, String> {
             author: text(&p["author"]["login"]),
             is_draft: p["isDraft"] == true,
             checks: checks(&p["statusCheckRollup"]),
+            updated_at: text(&p["updatedAt"]),
         })
         .collect())
 }

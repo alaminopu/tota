@@ -523,6 +523,14 @@ async fn model_errors_show_once() {
     let errs: Vec<_> = r.messages.iter().filter(|m| m.role == "error").collect();
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert!(errs[0].text.contains("bad key"), "{}", errs[0].text);
+    // Seeing the failure is remembered and isn't activity. A new failure is news again.
+    assert!(!r.seen);
+    t.engine.mark_seen(&[id.clone(), "gone".into()]);
+    let seen = t.engine.get_run(&id).unwrap();
+    assert_eq!((seen.seen, seen.updated_at), (true, r.updated_at));
+    t.engine.send(&id, "FAIL").unwrap();
+    let again = t.done(&id).await;
+    assert_eq!((again.status, again.seen), (Status::Error, false));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -146,6 +146,12 @@ async fn discard_run(e: Eng<'_>, id: String) -> Res<()> {
 }
 
 #[tauri::command]
+async fn mark_seen(e: Eng<'_>, ids: Vec<String>) -> Res<()> {
+    e.mark_seen(&ids);
+    Ok(())
+}
+
+#[tauri::command]
 async fn delete_run(e: Eng<'_>, id: String) -> Res<()> {
     e.delete(&id).await
 }
@@ -374,7 +380,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             boot, save_config, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
-            discard_run, delete_run, refresh_prs, fetch_inbox, slack_channels, slack_reply, save_routine,
+            discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
             test_pi_connection, open_run, remove_pi_provider, pi_sign_in, cancel_pi_sign_in, list_integrations,
             save_integration, remove_integration, connect_integration, sign_in_integration, cancel_integration_sign_in

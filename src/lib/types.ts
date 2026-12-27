@@ -66,6 +66,8 @@ export interface Run {
   settledTree?: string;
   appliedTree?: string;
   outcome?: 'applied' | 'discarded' | 'pr';
+  /** The user has seen that this task failed. */
+  seen?: boolean;
   costUsd: number;
   steps: number;
   filesChanged: number;
@@ -119,6 +121,8 @@ export interface Config {
   sensitivePaths: string[];
   sandbox: boolean;
   notifications: boolean;
+  /** Inbox items the user put away, and when. Newer activity brings them back. */
+  inboxDismissed: Record<string, number>;
 }
 
 export interface Trigger {
@@ -170,6 +174,7 @@ export interface Issue {
   state: string;
   labels: string[];
   assignee: string;
+  updatedAt: string;
 }
 
 export interface Pr {
@@ -180,6 +185,7 @@ export interface Pr {
   author: string;
   isDraft: boolean;
   checks: PullRequest['checks'];
+  updatedAt: string;
 }
 
 export interface Inbox {

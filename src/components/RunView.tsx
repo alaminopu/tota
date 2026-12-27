@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import type { Changes, Message, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
-import { useMessages } from '../lib/useTota';
+import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, isActive, modeName, money, plural } from '../lib/format';
 import Diff from './Diff';
@@ -27,6 +27,7 @@ export default function RunView({
   onSettings: () => void;
 }) {
   const messages = useMessages(run.id);
+  useSeen(run.status === 'error' && !run.seen ? [run.id] : []);
   const tabs = useMarker<HTMLDivElement>();
   const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : 'chat');
   const active = isActive(run.status);

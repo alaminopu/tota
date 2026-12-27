@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Folder, FolderOpen, FolderPlus, Inbox, Pause, Play, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { Activity, Folder, FolderOpen, FolderPlus, Inbox, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
-import { baseName, isActive, money, needsYou } from './lib/format';
+import { baseName, isActive, needsYou } from './lib/format';
 import { useTota } from './lib/useTota';
 import ActivityView from './components/ActivityView';
 import Composer, { useDrafts } from './components/Composer';
@@ -157,7 +157,12 @@ export default function App() {
         </div>
         {active.length > 0 && (
           <div className="side-runs">
-            <div className="side-label">In progress</div>
+            <div className="side-label">
+              In progress
+              <button className="stop-all" title="Stop every running task and pause routines until you resume" onClick={() => void tota.setPaused(true)}>
+                Stop all
+              </button>
+            </div>
             {active.slice(0, 6).map((r) => (
               <button key={r.id} className="side-run" aria-current={runId === r.id ? 'page' : undefined} onClick={() => setRunId(r.id)}>
                 {r.status === 'waiting' ? <span className="dot amber" /> : <span className="spinner" />}
@@ -168,13 +173,6 @@ export default function App() {
         )}
         <div className="side-foot">
           {nav('settings', 'Settings', <Settings size={16} className="nav-settings" />)}
-          <div className="spend">
-            <span>{money(tota.spentToday)} today</span>
-            <button className="btn small" onClick={() => void tota.setPaused(!paused)} title={paused ? undefined : 'Stop all tasks and routines'}>
-              {paused ? <Play size={11} /> : <Pause size={11} />}
-              {paused ? 'Resume' : 'Pause all'}
-            </button>
-          </div>
         </div>
       </aside>
 

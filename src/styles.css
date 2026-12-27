@@ -117,7 +117,7 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .nav[aria-current], .side-run[aria-current] { background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
 .nav-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--amber-bg); color: var(--amber); font-size: 12px; font-weight: 600; text-align: center; }
 .side-projects { display: flex; flex-direction: column; gap: 2px; }
-.side-projects .side-label { display: flex; align-items: center; justify-content: space-between; }
+.side-label { display: flex; align-items: center; justify-content: space-between; }
 .side-label button { padding: 3px; margin: -3px; border-radius: 5px; }
 .side-label button:hover { background: var(--line); color: var(--ink); }
 .project { position: relative; }
@@ -130,10 +130,10 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .side-label { padding: 8px 10px 4px; font-size: 12px; color: var(--ink-3); }
 .side-run { font-weight: 400; font-size: 13px; flex-shrink: 0; }
 .side-runs .side-run > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.stop-all { font-size: 12px; color: var(--coral); }
 .dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; flex-shrink: 0; }
 .dot.amber { background: #dc9323; }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
-.spend { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 10px; font-size: 12.5px; color: var(--ink-2); }
 .ribbon { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px var(--pad); background: var(--coral-bg); color: var(--coral); position: relative; }
 
 /* Each page keeps one hue, in the sidebar and wherever it shows up. */
@@ -244,15 +244,26 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .run-meta, .run-time { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-time { width: 66px; text-align: right; flex-shrink: 0; }
 .run-chev { color: var(--ink-3); }
+.seen-mark { display: block; height: 1px; margin-top: -1px; }
 .run-with-gate { margin-bottom: 14px; }
 
 .feed-row { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .feed-item .feed-row { align-items: flex-start; }
-.feed-key { width: 92px; flex-shrink: 0; font: 12px/20px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .feed-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-title.wrap { font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .feed-sub { font-size: 12.5px; color: var(--ink-3); }
+.feed-sub .minus { display: inline; }
+.line svg { vertical-align: -2px; }
+.group-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.group-head h2 { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.chips button { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: 15px; box-shadow: inset 0 0 0 1px var(--line-2); font-size: 13px; font-weight: 500; color: var(--ink-2); transition: background-color 0.15s; }
+.chips button:hover { background: var(--subtle); }
+.chips button[aria-pressed='true'] { background: var(--accent-bg); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent-ink); }
+.chips button > span:last-child { font-size: 12px; opacity: 0.75; }
+.connect-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px; background: var(--subtle); color: var(--ink-2); font-size: 13px; }
+.connect-more > span { flex: 1; min-width: 200px; }
 .show-more { padding: 10px 0; color: var(--accent-ink); font-weight: 500; }
 
 /* ---- decisions ---- */
@@ -280,7 +291,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .gate-actions { justify-content: flex-end; }
 .gate-options .btn { height: auto; min-height: 30px; padding: 5px 12px; white-space: normal; flex-shrink: 1; text-align: left; }
 .gate-reply { display: flex; gap: 8px; }
-.gate-reply.indent { padding: 10px 0 12px 106px; border-bottom: 1px solid var(--line); }
+.gate-reply.indent { padding: 10px 0 12px 44px; border-bottom: 1px solid var(--line); }
 .feed-item:has(.indent) .feed-row { border-bottom: 0; padding-bottom: 0; }
 
 /* ---- run ---- */

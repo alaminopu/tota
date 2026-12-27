@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Clock, Play, Plus } from 'lucide-react';
+import { Clock, Pause, Play, Plus } from 'lucide-react';
 import type { Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -88,10 +88,18 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
           <p>Tasks that start on their own while Tota is open. Results wait for you in Today; nothing is posted or pushed.</p>
         </div>
         {!editing && (
-          <button className="btn primary" onClick={() => setEditing(blank(ws))}>
-            <Plus size={14} />
-            New routine
-          </button>
+          <div className="btns">
+            {!tota.paused && routines.some((r) => r.enabled) && (
+              <button className="btn" title="Also stops running tasks, until you resume" onClick={() => void tota.setPaused(true)}>
+                <Pause size={12} />
+                Pause all
+              </button>
+            )}
+            <button className="btn primary" onClick={() => setEditing(blank(ws))}>
+              <Plus size={14} />
+              New routine
+            </button>
+          </div>
         )}
       </header>
 
