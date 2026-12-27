@@ -124,9 +124,11 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
         {buttons(
           'Allow once',
           'Decline',
-          <button className="btn" disabled={busy} title={`Any later use of ${p.tool} in this task won’t ask`} onClick={() => void answer({ approved: true, remember: true })}>
-            Allow for this task
-          </button>,
+          !p.once && (
+            <button className="btn" disabled={busy} title={`Any later use of ${p.tool} in this task won’t ask`} onClick={() => void answer({ approved: true, remember: true })}>
+              Allow for this task
+            </button>
+          ),
         )}
       </Shell>
     );
