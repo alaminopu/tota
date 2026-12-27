@@ -27,13 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - name: The version is the same everywhere
+      - name: The tag is this version
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
-          v=$(bun -p 'require("./package.json").version')
-          [ "$v" = "$(bun -p 'require("./src-tauri/tauri.conf.json").version')" ]
-          grep -qx "version = \"$v\"" src-tauri/Cargo.toml
-          if [ "$GITHUB_REF_TYPE" = tag ]; then [ "$GITHUB_REF_NAME" = "v$v" ]; fi
+          bun test tests/version.test.ts
+          [ "$GITHUB_REF_NAME" = "v$(bun -p 'require("./package.json").version')" ]
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -51,7 +50,7 @@ jobs:
         shell: bash
         run: |
           mkdir out
-          find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) -exec cp {} out/ \;
+          find src-tauri/target -path '*/release/bundle/*' -type f \( -name 'Tota_*.dmg' -o -name 'Tota_*.deb' -o -name 'Tota_*.AppImage' -o -name 'Tota_*-setup.exe' \) -exec cp {} out/ \;
           ls -l out
           [ "$(ls out | wc -l)" -eq ${{ runner.os == 'Linux' && 2 || 1 }} ]
       # What people download has to start, so install it the way they would.
