@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { MAX_PROJECTS, projectFor, retie, tied, withProject } from '../src/lib/projects';
+import { homeOf, MAX_PROJECTS, projectFor, retie, tied, withProject } from '../src/lib/projects';
 
 test('picking a project does not move it', () => {
   expect(withProject(['/a', '/b', '/c'], '/b', '/b')).toEqual(['/a', '/b', '/c']);
@@ -19,8 +19,10 @@ test('a folder inside a repository becomes that repository, once', () => {
 
 test('work goes to the project it belongs to', () => {
   const homes = { ENG: '/a', '#web': '/a', slack: '/b', OLD: '' };
-  expect([projectFor(homes, 'linear', 'ENG-1'), projectFor(homes, 'linear', 'OLD-1'), projectFor(homes, 'linear', 'X-1')]).toEqual(['/a', undefined, undefined]);
+  expect([projectFor(homes, 'linear', 'ENG-1'), projectFor(homes, 'linear', 'OLD-1'), projectFor(homes, 'linear', 'X-1')]).toEqual(['/a', '', undefined]);
   expect([projectFor(homes, 'slack', '#Web'), projectFor(homes, 'slack', '#other')]).toEqual(['/a', '/b']);
+  // A removed project's channel stays its own, until you choose another project for it.
+  expect([projectFor({ '#web': '', slack: '/b' }, 'slack', '#web'), homeOf({ '#web': '' }, 'slack', '#Web'), homeOf({}, 'slack', '#web')]).toEqual(['', '#web', 'slack']);
 });
 
 test('a project gets exactly the teams and channels written down', () => {

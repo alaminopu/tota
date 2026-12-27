@@ -48,11 +48,11 @@ export default function App() {
   const openProject = async (path: string, tab: ProjectTab = 'overview') => {
     go('project');
     setProject({ path, tab });
-    let found: string | null = null;
-    const ok = await tota.attempt(async () => (found = await tota.openWorkspace(path)));
-    // It may be part of a larger repository, or gone. Unless another was opened in the meantime.
-    setProject((now) => (now?.path === path ? { ...now, path: found ?? path, missing: ok && !found } : now));
-    return ok && !!found;
+    let found: string | null | undefined;
+    await tota.attempt(async () => (found = await tota.openWorkspace(path)));
+    // It may be part of a larger repository, or gone. If something was opened since, that one says so.
+    if (found !== undefined) setProject((now) => (now?.path === path ? { ...now, path: found ?? path, missing: !found } : now));
+    return !!found;
   };
   /** Asks for a folder and opens it. False when cancelled or it could not be opened. */
   const pick = async () => {

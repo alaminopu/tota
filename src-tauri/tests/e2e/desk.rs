@@ -641,6 +641,23 @@ async fn own_pull_requests_are_fixed_on_their_branch() {
     assert_eq!(d.t.engine.get_run(&id).unwrap().pr.unwrap().checks, "pass");
     assert!(!asked().contains("pr merge"));
 
+    // More work on it, while someone else pushed or the server refuses. The reason given is the real one.
+    let more = async || {
+        d.t.done(&id).await;
+        d.t.engine.set_autopilot(&id, true).await.unwrap();
+        d.t.engine.send(&id, "MORE").unwrap();
+        d.t.until(&id, "hand back", |r| !r.autopilot).await.messages.last().unwrap().text.clone()
+    };
+    let hook = "../github.git/hooks/pre-receive";
+    sh(&d.t.repo, &format!("printf '#!/bin/sh\necho signed commits only >&2; exit 1\n' > {hook}; chmod +x {hook}"));
+    let why = more().await;
+    assert!(why.contains("signed commits only") && !why.contains("Someone pushed"), "{why}");
+    sh(&d.t.repo, &format!("rm {hook}"));
+    let theirs = push("mine", "theirs.txt");
+    let why = more().await;
+    assert!(why.contains("Someone pushed another commit"), "{why}");
+    assert_eq!(tip("mine"), theirs);
+
     // Someone pushed while GitHub still named the older commit: nothing is overwritten.
     let old = push("other", "a.txt");
     let new = push("other", "b.txt");
@@ -657,4 +674,43 @@ async fn own_pull_requests_are_fixed_on_their_branch() {
     show(json!([p]), &p);
     d.refresh().await;
     assert_eq!(d.run(&format!("pr:{}", url(43))).await.mode, "ask");
+}
+
+/// What belongs to one project never starts work in another, and one project's settings don't hide the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_keep_their_own_work() {
+    use tota_lib::store::{Routine, Trigger};
+    let Some(d) = desk("desk-keep").await else { return };
+    let (app, web) = (d.t.repo.display().to_string(), d.web.display().to_string());
+    let routine = |id: &str, workspace: &str| Routine { id: id.into(), title: id.into(), enabled: true, workspace: workspace.into(), mode: "ask".into(), instruction: "ECHO".into(), trigger: Trigger { kind: "linear".into(), ..Default::default() }, ..Default::default() };
+    d.t.engine.update_routines(|all| all.extend([routine("app", &app), routine("web", &web)])).unwrap();
+    d.set(|c| drop(c.desk.projects.insert("ENG".into(), web.clone())));
+    tota_lib::routines::tick(&d.t.engine).await;
+    LINEAR.lock().unwrap().push(issue("ENG", 91, T1));
+    tota_lib::routines::tick(&d.t.engine).await;
+    d.all_done().await;
+    assert_eq!(d.runs().iter().map(|r| r.workspace.clone()).collect::<Vec<_>>(), std::slice::from_ref(&web), "only the routine in the issue's project");
+
+    // Its project was removed. The one that is left does not get the work.
+    d.levels(Level::Off, Level::Prepare, Level::Off, Level::Off);
+    d.set(|c| {
+        c.desk.projects.insert("ENG".into(), String::new());
+        c.recent_workspaces = vec![app.clone()];
+    });
+    LINEAR.lock().unwrap().push(issue("ENG", 92, T2));
+    let all = d.refresh().await;
+    let i = item(&all, "issue:id-ENG-92");
+    assert!(i.held.is_some() && i.run_id.is_none() && i.workspace.is_empty(), "{all:#?}");
+
+    // A project's channel that no longer exists doesn't stop the others.
+    let ask = mention("UKEEP", "hello?");
+    for general in ["", "#eng"] {
+        d.set(|c| {
+            c.desk.slack_user = "UKEEP".into();
+            c.slack_channels = general.into();
+            c.desk.projects.insert("#renamed".into(), app.clone());
+        });
+        let all = d.refresh().await;
+        assert!(all.items.iter().any(|i| i.key == ask), "{all:#?}");
+    }
 }

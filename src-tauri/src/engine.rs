@@ -1244,7 +1244,8 @@ impl Engine {
         let commit = git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?;
         // Never forced, so a commit someone else pushed stays.
         git::push(&repo, &commit, target).await.map_err(|e| match &r.onto {
-            Some(_) if e.contains("rejected") => "Someone pushed another commit to the pull request, so this was not pushed.".into(),
+            // `[remote rejected]` is the server's own refusal, and it says why.
+            Some(_) if e.contains("! [rejected]") => "Someone pushed another commit to the pull request, so this was not pushed.".into(),
             _ => e,
         })?;
         if let Some(wt) = &r.worktree {

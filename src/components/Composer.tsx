@@ -180,7 +180,7 @@ export default function Composer({
             className="quiet"
             value={ws.path}
             options={projects.map((p) => ({ value: p, label: baseName(p), icon: <Folder size={13} /> }))}
-            onChange={(p) => void tota.attempt(async () => (await tota.openWorkspace(p)) ?? tota.say(`Folder not found: ${p}`, true))}
+            onChange={(p) => void tota.attempt(async () => (await tota.openWorkspace(p)) === null && tota.say(`Folder not found: ${p}`, true))}
           />
         ) : (
           <span className="shelf-item">

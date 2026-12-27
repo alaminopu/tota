@@ -5,7 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVEL_NOTES, LEVELS } from '../lib/desk';
 import { baseName } from '../lib/format';
-import { projectFor } from '../lib/projects';
+import { homeOf, projectFor } from '../lib/projects';
 import Picker from './Picker';
 import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
@@ -133,9 +133,6 @@ export default function AutomationTab({ tota, onProject }: { tota: Tota; onProje
   );
 }
 
-/** The Linear team or Slack an item's project is looked up under. */
-export const homeOf = (label: string, kind: string) => (kind === 'slack' ? 'slack' : label.split('-')[0]);
-
 export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string; label: string }) {
   const c = tota.config!;
   const value = c.desk.projects[home] ?? '';
@@ -156,7 +153,7 @@ export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string;
 function Projects({ tota }: { tota: Tota }) {
   const c = tota.config!;
   const homes = new Set(Object.keys(c.desk.projects));
-  tota.desk?.items.forEach((i) => ['issue', 'mention'].includes(i.kind) && !projectFor(c.desk.projects, i.source.kind, i.source.label) && homes.add(homeOf(i.source.label, i.source.kind)));
+  tota.desk?.items.forEach((i) => ['issue', 'mention'].includes(i.kind) && !projectFor(c.desk.projects, i.source.kind, i.source.label) && homes.add(homeOf(c.desk.projects, i.source.kind, i.source.label)));
   if (c.recentWorkspaces.length < 2 || homes.size === 0) return null;
   return (
     <>

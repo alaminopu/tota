@@ -193,11 +193,20 @@ pub struct Levels {
     pub own_prs: Level,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Channels {
+    /// Chosen in the general settings. Empty: some of those the bot is in.
+    pub only: Vec<String>,
+    /// Those that belong to a project. They are read too, if they exist.
+    pub also: Vec<String>,
+}
+
 impl Config {
     /// The project a Linear issue (by its label, such as `ENG-103`) or a Slack
-    /// message (by its channel, such as `#eng`) belongs to, or nothing.
+    /// message (by its channel, such as `#eng`) belongs to, or nothing. Empty
+    /// when its project was removed, so that it is not quietly given to another.
     pub fn project_for(&self, kind: &str, label: &str) -> Option<&String> {
-        let at = |key: &str| self.desk.projects.get(key).filter(|p| !p.is_empty());
+        let at = |key: &str| self.desk.projects.get(key);
         match kind {
             "slack" => at(&label.to_lowercase()).or_else(|| at("slack")),
             "linear" => at(label.split('-').next().unwrap_or_default()),
@@ -220,28 +229,22 @@ impl Config {
         }
     }
 
-    /// The Linear teams to read. None means all of them, and as with Slack, a
-    /// project's own are added to a choice.
+    /// The Linear teams to read. None means all of them, and a project's own
+    /// are added to a choice.
     pub fn teams(&self) -> Vec<String> {
         let mut all: Vec<String> = Some(self.linear_team.trim().to_uppercase()).filter(|t| !t.is_empty()).into_iter().collect();
         if !all.is_empty() {
-            all.extend(self.desk.projects.keys().filter(|k| *k != "slack" && !k.starts_with('#')).cloned());
+            all.extend(self.desk.projects.iter().filter(|(k, p)| *k != "slack" && !k.starts_with('#') && !p.is_empty()).map(|(k, _)| k.clone()));
             all.sort();
             all.dedup();
         }
         all
     }
 
-    /// The Slack channels to read. The ones that belong to a project count too,
-    /// unless none were chosen, which means every channel the bot is in.
-    pub fn channels(&self) -> Vec<String> {
-        let mut all = crate::integrations::parse_channels(&self.slack_channels);
-        if !all.is_empty() {
-            all.extend(self.desk.projects.keys().filter_map(|k| k.strip_prefix('#')).map(String::from));
-            all.sort();
-            all.dedup();
-        }
-        all
+    /// The Slack channels to read.
+    pub fn channels(&self) -> Channels {
+        let own = self.desk.projects.iter().filter(|(_, p)| !p.is_empty()).filter_map(|(k, _)| k.strip_prefix('#'));
+        Channels { only: crate::integrations::parse_channels(&self.slack_channels), also: own.map(String::from).collect() }
     }
 }
 
@@ -794,12 +797,13 @@ mod tests {
             c.desk.projects.insert(k.into(), p.into());
         }
         let place = |kind: &str, label: &str| c.project_for(kind, label).map(String::as_str);
-        assert_eq!((place("linear", "ENG-1"), place("linear", "OLD-1"), place("linear", "X-1")), (Some("/a"), None, None));
+        assert_eq!((place("linear", "ENG-1"), place("linear", "OLD-1"), place("linear", "X-1")), (Some("/a"), Some(""), None));
         assert_eq!((place("slack", "#Web"), place("slack", "#other")), (Some("/a"), Some("/b")));
         assert_eq!((c.team_for("/a"), c.team_for("/b")), ("ENG".into(), "OPS".into()));
-        assert_eq!((c.channels(), c.teams()), (vec!["general".to_string(), "web".into()], vec!["ENG".to_string(), "OLD".into(), "OPS".into()]));
-        c.slack_channels.clear();
-        assert!(c.channels().is_empty(), "every channel stays every channel");
+        assert_eq!(c.channels(), Channels { only: vec!["general".into()], also: vec!["web".into()] });
+        assert_eq!(c.teams(), ["ENG", "OPS"]);
+        c.linear_team.clear();
+        assert!(c.teams().is_empty(), "every team stays every team");
 
         c.workspaces.insert("/a".into(), WorkspaceConfig { levels: Some(Levels { issues: Level::Do, ..Default::default() }), ..Default::default() });
         assert_eq!((c.levels_for("/a").issues, c.levels_for("/a").reviews), (Level::Do, Level::Off));

@@ -11,9 +11,14 @@ export function withProject(list: string[], asked: string, found: string): strin
 
 type Homes = Record<string, string>;
 
-/** The project a Linear issue (`ENG-103`) or Slack message (`#eng`) belongs to, or nothing. The engine decides the same way. */
-export const projectFor = (homes: Homes, kind: string, label: string): string | undefined =>
-  (kind === 'slack' ? homes[label.toLowerCase()] || homes.slack : homes[label.split('-')[0]]) || undefined;
+/**
+ * The project a Linear issue (`ENG-103`) or Slack message (`#eng`) belongs to, or nothing. Empty when its project
+ * was removed. The engine decides the same way.
+ */
+export const projectFor = (homes: Homes, kind: string, label: string): string | undefined => homes[homeOf(homes, kind, label)];
+
+/** What that is saved under: a team, a channel of its own, or all of Slack. */
+export const homeOf = (homes: Homes, kind: string, label: string) => (kind !== 'slack' ? label.split('-')[0] : label.toLowerCase() in homes ? label.toLowerCase() : 'slack');
 
 export type Tie = 'team' | 'channel';
 const tieOf = (key: string): Tie | null => (key.startsWith('#') ? 'channel' : key === 'slack' ? null : 'team');
