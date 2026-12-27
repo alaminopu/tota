@@ -107,7 +107,7 @@ async fn send_message(e: Eng<'_>, id: String, text: String, allow_edits: Option<
 
 #[tauri::command]
 async fn set_autopilot(e: Eng<'_>, id: String, on: bool) -> Res<()> {
-    e.set_autopilot(&id, on)
+    e.set_autopilot(&id, on).await
 }
 
 #[tauri::command]

@@ -11,7 +11,7 @@ export const api = {
   saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
-  send: (id: string, text: string, edits?: { allowEdits: boolean; planFirst: boolean; includeUncommitted: boolean }) => invoke<void>('send_message', { id, text, ...edits }),
+  send: (id: string, text: string, edits?: { allowEdits: boolean; planFirst: boolean; autopilot: boolean; includeUncommitted: boolean }) => invoke<void>('send_message', { id, text, ...edits }),
   stop: (id: string) => invoke<void>('stop_run', { id }),
   answer: (id: string, gate: string, response: unknown) =>
     invoke<void>('answer_gate', { id, gate, response }),
@@ -31,6 +31,7 @@ export const api = {
   discard: (id: string) => invoke<void>('discard_run', { id }),
   markSeen: (ids: string[]) => invoke<void>('mark_seen', { ids }),
   remove: (id: string) => invoke<void>('delete_run', { id }),
+  setAutopilot: (id: string, on: boolean) => invoke<void>('set_autopilot', { id, on }),
   refreshPrs: () => invoke<void>('refresh_prs'),
   open: (id: string, target: 'editor' | 'terminal' | 'folder') =>
     invoke<void>('open_run', { id, target }),

@@ -1,6 +1,6 @@
 export type Mode = 'code' | 'review' | 'ask';
-/** What a task may do: only look, edit after you approve a plan, or edit right away. */
-export type Access = 'read' | 'plan' | 'edit';
+/** What a task may do: only look, edit after you approve a plan, edit right away, or do everything up to the pull request. */
+export type Access = 'read' | 'plan' | 'edit' | 'auto';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
 
 export interface Message {
@@ -51,6 +51,9 @@ export interface Run {
   mode: Mode;
   /** Unset on tasks from older versions. */
   allowEdits?: boolean | null;
+  autopilot?: boolean;
+  /** Attempts to fix failing checks since your last message. */
+  autoRounds?: number;
   workspace: string;
   status: Status;
   createdAt: number;
@@ -112,7 +115,7 @@ export interface Config {
   version: number;
   activeWorkspace: string;
   recentWorkspaces: string[];
-  workspaces: Record<string, { setupCommand: string }>;
+  workspaces: Record<string, { setupCommand: string; autoMerge?: boolean }>;
   memory: { id: string; rule: string; workspace: string; createdAt: number }[];
   slackChannels: string;
   linearTeam: string;
@@ -146,6 +149,7 @@ export interface Routine {
   trigger: Trigger;
   instruction: string;
   mode: Mode;
+  autopilot?: boolean;
   createdAt: number;
   lastFiredAt?: number | null;
   lastCheckedAt?: number | null;
@@ -251,6 +255,8 @@ export interface StartRequest {
   planFirst?: boolean;
   /** Whether it may change files, in its own copy. Unset: only Code tasks may. */
   canEdit?: boolean;
+  /** Work without approvals, then open and look after the pull request. */
+  autopilot?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
 }

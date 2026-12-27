@@ -85,7 +85,7 @@ export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShow
       <header className="page-head">
         <div>
           <h1>Routines</h1>
-          <p>Tasks that start on their own while Tota is open. Results wait for you in Today; nothing is posted or pushed.</p>
+          <p>Tasks that start on their own while Tota is open. Results wait for you in Today, and nothing is pushed unless you turn on Autopilot.</p>
         </div>
         {!editing && (
           <div className="btns">
@@ -246,6 +246,12 @@ function Form({ initial, inbox, onCancel, onSave }: { initial: Routine; inbox: I
         Instructions
         <textarea className="field" rows={4} value={r.instruction} onChange={(e) => setR({ ...r, instruction: e.target.value })} required />
       </label>
+      {r.mode === 'code' && (
+        <label className="check">
+          <input type="checkbox" checked={!!r.autopilot} onChange={(e) => setR({ ...r, autopilot: e.target.checked })} />
+          Autopilot: open the pull request and fix failing checks without asking
+        </label>
+      )}
       {missing && (
         <div className="warn">
           <AlertTriangle size={14} />

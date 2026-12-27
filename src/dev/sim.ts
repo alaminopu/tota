@@ -54,7 +54,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     await tool(r, 'grep', 'discount', 700);
     await tool(r, 'read', 'src/cart/types.ts', 600);
     if (!live(r)) return;
-    let reply = await ask(r, 'plan', { plan: PLAN });
+    let reply = r.autopilot ? { approved: true } : await ask(r, 'plan', { plan: PLAN });
     while (!reply.approved) {
       if (r.status === 'stopped') return;
       say(r, { role: 'info', text: `You asked for changes.\n${reply.feedback ?? ''}` });
@@ -63,7 +63,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
       if (!live(r)) return;
       reply = await ask(r, 'plan', { plan: `${PLAN}\n\n**Your note:** ${reply.feedback ?? ''}` });
     }
-    say(r, { role: 'info', text: `You approved the plan.${reply.feedback ? `\n${reply.feedback}` : ''}` });
+    if (!r.autopilot) say(r, { role: 'info', text: `You approved the plan.${reply.feedback ? `\n${reply.feedback}` : ''}` });
     show(r, { status: 'running', gates: [] });
     await wait(500);
     await tool(r, 'write', 'src/cart/total.test.ts', 800);
@@ -82,6 +82,10 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
         assumptions: ['Prices are always in cents'], untested: ['Multi-currency carts'], prTitle: 'Apply discounts per line in the cart total',
       },
     });
+    if (r.autopilot) {
+      await commands.publish_run({ req: { runId: r.id, draft: false } });
+      say(r, { role: 'info', text: 'Opened https://github.com' });
+    }
   };
 
   const read = async (r: Run) => {
@@ -97,7 +101,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
     const now = Date.now();
     const edits = req.canEdit ?? req.mode === 'code';
     const r: Run = {
-      id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
+      id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, autopilot: !!req.autopilot, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
       untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: edits ? 'tota/cart-discounts' : undefined,
       model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined,
     };
@@ -131,9 +135,10 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
 
   const commands: Record<string, (args: any) => unknown> = {
     start_run: ({ req }) => start(req),
-    send_message: ({ id, text, allowEdits }) => {
+    set_autopilot: ({ id, on }) => show(find(id), { autopilot: on }),
+    send_message: ({ id, text, allowEdits, autopilot }) => {
       const r = find(id);
-      if (allowEdits) show(r, { allowEdits: true, worktree: '/w', branch: 'tota/ask' });
+      if (allowEdits) show(r, { allowEdits: true, autopilot: !!autopilot, worktree: '/w', branch: 'tota/ask' });
       say(r, { role: 'user', text });
       if (r.status === 'running') return;
       // A message to a task that is waiting for you is your answer to it.

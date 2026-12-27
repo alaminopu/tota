@@ -491,6 +491,19 @@ async fn autopilot_carries_a_task_to_merge() {
     assert!(tool(&r, "bash")[0].output.as_ref().unwrap().contains("nobody is watching"));
     assert!(asked().contains("--title Add hello"));
 
+    // Polling, as the app does: right after publishing, the task may not be free yet.
+    let poll = async |id: &str, f: &dyn Fn(&Run) -> bool| {
+        for _ in 0..100 {
+            t.engine.refresh_prs().await;
+            let r = t.engine.get_run(id).unwrap();
+            if f(&r) {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("autopilot did not act: {:#?}", t.engine.get_run(id));
+    };
+
     // A failure reported for another commit is ignored; one for this commit is fixed and pushed.
     tokio::time::sleep(Duration::from_millis(100)).await;
     github("older", "OPEN", "FAILURE");
@@ -499,11 +512,8 @@ async fn autopilot_carries_a_task_to_merge() {
     let mut sha = r.published_sha.unwrap();
     for round in 1..=3 {
         github(&sha, "OPEN", "FAILURE");
-        t.engine.refresh_prs().await;
-        let r = settled(&id, Some(sha)).await;
-        assert_eq!(r.auto_rounds, round);
-        sha = r.published_sha.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        poll(&id, &|r| r.auto_rounds == round).await;
+        sha = settled(&id, Some(sha)).await.published_sha.unwrap();
     }
     assert_eq!(sh(&t.repo, &format!("git --git-dir ../remote.git rev-parse {}", t.engine.get_run(&id).unwrap().branch.unwrap())), sha);
 
@@ -515,24 +525,20 @@ async fn autopilot_carries_a_task_to_merge() {
     let ws = t.engine.get_run(&id).unwrap().workspace;
     c.workspaces.insert(ws, WorkspaceConfig { auto_merge: true, ..Default::default() });
     t.engine.save_config(c).unwrap();
-    t.engine.refresh_prs().await;
+    poll(&id, &|r| r.pr.as_ref().unwrap().state == "MERGED").await;
     assert!(asked().contains(&format!("--squash --match-head-commit {sha}")), "{}", asked());
-    assert_eq!(t.engine.get_run(&id).unwrap().pr.unwrap().state, "MERGED");
 
     // It gives up after three attempts.
     let id = t.start_with("AUTO again", "code", auto).await;
     let mut sha = settled(&id, None).await.published_sha.unwrap();
-    for _ in 0..3 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    for round in 1..=3 {
         github(&sha, "OPEN", "FAILURE");
-        t.engine.refresh_prs().await;
+        poll(&id, &|r| r.auto_rounds == round).await;
         sha = settled(&id, Some(sha)).await.published_sha.unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(100)).await;
     github(&sha, "OPEN", "FAILURE");
-    t.engine.refresh_prs().await;
-    let r = t.engine.get_run(&id).unwrap();
-    assert!(!r.autopilot && r.messages.last().unwrap().text.contains("after 3 attempts"), "{r:#?}");
+    let r = poll(&id, &|r| !r.autopilot).await;
+    assert!(r.messages.last().unwrap().text.contains("after 3 attempts"), "{r:#?}");
 
     // Sensitive files never go out without the user.
     let id = t.start_with("AUTO_SENSITIVE", "code", auto).await;

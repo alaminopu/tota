@@ -391,7 +391,7 @@ impl Engine {
     /// Let a finished read-only task make changes from its next message on. It gets its
     /// own copy of the project.
     pub async fn allow_edits(self: &Arc<Self>, id: &str, plan_first: bool, autopilot: bool, include_uncommitted: bool) -> Result<(), String> {
-        let _held = self.reserve(id)?;
+        let _held = self.reserve_soon(id).await?;
         let r = self.get_run(id)?;
         if r.edits() {
             return Ok(());
@@ -408,8 +408,8 @@ impl Engine {
     }
 
     /// Turn Autopilot on or off for a task that already edits. It applies from the next message on.
-    pub fn set_autopilot(&self, id: &str, on: bool) -> Result<(), String> {
-        let _held = self.reserve(id)?;
+    pub async fn set_autopilot(&self, id: &str, on: bool) -> Result<(), String> {
+        let _held = self.reserve_soon(id).await?;
         if !self.get_run(id)?.edits() {
             return Err("This task is read-only.".into());
         }
@@ -467,6 +467,20 @@ impl Engine {
         }
         live.insert(id.into(), Owner::Action);
         Ok(Reserved(self, id.into()))
+    }
+
+    /// Like `reserve`, but a task that has just finished gets a moment to let go.
+    async fn reserve_soon(&self, id: &str) -> Result<Reserved<'_>, String> {
+        for _ in 0..40 {
+            if self.get_run(id)?.active() {
+                break;
+            }
+            if let Ok(held) = self.reserve(id) {
+                return Ok(held);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.reserve(id)
     }
 
     fn command(&self, id: &str, cmd: Cmd) -> bool {
