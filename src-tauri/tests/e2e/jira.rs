@@ -31,7 +31,16 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
         // Only ids unless the fields are named.
         "search/jql" if body["fields"].as_array().is_none_or(|f| f.is_empty()) => ok(json!({ "issues": [{ "id": "1" }] })),
         "search/jql" if body["jql"].as_str().unwrap().contains("NOPE") => bad("The value 'NOPE' does not exist for the field 'project'."),
-        "search/jql" => ok(json!({ "issues": *ISSUES.lock().unwrap(), "isLast": true })),
+        // One issue on each page.
+        "search/jql" => {
+            let at: usize = body["nextPageToken"].as_str().map_or(0, |t| t.parse().unwrap());
+            let all = ISSUES.lock().unwrap();
+            let mut page = json!({ "issues": all.iter().skip(at).take(1).collect::<Vec<_>>(), "isLast": at + 1 >= all.len() });
+            if at + 1 < all.len() {
+                page["nextPageToken"] = json!((at + 1).to_string());
+            }
+            ok(page)
+        }
         "project/search?maxResults=20" => ok(json!({ "values": [{ "key": "SHOP" }, { "key": "WEB" }] })),
         "issue/createmeta/SHOP/issuetypes" => ok(json!({ "issueTypes": [{ "id": "9", "name": "Sub-task", "subtask": true }, { "id": "3", "name": "Task", "subtask": false }] })),
         "issue" => ok(json!({ "id": "77", "key": "SHOP-77" })),
@@ -66,7 +75,7 @@ async fn jira_issues_become_work_and_get_answers() {
     let login = jira::check("acme.atlassian.net", " me@acme.com ", "scoped").await.unwrap();
     assert_eq!(login.cloud_id, "c1-d2");
 
-    ISSUES.lock().unwrap().push(issue("10001", "SHOP-7"));
+    ISSUES.lock().unwrap().extend([issue("10001", "SHOP-7"), issue("10002", "WEB-1")]);
     assert!(!jira::connected(e));
     e.update_secrets(|s| s.jira = login).unwrap();
     let ws = tota_lib::git::inspect(&t.repo.display().to_string()).await.path;
@@ -82,7 +91,8 @@ async fn jira_issues_become_work_and_get_answers() {
         desk::refresh(e).await;
         let d = desk::current(e);
         assert!(!d.errors.iter().any(|x| x.source == "jira"), "{d:#?}");
-        d.items.into_iter().find(|i| i.source.kind == "jira").unwrap()
+        assert!(d.items.iter().any(|i| i.source.label == "WEB-1"));
+        d.items.into_iter().find(|i| i.source.label == "SHOP-7").unwrap()
     };
     let i = mine().await;
     assert_eq!((i.workspace.as_str(), i.title.as_str(), i.priority, i.state.as_str(), i.at), ("", "Cart is lost", 2, "To Do", 1_767_344_400_000));
@@ -119,11 +129,16 @@ async fn jira_issues_become_work_and_get_answers() {
     assert_eq!((&made["project"]["key"], &made["issuetype"]["id"], &made["summary"]), (&json!("SHOP"), &json!("3"), &json!("Follow up")));
 
     // The inbox asks for the chosen projects, and errors say what is wrong.
-    assert_eq!(jira::issues(e).await.unwrap().1.len(), 1);
+    let asked = || CALLS.lock().unwrap().iter().rev().find_map(|(_, b)| b["jql"].as_str().map(String::from)).unwrap();
+    assert_eq!(jira::issues(e).await.unwrap().1.len(), 2);
+    assert!(asked().starts_with("(updated >= -30d OR project in (\"SHOP\")) AND"), "{}", asked());
     let mut c = e.config();
-    c.jira_project = "nope".into();
+    c.jira_project = "web, x-y".into();
+    e.save_config(c.clone()).unwrap();
+    assert!(jira::issues(e).await.unwrap_err().contains("X-Y is not a Jira project key"));
+    c.jira_project = "nope, web".into();
     e.save_config(c).unwrap();
     assert!(jira::issues(e).await.unwrap_err().contains("'NOPE' does not exist"));
-    assert!(CALLS.lock().unwrap().iter().any(|(_, b)| b["jql"].as_str().is_some_and(|q| q.starts_with("project in (\"NOPE\", \"SHOP\")"))));
+    assert!(asked().starts_with("project in (\"NOPE\", \"SHOP\", \"WEB\")"));
     assert!(jira::create(e, "", "x", "y").await.err().unwrap().contains("SHOP, WEB"));
 }
