@@ -443,6 +443,19 @@ button.feed-title:hover { color: var(--accent-ink); }
 .place { justify-self: start; max-width: 100%; color: var(--accent-ink); text-align: left; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .place:hover { text-decoration: underline; text-underline-offset: 2px; }
 
+/* A line's number is also how to write about it. */
+.can-comment .row { position: relative; }
+.can-comment button.no { position: relative; padding-block: 0; font: inherit; cursor: pointer; }
+.can-comment button.no::before { content: '+'; position: absolute; right: 3px; top: 50%; width: 19px; height: 19px; margin-top: -9.5px; border-radius: 6px; background: var(--accent); color: #fff; font: 600 15px/18px var(--sans); text-align: center; opacity: 0; transform: scale(0.7); transition: opacity 0.1s, transform 0.12s var(--ease); }
+.can-comment .row:hover button.no::before, .can-comment button.no:focus-visible::before { opacity: 1; transform: none; }
+.note-card.mine .finding-icon { background: var(--accent-bg); color: var(--accent-ink); }
+.note-card.writing { display: grid; gap: 10px; }
+.note-card .ask-tota { margin-right: auto; }
+.note-foot { display: flex; align-items: center; gap: 14px; font-size: 12.5px; }
+.note-foot .link-btn { display: inline-flex; align-items: center; gap: 5px; }
+.diff-note + .diff-note { border-top: 0; padding-top: 0; }
+.lost-code { margin: 0; padding: 6px 10px; border-radius: 7px; background: var(--subtle); font: 12px/1.6 var(--mono); overflow-x: auto; }
+
 /* ---- a pull request ---- */
 .pr-way { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; vertical-align: bottom; max-width: 100%; }
 .pr-way .mono { padding: 0 6px; border-radius: 5px; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

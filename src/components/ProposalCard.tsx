@@ -4,13 +4,14 @@ import type { Proposal, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { PROPOSALS } from '../lib/desk';
+import { plural } from '../lib/format';
 import Logo from './Logo';
 import { openLink } from './ui';
 
 const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', github_issue: 'github', pr_review: 'github' };
 
 /** Something the task wrote for you to send. You can change every word first. */
-export default function ProposalCard({ run, proposal: p, tota, children }: { run: Run; proposal: Proposal; tota: Tota; children?: React.ReactNode }) {
+export default function ProposalCard({ run, proposal: p, tota, children, comments = 0, onPost }: { run: Run; proposal: Proposal; tota: Tota; children?: React.ReactNode; /** Comments on the code that go along. */ comments?: number; onPost?: (body: string) => Promise<boolean> }) {
   const [title, setTitle] = useState(p.title);
   const [body, setBody] = useState(p.body);
   const [editing, setEditing] = useState(!children);
@@ -67,6 +68,7 @@ export default function ProposalCard({ run, proposal: p, tota, children }: { run
             <textarea ref={area} className="field" aria-label="Text" value={body} disabled={busy} onChange={(e) => setBody(e.target.value)} />
           </>
         )}
+        {comments > 0 && <div className="dim">Your {plural(comments, 'comment')} on the code {comments === 1 ? 'goes' : 'go'} with it.</div>}
         {p.error && <div className="minus">{p.error}</div>}
         <div className="gate-actions">
           <button className="btn" disabled={busy} onClick={() => void act(() => api.dismissProposal(run.id, p.id))}>
@@ -77,7 +79,7 @@ export default function ProposalCard({ run, proposal: p, tota, children }: { run
               Edit text
             </button>
           )}
-          <button className="btn primary" disabled={busy || !body.trim() || (issue && !title.trim())} onClick={() => void act(() => api.sendProposal(run.id, p.id, title, body), names.sent)}>
+          <button className="btn primary" disabled={busy || (!body.trim() && !onPost) || (issue && !title.trim())} onClick={() => void (onPost ? act(() => onPost(body)) : act(() => api.sendProposal(run.id, p.id, title, body), names.sent))}>
             <Send size={13} />
             {busy ? 'Sending…' : names.send}
           </button>

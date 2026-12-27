@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, FileText, UnfoldVertical } from 'lucide-react';
+import { canComment, lineOf } from '../lib/comments';
 import { highlight, languageOf, type Token } from '../lib/highlight';
 import { Tokens } from './Code';
 import { Reveal, still } from './ui';
@@ -16,6 +17,8 @@ export interface Row {
   /** On a hunk: which one it is in the file, and the unchanged lines still hidden above it. */
   hunk?: number;
   hidden?: number;
+  /** Unfolded, so not part of the diff itself. */
+  extra?: boolean;
 }
 
 /** Split a git diff into one list of rows per file, in git's order. */
@@ -89,7 +92,7 @@ export function unfold(rows: Row[], shown: Unfolded, lines: string[] | null): Ro
   let next = 1;
   let hunk = 0;
   const add = (from: number, to: number, shift: number) => {
-    for (let n = from; n < to; n++) out.push({ kind: 'ctx', text: lines![n - 1] ?? '', oldNo: n + shift, newNo: n });
+    for (let n = from; n < to; n++) out.push({ kind: 'ctx', text: lines![n - 1] ?? '', oldNo: n + shift, newNo: n, extra: true });
   };
   for (const r of rows) {
     if (r.kind === 'hunk' && r.from) {
@@ -129,8 +132,11 @@ export function reach(rows: Row[], line: number): Unfolded {
 
 /** Something to say about a line, shown under it. */
 export interface Note {
+  key?: string;
   path: string;
   line?: number | null;
+  /** Left out, it is about the file after the change. */
+  side?: 'RIGHT' | 'LEFT';
   body: React.ReactNode;
 }
 /** Where to go. `n` makes asking for the same place again count. */
@@ -152,6 +158,7 @@ export default function Diff({
   onOpen,
   notes = [],
   focus,
+  onComment,
 }: {
   diff: string;
   files: FileChange[];
@@ -160,6 +167,8 @@ export default function Diff({
   onOpen?: (path: string) => void;
   notes?: Note[];
   focus?: Focus | null;
+  /** Makes the line numbers buttons to write about a line. */
+  onComment?: (path: string, row: Row) => void;
 }) {
   const parsed = useMemo(() => parseDiff(diff), [diff]);
   return (
@@ -174,6 +183,7 @@ export default function Diff({
           onOpen={f.status === 'D' ? undefined : onOpen}
           notes={notes.filter((n) => n.path === f.path)}
           focus={focus?.path === f.path ? focus : null}
+          onComment={onComment}
         />
       ))}
     </div>
@@ -181,7 +191,7 @@ export default function Diff({
 }
 const NONE: Row[] = [];
 
-function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: FileChange; rows: Row[]; open: boolean; read?: (path: string) => Promise<string>; onOpen?: (path: string) => void; notes: Note[]; focus: Focus | null }) {
+function DiffFile({ file, rows, open, read, onOpen, notes, focus, onComment }: { onComment?: (path: string, row: Row) => void; file: FileChange; rows: Row[]; open: boolean; read?: (path: string) => Promise<string>; onOpen?: (path: string) => void; notes: Note[]; focus: Focus | null }) {
   const [shown, setShown] = useState(open || notes.length > 0);
   const [all, setAll] = useState(false);
   const [lines, setLines] = useState<string[] | null>(null);
@@ -240,8 +250,12 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: File
     if (focus) go(focus.line);
   }, [focus?.n]);
 
-  const at = new Set(visible.map((r) => r.newNo));
-  const above = notes.filter((n) => !n.line || !at.has(n.line));
+  const place = (r: Row) => (r.kind === 'del' ? `L${r.oldNo}` : `R${r.newNo}`);
+  const under = (n: Note) => `${n.side === 'LEFT' ? 'L' : 'R'}${n.line}`;
+  const at = new Set(visible.map(place));
+  const above = notes.filter((n) => !n.line || !at.has(under(n)));
+  // One stop for Tab in each file. The arrow keys go from line to line.
+  const first = onComment ? visible.findIndex(canComment) : -1;
   const slash = file.path.lastIndexOf('/') + 1;
   const last = visible.length === full.length && rows.some((r) => r.from) && file.status !== 'A';
   const end = lines && Math.max(0, ...full.map((r) => r.newNo ?? 0)) >= lines.length;
@@ -271,7 +285,7 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: File
         <div className="diff-body">
           {failed && <div className="diff-empty minus">{failed}</div>}
           {above.map((n, i) => (
-            <div key={i} className="diff-note">
+            <div key={n.key ?? i} className="diff-note">
               {n.line && read && (
                 <button className="link-btn" onClick={() => go(n.line)}>
                   Go to line {n.line}
@@ -280,7 +294,17 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: File
               {n.body}
             </div>
           ))}
-          <div className="diff-rows">
+          <div
+            className={`diff-rows ${onComment ? 'can-comment' : ''}`}
+            onKeyDown={(e) => {
+              const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+              const here = e.target as HTMLElement;
+              if (!step || !here.matches('button.no')) return;
+              e.preventDefault();
+              const all = [...e.currentTarget.querySelectorAll<HTMLElement>('button.no')];
+              all[all.indexOf(here) + step]?.focus();
+            }}
+          >
             {visible.map((r, i) =>
               r.kind === 'hunk' ? (
                 (read && r.hidden) || r.text || i > 0 ? (
@@ -300,12 +324,18 @@ function DiffFile({ file, rows, open, read, onOpen, notes, focus }: { file: File
                 <React.Fragment key={i}>
                   <div className={`row ${r.kind}`} data-line={r.newNo}>
                     <span className="no">{r.oldNo}</span>
-                    <span className="no">{r.newNo}</span>
+                    {onComment && canComment(r) ? (
+                      <button className="no" tabIndex={i === first ? 0 : -1} aria-label={`Comment on ${r.kind === 'del' ? 'removed ' : ''}line ${lineOf(r)}`} onClick={() => onComment(file.path, r)}>
+                        {r.newNo}
+                      </button>
+                    ) : (
+                      <span className="no">{r.newNo}</span>
+                    )}
                     <span className="code">{colors[i]?.length ? <Tokens line={colors[i]!} /> : r.text || ' '}</span>
                   </div>
-                  {r.newNo &&
-                    notes.filter((n) => n.line === r.newNo).map((n, k) => (
-                      <div key={k} className="diff-note">
+                  {r.kind !== 'note' &&
+                    notes.filter((n) => n.line && under(n) === place(r)).map((n, k) => (
+                      <div key={n.key ?? k} className="diff-note">
                         {n.body}
                       </div>
                     ))}

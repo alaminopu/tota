@@ -5,6 +5,7 @@
 use crate::engine::Engine;
 use crate::git::has_credential;
 use crate::integrations as api;
+use crate::pr::{self, ReviewPost};
 use crate::store::{Finding, Proposal, Report, Run, Source, Status, WalkStep};
 use crate::util::{now_ms, run as exec};
 use serde_json::{Value, json};
@@ -302,17 +303,67 @@ fn edit(e: &Engine, run: &str, id: &str, f: impl FnOnce(&mut Proposal)) -> Optio
 
 /// Send one proposal, with the user's edits.
 pub async fn send(e: &Arc<Engine>, run: &str, id: &str, title: &str, body: &str) -> Result<Proposal, String> {
+    send_with(e, run, id, title, body, None).await
+}
+
+/// Post what the user wrote about a pull request, with the task's own draft if there is one. Says where it is.
+pub async fn post_review(e: &Arc<Engine>, req: ReviewPost) -> Result<String, String> {
+    if req.body.trim().is_empty() && req.comments.is_empty() {
+        return Err("Write something first.".into());
+    }
+    if req.comments.iter().any(|c| secret(e, &c.body)) {
+        return Err(SECRET.into());
+    }
+    if let (Some(run), Some(id)) = (&req.run, &req.proposal) {
+        return Ok(send_with(e, run, id, "", &req.body, Some(&req)).await?.url);
+    }
+    if secret(e, &req.body) {
+        return Err(SECRET.into());
+    }
+    let mine = format!("review {}", req.url);
+    if !e.sending.lock().unwrap().insert(mine.clone()) {
+        return Err("This is already being sent.".into());
+    }
+    let _sending = Sending(e, mine);
+    let url = pr::post(&req, Path::new(&req.workspace)).await.map_err(maybe_arrived)?;
+    let name = format!("PR #{}", req.url.split("/pull/").nth(1).unwrap_or("").split('/').next().unwrap_or(""));
+    let what = with_comments(&name, req.comments.len());
+    e.audit("post_review", &what, req.run.as_deref());
+    if let Some(run) = &req.run {
+        e.say(run, "info", format!("Posted your review to {what}."));
+    }
+    Ok(url)
+}
+
+fn with_comments(target: &str, n: usize) -> String {
+    match n {
+        0 => target.into(),
+        1 => format!("{target}, with 1 comment on the code"),
+        n => format!("{target}, with {n} comments on the code"),
+    }
+}
+
+/// After a timeout nobody knows, and sending twice is worse than looking.
+fn maybe_arrived(why: String) -> String {
+    let unsure = why.contains("in time") || why.contains("timed out");
+    if unsure { format!("{why} It may have arrived anyway, so check before you send it again.") } else { why }
+}
+
+async fn send_with(e: &Arc<Engine>, run: &str, id: &str, title: &str, body: &str, review: Option<&ReviewPost>) -> Result<Proposal, String> {
     let (_sending, r, mut p) = claim(e, run, id)?;
+    if review.is_some_and(|q| p.kind != "pr_review" || source(&r, "github").is_none_or(|s| s.url != q.url)) {
+        return Err("That review is about another pull request.".into());
+    }
     p.title = title.trim().into();
     p.body = body.trim().into();
-    if p.body.is_empty() {
+    if p.body.is_empty() && review.is_none_or(|q| q.comments.is_empty()) {
         return Err("Write something first.".into());
     }
     if is_issue(&p.kind) && p.title.is_empty() {
         return Err("Give the issue a title.".into());
     }
     if exposes_credential(e, &p) {
-        return Err("This looks like it contains a password or key. Take it out before sending.".into());
+        return Err(SECRET.into());
     }
     // Saved first, so a failure doesn't lose the user's edits.
     edit(e, run, id, |old| {
@@ -320,11 +371,10 @@ pub async fn send(e: &Arc<Engine>, run: &str, id: &str, title: &str, body: &str)
         old.body = p.body.clone();
         old.error = None;
     });
-    let sent = match deliver(e, &r, &p).await {
+    let sent = match deliver(e, &r, &p, review).await {
         Ok(sent) => sent,
         Err(why) => {
-            let unsure = why.contains("in time") || why.contains("timed out");
-            let why = if unsure { format!("{why} It may have arrived anyway, so check before you send it again.") } else { why };
+            let why = maybe_arrived(why);
             edit(e, run, id, |old| old.error = Some(why.clone()));
             return Err(why);
         }
@@ -346,7 +396,7 @@ struct Sent {
     note: String,
 }
 
-async fn deliver(e: &Engine, r: &Run, p: &Proposal) -> Result<Sent, String> {
+async fn deliver(e: &Engine, r: &Run, p: &Proposal, review: Option<&ReviewPost>) -> Result<Sent, String> {
     let from = |kind| source(r, kind).ok_or("Tota no longer knows where this goes.");
     let repo = Path::new(&r.workspace);
     let target = p.target.clone();
@@ -370,6 +420,10 @@ async fn deliver(e: &Engine, r: &Run, p: &Proposal) -> Result<Sent, String> {
         }
         "pr_review" => {
             let s = from("github")?;
+            if let Some(q) = review.filter(|q| !q.comments.is_empty()) {
+                let url = pr::post(&ReviewPost { body: p.body.clone(), ..q.clone() }, repo).await?;
+                return Ok(Sent { url, note: format!("Posted the review to {}.", with_comments(&target, q.comments.len())), target });
+            }
             api::review_pr(&s.id, &p.body, repo).await?;
             Sent { url: s.url.clone(), note: format!("Posted the review to {target}."), target }
         }
@@ -377,10 +431,15 @@ async fn deliver(e: &Engine, r: &Run, p: &Proposal) -> Result<Sent, String> {
     })
 }
 
+const SECRET: &str = "This looks like it contains a password or key. Take it out before sending.";
+
 fn exposes_credential(e: &Engine, p: &Proposal) -> bool {
+    secret(e, &format!("{}\n{}", p.title, p.body))
+}
+
+fn secret(e: &Engine, text: &str) -> bool {
     let s = e.secrets();
-    let text = format!("{}\n{}", p.title, p.body);
-    has_credential(&text) || [s.slack_token, s.linear_api_key, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
+    has_credential(text) || [s.slack_token, s.linear_api_key, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
 }
 
 pub fn dismiss(e: &Engine, run: &str, id: &str) -> Result<(), String> {

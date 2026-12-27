@@ -325,3 +325,56 @@ async fn auto_send_only_after_success() {
         assert_eq!(posted(text), 0, "{text}");
     }
 }
+
+/// Comments on lines go out in one review, with the agent's draft or without, and only once.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn comments_on_lines_are_one_review() {
+    use tota_lib::pr::{LineComment, ReviewPost};
+    use tota_lib::proposals::post_review;
+    let Some(t) = setup("line-comments") else { return };
+    if live_repo().is_some() {
+        return;
+    }
+    let dir = t.repo.join("../gh.d");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("api---method"), r#"{"html_url":"https://github.com/acme/app/pull/12#review-1"}"#).unwrap();
+    let url = "https://github.com/acme/app/pull/12".to_string();
+    let pr = Source { kind: "github".into(), id: "12".into(), label: "PR #12".into(), url: url.clone(), ..Default::default() };
+    let id = t.start_with(&tools(&[review("First look.", "nit")]), "review", from(pr)).await;
+    let p = t.done(&id).await.proposals[0].id.clone();
+    let line = |body: &str| LineComment { path: "base.txt".into(), line: 3, side: "RIGHT".into(), body: body.into() };
+    let post = |body: &str, comments: Vec<LineComment>| ReviewPost { workspace: t.repo.display().to_string(), url: url.clone(), sha: "a".repeat(40), body: body.into(), comments, ..Default::default() };
+    let with = |q: ReviewPost| ReviewPost { run: Some(id.clone()), proposal: Some(p.clone()), ..q };
+    let posts = || std::fs::read_to_string(t.repo.join("../gh.log")).unwrap().lines().filter(|l| l.starts_with('{')).map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>();
+
+    // Nothing to say, a key, or another pull request: nothing leaves.
+    let key = format!("use ghp_{}", "a1B2".repeat(9));
+    assert!(post_review(&t.engine, post(" ", vec![])).await.is_err());
+    assert!(post_review(&t.engine, post("", vec![line(&key)])).await.unwrap_err().contains("password or key"));
+    assert!(post_review(&t.engine, with(post("", vec![line(" ")]))).await.is_err());
+    let other = ReviewPost { url: "https://github.com/acme/app/pull/13".into(), ..with(post("x", vec![line("y")])) };
+    assert!(post_review(&t.engine, other).await.unwrap_err().contains("another pull request"));
+    assert!(posts().is_empty());
+
+    // GitHub says no: the draft stays.
+    std::fs::write(dir.join("refuse"), "gh: Unprocessable Entity (HTTP 422)").unwrap();
+    assert!(post_review(&t.engine, with(post("Mine.", vec![line("Why?")]))).await.unwrap_err().contains("Nothing was posted"));
+    assert_eq!(t.engine.get_run(&id).unwrap().proposals[0].state, "ready");
+    std::fs::remove_file(dir.join("refuse")).unwrap();
+
+    // Twice at once is still one review.
+    let (a, b) = tokio::join!(post_review(&t.engine, with(post("Mine.", vec![line("Why?")]))), post_review(&t.engine, with(post("Mine.", vec![line("Why?")]))));
+    assert_eq!(a.is_ok() as u8 + b.is_ok() as u8, 1);
+    let sent = posts();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1], json!({ "commit_id": "a".repeat(40), "event": "COMMENT", "body": "Mine.", "comments": [{ "path": "base.txt", "line": 3, "side": "RIGHT", "body": "Why?" }] }));
+    let r = t.engine.get_run(&id).unwrap();
+    assert_eq!((r.proposals[0].state.as_str(), r.proposals[0].url.as_str()), ("sent", "https://github.com/acme/app/pull/12#review-1"));
+    assert!(r.messages.last().unwrap().text.contains("with 1 comment on the code"));
+
+    // Without a task, and with nothing but a comment.
+    assert!(post_review(&t.engine, post("", vec![line("Nice.")])).await.unwrap().ends_with("#review-1"));
+    assert_eq!((posts().len(), posts()[2]["body"].as_str()), (3, Some("")));
+    assert!(audited(&t, "post_review"));
+}
