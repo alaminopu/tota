@@ -788,7 +788,8 @@ button.feed-title:hover { color: var(--accent-ink); }
 .setting .segmented button { white-space: nowrap; }
 .asleep { opacity: 0.6; }
 .picker-list.below { bottom: auto; top: calc(100% + 7px); transform-origin: top left; }
-.setting-control .picker-list.below { left: auto; right: 0; transform-origin: top right; }
+.setting-control .picker-list { left: auto; right: 0; transform-origin: bottom right; }
+.setting-control .picker-list.below { transform-origin: top right; }
 .setting-control:has(.picker-list, .person) { overflow: visible; }
 .person { position: relative; }
 .picker-list button:is(:hover, [aria-selected='true']) { background: var(--hover); }
