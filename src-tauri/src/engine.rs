@@ -1336,26 +1336,31 @@ impl Engine {
         }
         let repo = Path::new(&r.workspace);
         if pr.checks == "fail" && r.auto_sha.as_ref() != Some(sha) {
-            // GitHub can briefly report the checks of an older commit.
-            let Ok(Some(log)) = integrations::failed_checks(&pr.url, sha, repo).await else { return };
-            if r.auto_rounds >= MAX_FIXES {
-                self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
-                return;
-            }
-            if let Err(why) = self.check_can_run() {
-                self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
-                return;
-            }
-            let round = r.auto_rounds + 1;
-            let text = format!(
-                "The checks on the pull request failed. Find the cause, fix it, and verify the fix here. If the failure has nothing to do with this change, change nothing and say so.\n\n{}",
-                untrusted_block("the failed checks", &log)
-            );
+            let Ok(checks) = integrations::failed_checks(&pr.url, sha, repo).await else { return };
             {
+                // Held throughout, so a message from the user can't slip in between.
                 let mut live = self.live.lock().unwrap();
-                if live.contains_key(id) {
+                let Ok(now) = self.get_run(id) else { return };
+                // Reading the logs takes a while. Paused, switched off or picked up by the user meanwhile: leave it be.
+                if self.paused() || !now.autopilot || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
                     return;
                 }
+                let log = match checks {
+                    integrations::Checks::Wait => return,
+                    integrations::Checks::Moved => return self.hand_back(id, "Someone pushed another commit to the pull request, and its checks fail."),
+                    integrations::Checks::Failed(log) => log,
+                };
+                if now.auto_rounds >= MAX_FIXES {
+                    return self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
+                }
+                if let Err(why) = self.check_can_run() {
+                    return self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
+                }
+                let round = now.auto_rounds + 1;
+                let text = format!(
+                    "The checks on the pull request failed. Find the cause, fix it, and verify the fix here. If the failure has nothing to do with this change, change nothing and say so.\n\n{}",
+                    untrusted_block("the failed checks", &log)
+                );
                 self.say(id, "info", format!("The checks failed. Autopilot is fixing them, attempt {round} of {MAX_FIXES}."));
                 self.update(id, |r| {
                     r.auto_rounds = round;

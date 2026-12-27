@@ -400,15 +400,30 @@ pub async fn pr_status(url: &str, cwd: &Path) -> Result<PullRequest, String> {
     })
 }
 
+pub enum Checks {
+    /// Nothing to act on yet.
+    Wait,
+    /// Someone pushed another commit.
+    Moved,
+    /// The logs of what failed.
+    Failed(String),
+}
+
 /// Names and logs of the checks that failed on commit `sha`, or nothing if
 /// GitHub's answer is about another commit or some checks are still running.
-pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Option<String>, String> {
+pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Checks, String> {
     let raw = run("gh", &["pr", "view", url, "--json", "headRefOid,statusCheckRollup"], cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let rollup = v["statusCheckRollup"].as_array().cloned().unwrap_or_default();
     let is = |c: &Value| checks(&json!([c]));
-    if v["headRefOid"] != sha || rollup.iter().any(|c| is(c) == "pending") {
-        return Ok(None);
+    if rollup.iter().any(|c| is(c) == "pending") {
+        return Ok(Checks::Wait);
+    }
+    let head = v["headRefOid"].as_str().unwrap_or("");
+    if head != sha {
+        // Right after a push GitHub can still report the commit before it. Any other commit is someone else's.
+        let older = head.is_empty() || run("git", &["merge-base", "--is-ancestor", head, sha], cwd).await.is_ok();
+        return Ok(if older { Checks::Wait } else { Checks::Moved });
     }
     let mut out = String::new();
     for c in rollup.iter().filter(|c| is(c) == "fail").take(4) {
@@ -422,7 +437,7 @@ pub async fn failed_checks(url: &str, sha: &str, cwd: &Path) -> Result<Option<St
         out += &crate::engine::tail(&log, 6000);
         out += "\n\n";
     }
-    Ok(Some(out).filter(|o| !o.is_empty()))
+    Ok(if out.is_empty() { Checks::Wait } else { Checks::Failed(out) })
 }
 
 /// Merge a pull request, only if it still points at `sha`, in a way the repository allows.
