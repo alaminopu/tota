@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import { baseName } from '../lib/format';
 import { SlackIdentity } from './Automation';
 import Logo from './Logo';
-import { openLink, SavedInput, Setting, Toggle } from './ui';
+import { openLink, SavedInput, Setting, Toggle, radio, radioKeys } from './ui';
 
 export function ServiceSource({ tota, kind }: { tota: Tota; kind: 'slack' | 'linear' }) {
   const c = tota.config!;
@@ -147,9 +147,9 @@ export function CalendarSource({ tota }: { tota: Tota }) {
   }
   return (
     <div className="connect">
-      <div className="providers" role="radiogroup" aria-label="Your calendar">
+      <div className="providers" role="radiogroup" aria-label="Your calendar" onKeyDown={radioKeys}>
         {CALENDARS.map((c) => (
-          <button key={c.id} role="radio" aria-checked={c.id === picked} onClick={() => setPicked(c.id)}>
+          <button key={c.id} {...radio(c.id === picked)} onClick={() => setPicked(c.id)}>
             {c.id === 'other' ? <span className="logo other"><Link2 size={15} /></span> : <Logo id={c.id} name={c.name} size={28} />}
             {c.name}
           </button>
@@ -182,7 +182,7 @@ export function CalendarSource({ tota }: { tota: Tota }) {
         <div>
           <input id="calendar-link" className="field" type="password" autoComplete="off" placeholder="https://" value={link} onChange={(e) => setLink(e.target.value)} />
           {changing && (
-            <button type="button" className="btn" disabled={busy} onClick={() => setChanging(false)}>
+            <button type="button" className="btn" disabled={busy} onClick={() => { setLink(''); setChanging(false); }}>
               Cancel
             </button>
           )}
