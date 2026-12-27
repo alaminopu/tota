@@ -5,6 +5,7 @@ use crate::git;
 use crate::integrations;
 use crate::store::*;
 use crate::git::base_name;
+use crate::pi_config::pi_agent_dir;
 use crate::util::{command, real_path, home_dir, now_ms, run, today, truncate, write_atomic};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -485,7 +486,16 @@ impl Engine {
         };
         self.update(id, |r| r.messages.push(msg.clone()));
         self.emit_message(id, &msg);
-        let mut cmd = self.sandboxed(id, &dest, "code", if cfg!(windows) { "cmd" } else { "sh" }).await?;
+        let shell = if cfg!(windows) { "cmd" } else { "sh" };
+        let mut cmd = match self.sandbox(id, &dest).await? {
+            Some(profile) => {
+                let mut c = command("/usr/bin/sandbox-exec");
+                c.arg("-f").arg(profile).arg(shell);
+                c
+            }
+            None => command(shell),
+        };
+        own_group(&mut cmd);
         #[cfg(windows)]
         cmd.args(["/S", "/C"]).raw_arg(format!("\"{setup}\"")); // cmd has its own quoting rules
         #[cfg(not(windows))]
@@ -537,25 +547,20 @@ impl Engine {
         }
     }
 
-    /// Wrap a program in the macOS sandbox: writes only reach the worktree,
-    /// caches and temp folders, and stored credentials can't be read.
-    async fn sandboxed(&self, id: &str, root: &Path, mode: &str, program: &str) -> Result<Command, String> {
-        let mut cmd = if cfg!(target_os = "macos") && self.config().sandbox {
-            let git_dir = run("git", &["rev-parse", "--absolute-git-dir"], root).await.ok();
-            let common = run("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], root).await.ok();
-            let profile = sandbox_profile(&self.paths, root, mode, git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
-            let file = self.paths.worker().join(format!("{id}.sb"));
-            write_atomic(&file, &profile, true)?;
-            let mut c = Command::new("/usr/bin/sandbox-exec");
-            c.arg("-f").arg(file).arg(program);
-            c
-        } else {
-            command(program)
-        };
-        cmd.kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
-        Ok(cmd)
+    /// The macOS sandbox for shell commands: writes only reach the worktree,
+    /// caches and temp folders, and stored credentials can't be read. pi itself
+    /// runs outside it, because it needs the model keys; macOS can't nest
+    /// sandboxes, so the extension wraps each command instead.
+    async fn sandbox(&self, id: &str, root: &Path) -> Result<Option<PathBuf>, String> {
+        if !cfg!(target_os = "macos") || !self.config().sandbox {
+            return Ok(None);
+        }
+        let git_dir = run("git", &["rev-parse", "--absolute-git-dir"], root).await.ok();
+        let common = run("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], root).await.ok();
+        let profile = sandbox_profile(&self.paths, root, git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
+        let file = self.paths.worker().join(format!("{id}.sb"));
+        write_atomic(&file, &profile, true)?;
+        Ok(Some(file))
     }
 
     async fn spawn_pi(&self, r: &Run) -> Result<Child, String> {
@@ -576,6 +581,8 @@ impl Engine {
                 "planFirst": r.plan_first,
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
+                "credentials": credentials(&self.paths),
+                "sandbox": self.sandbox(&r.id, &root).await?,
             }),
             true,
         )?;
@@ -587,7 +594,8 @@ impl Engine {
         } else {
             "read,grep,find,ls,ask_user,git_read,pr_read"
         };
-        let mut cmd = self.sandboxed(&r.id, &root, &r.mode, "pi").await?;
+        let mut cmd = command("pi");
+        own_group(&mut cmd);
         cmd.args(["--mode", "rpc", "--tools", tools])
             .arg("--extension")
             .arg(&ext)
@@ -1178,6 +1186,13 @@ async fn send(stdin: &mut ChildStdin, v: Value) -> std::io::Result<()> {
     stdin.flush().await
 }
 
+/// Let `kill_tree` signal the whole worker, and stop it if we go away.
+fn own_group(cmd: &mut Command) {
+    cmd.kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+}
+
 /// Kill a worker and everything below it. pi starts shells in their own
 /// process groups, so killing only the worker's group would leave them behind.
 fn kill_tree(pid: u32) {
@@ -1316,39 +1331,55 @@ Report only real problems, most serious first, each with severity (Critical, War
     p
 }
 
-fn sandbox_profile(paths: &Paths, root: &Path, mode: &str, git_dir: Option<&str>, common: Option<&str>) -> String {
+/// Files that hold keys or tokens. Shell commands can't read them on macOS, and
+/// pi's own file tools refuse them everywhere.
+fn credentials(paths: &Paths) -> Vec<PathBuf> {
+    let home = home_dir();
+    let pi = pi_agent_dir();
+    let real = |p: PathBuf| real_path(&p).unwrap_or(p);
+    [
+        ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", ".config/git/credentials", ".config/gcloud", ".azure", ".kube",
+        ".docker/config.json", "Library/Keychains",
+    ]
+    .iter()
+    .map(|d| real(home.join(d)))
+    // models.json can hold keys too. Tota's folder has tokens, old state and transcripts.
+    .chain([real(pi.join("auth.json")), real(pi.join("models.json")), real(pi.join("sessions")), real(paths.home.clone())])
+    .collect()
+}
+
+fn sandbox_profile(paths: &Paths, root: &Path, git_dir: Option<&str>, common: Option<&str>) -> String {
     let home = home_dir();
     let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
     let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
     let mut allow: Vec<PathBuf> = ["/private/tmp", "/private/var/folders", "/dev"].map(PathBuf::from).to_vec();
-    allow.push(real(paths.home.join("sessions")));
     for d in [
-        ".pi", ".cache", ".npm", ".bun", ".pnpm-store", ".yarn", ".cargo/registry", ".cargo/git", ".rustup", ".gradle", ".m2",
+        ".cache", ".npm", ".bun", ".pnpm-store", ".yarn", ".cargo/registry", ".cargo/git", ".rustup", ".gradle", ".m2",
         ".deno", ".gem", ".local/share", ".local/state", "go/pkg", "Library/Caches", "Library/pnpm",
     ] {
         allow.push(real(home.join(d)));
     }
-    let mut deny_write = vec![real(home.join(".pi/agent/extensions")), real(home.join(".pi/agent/models.json"))];
-    if mode == "code" {
-        allow.push(root.to_path_buf());
-        if let (Some(g), Some(c)) = (git_dir, common) {
-            allow.push(real(g.into()));
-            let c = real(c.into());
-            // Enough to commit on the run's own branch, not to move others.
-            for d in ["objects", "refs/heads/tota", "logs/refs/heads/tota"] {
-                allow.push(c.join(d));
-            }
-            deny_write.push(c.join("hooks"));
-            deny_write.push(c.join("config"));
+    let mut deny_write = vec![real(home.join(".pi")), real(pi_agent_dir())];
+    if let (Some(g), Some(c)) = (git_dir, common) {
+        allow.push(real(g.into()));
+        let c = real(c.into());
+        // Enough to commit on the run's own branch, not to move others.
+        for d in ["objects", "refs/heads/tota", "logs/refs/heads/tota"] {
+            allow.push(c.join(d));
         }
+        deny_write.push(c.join("hooks"));
+        deny_write.push(c.join("config"));
     }
     let list = |v: &[PathBuf]| v.iter().map(|p| format!("(subpath {})", q(p))).collect::<Vec<_>>().join("\n  ");
-    let deny_read: Vec<PathBuf> = [".ssh", ".aws", ".gnupg", ".netrc"].iter().map(|d| real(home.join(d))).chain([paths.secrets()]).map(real).collect();
+    // Later rules win. The worktree sits inside Tota's own folder, so it comes last.
     format!(
-        "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n  {})\n(deny file-write*\n  {})\n(deny file-read* file-write*\n  {})\n",
+        "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n  {})\n(deny file-write*\n  {})\n(deny file-read* file-write*\n  {})\n\
+         (allow file-read-metadata)\n(allow file-read* file-write* (subpath {}))\n\
+         (deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))\n",
         list(&allow),
         list(&deny_write),
-        list(&deny_read),
+        list(&credentials(paths)),
+        q(root),
     )
 }
 

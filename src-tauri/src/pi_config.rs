@@ -36,7 +36,7 @@ pub struct PiTestResult {
     pub message: String,
 }
 
-fn pi_agent_dir() -> PathBuf {
+pub fn pi_agent_dir() -> PathBuf {
     std::env::var_os("PI_CODING_AGENT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".pi").join("agent"))

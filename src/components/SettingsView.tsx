@@ -263,12 +263,12 @@ function LimitsTab({ tota }: { tota: Tota }) {
         {tota.boot?.platform === 'macos' ? (
           <Setting
             title="Sandbox"
-            help="Tasks can write only to their own copy of the project, temp folders and package caches, and can’t read SSH or AWS credentials. They can still use the network. Turn off only if a build tool needs more access."
+            help="Commands can write only to the task’s copy of the project, temp folders and package caches, and can’t read your keychain, model keys or other stored credentials. They can still use the network. Turn off only if a build tool needs more access."
           >
             <Toggle on={c.sandbox} label="Sandbox" onChange={(v) => void tota.updateConfig({ sandbox: v })} />
           </Setting>
         ) : (
-          <Setting title="Sandbox" help="Only available on macOS. Here, a task’s commands run with your own permissions.">
+          <Setting title="Sandbox" help="Only available on macOS. Here, a task’s commands run with your own permissions and can read your credentials.">
             <span className="tag">Not available</span>
           </Setting>
         )}

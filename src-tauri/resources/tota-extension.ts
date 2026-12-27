@@ -5,12 +5,14 @@
  * ctx.ui.input() with a "tota:" + JSON title, and the app answers with JSON.
  *
  * The command checks below catch mistakes and make outward actions visible.
- * They are not a security boundary: the OS sandbox around the worker is.
+ * They are not a security boundary. On macOS the sandbox that every shell
+ * command runs in is: it limits writes and hides stored credentials.
  */
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createBashTool } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
 
 interface Policy {
@@ -21,6 +23,9 @@ interface Policy {
 	planFirst: boolean;
 	approveCommands: boolean;
 	maxSteps: number;
+	credentials: string[];
+	/** macOS sandbox profile for shell commands, if any. */
+	sandbox: string | null;
 }
 
 const policy: Policy = JSON.parse(fs.readFileSync(process.env.TOTA_POLICY!, "utf8"));
@@ -78,7 +83,35 @@ function resolveReal(p: string): string {
 }
 const inside = (p: string) => p === root || p.startsWith(root + path.sep);
 
-const CREDENTIALS = [".ssh", ".aws", ".gnupg", ".netrc", ".pi/agent/auth.json", ".tota/secrets.json", ".config/gh"].map((p) => path.join(home, p));
+/** Would reading `p` expose a stored credential? Searches also reach what is below `p`. */
+function exposesCredentials(p: string, search: boolean): boolean {
+	return policy.credentials.some((c) => {
+		const within = p === c || p.startsWith(c + path.sep);
+		// Worktrees live inside Tota's own folder, which is otherwise off limits.
+		if (within) return !(root.startsWith(c + path.sep) && inside(p));
+		return search && c.startsWith(p === path.sep ? p : p + path.sep);
+	});
+}
+
+/** Commands that only read, so naming a sensitive file in them is fine. */
+const READS =
+	/^(cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|sort|uniq|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
+
+/** The sensitive file a shell command may change, judging by the paths it names. */
+function sensitiveTarget(command: string): string | undefined {
+	const writesFile = />(?!\s*(\/dev\/null|&))/.test(command);
+	const steps = command.split(/[;|&\n]+/).map((s) => s.trim()).filter(Boolean);
+	if (!writesFile && steps.every((s) => READS.test(s))) return undefined;
+	for (const word of command.split(/[\s"'`;|&<>()=,{}]+/)) {
+		if (!word || word.startsWith("-")) continue;
+		const rel = path.relative(root, resolveReal(word)).split(path.sep).join("/");
+		if (rel && !rel.startsWith("..") && sensitive.some((r) => r.test(rel) || r.test(`${rel}/`))) return rel;
+	}
+	return undefined;
+}
+
+const shellQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+const SECRET_ENV = /(API_KEY|AUTH_TOKEN|OAUTH_TOKEN|ACCESS_TOKEN|GH_TOKEN|GITHUB_TOKEN|SECRET_ACCESS_KEY)$/;
 
 export default function (pi: any) {
 	let steps = 0;
@@ -126,15 +159,16 @@ export default function (pi: any) {
 			return { block: true, reason: "The user wants to approve a plan first. Investigate with read, grep, find, ls and git_read, then call submit_plan." };
 		}
 
-		if (toolName !== "bash" && typeof input.path === "string") {
-			const real = resolveReal(input.path);
+		const target = input.path ?? (toolName === "grep" || toolName === "find" ? "." : undefined);
+		if (toolName !== "bash" && typeof target === "string") {
+			const real = resolveReal(target);
 			const rel = path.relative(root, real).split(path.sep).join("/");
 			if (changes) {
 				if (!inside(real)) return { block: true, reason: `Only files inside ${root} can be changed.` };
 				if (policy.gateSensitive && sensitive.some((r) => r.test(rel))) {
 					return approve(ctx, `path:${rel}`, { kind: "path", path: rel, tool: toolName, preview: String(input.content ?? JSON.stringify(input.edits ?? input.newText ?? "", null, 2)).slice(0, 4000) });
 				}
-			} else if (CREDENTIALS.some((c) => real === c || real.startsWith(c + path.sep))) {
+			} else if (exposesCredentials(real, toolName !== "read" && toolName !== "ls")) {
 				return { block: true, reason: "Stored credentials are off limits." };
 			} else if (policy.approveCommands && !inside(real)) {
 				return { block: true, reason: "This task came from an outside message, so it can only read files in the repository." };
@@ -146,16 +180,27 @@ export default function (pi: any) {
 			const command = String(input.command ?? "");
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
 			const risk = RISKY.find(([re]) => re.test(command));
-			if (risk || policy.approveCommands) {
+			const file = policy.gateSensitive ? sensitiveTarget(command) : undefined;
+			if (risk || file || policy.approveCommands) {
 				return approve(ctx, `cmd:${command}`, {
 					kind: "command",
 					command,
-					reason: risk ? risk[1] : "This task came from an outside message, so each command needs your OK",
+					reason: risk ? risk[1] : file ? `May change a sensitive file: ${file}` : "This task came from an outside message, so each command needs your OK",
 				});
 			}
 		}
 		return undefined;
 	});
+
+	// Runs every shell command in the sandbox, and without keys from the environment.
+	const bash = createBashTool(root, {
+		spawnHook: ({ command, cwd, env }: any) => ({
+			command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
+			cwd,
+			env: Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k))),
+		}),
+	});
+	pi.registerTool({ ...bash, execute: (id: string, p: any, signal: any, onUpdate: any) => bash.execute(id, p, signal, onUpdate) });
 
 	const text = (t: string) => ({ content: [{ type: "text", text: t }], details: {} });
 

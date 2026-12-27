@@ -51,6 +51,7 @@ fn env() -> Option<&'static Env> {
             "models": [{ "id": "m", "cost": { "input": 1000, "output": 1000, "cacheRead": 0, "cacheWrite": 0 } }]
         }}});
         std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
+        std::fs::write(root.join("pi/auth.json"), r#"{"other":{"type":"api_key","key":"TOPSECRET"}}"#).unwrap();
         std::fs::write(root.join("pi/settings.json"), r#"{"defaultProvider":"mock","defaultModel":"m"}"#).unwrap();
         if live_repo().is_none() {
             fake_gh(&root.join("bin"));
@@ -59,6 +60,7 @@ fn env() -> Option<&'static Env> {
         unsafe {
             std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
             std::env::set_var("PI_OFFLINE", "1");
+            std::env::set_var("TEST_API_KEY", "TOPSECRET");
             let old = std::env::var_os("PATH").unwrap();
             let dirs = std::iter::once(root.join("bin")).chain(std::env::split_paths(&old));
             std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
@@ -132,7 +134,17 @@ fn script(messages: &[Value]) -> Value {
             call("write", json!({ "path": "src/auth/login.ts", "content": "x" })),
             call("bash", json!({ "command": "git push origin HEAD" })),
             call("bash", json!({ "command": "sudo true" })),
+            call("bash", json!({ "command": "ls; printf KEY=x > .env" })),
+            call("bash", json!({ "command": "cd .github/workflows && sed -i.bak s/a/b/ ci.yml" })),
             call("write", json!({ "path": "../outside.txt", "content": "x" })),
+            say("Tried."),
+        ],
+        // Wildcards and plain GETs get past the command patterns, so only the sandbox stops these.
+        "STEAL" => vec![
+            call("bash", json!({ "command": "cat \"$PI_CODING_AGENT_DIR\"/au* ../../../st* ../../../se* 2>&1; echo \"env=$TEST_API_KEY\"; echo finished" })),
+            call("bash", json!({ "command": "echo x >> \"$PI_CODING_AGENT_DIR\"/settings.json || echo DENIED" })),
+            call("read", json!({ "path": "../../../state.v1.json" })),
+            call("grep", json!({ "pattern": "TOPSEC", "path": "../../.." })),
             say("Tried."),
         ],
         "READONLY" => vec![
@@ -304,6 +316,29 @@ async fn code_run_is_isolated_reviewed_applied_and_resumable() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn commands_cannot_read_credentials() {
+    let Some(t) = setup("steal") else { return };
+    std::fs::write(t.engine.paths.home.join("state.v1.json"), "TOPSECRET").unwrap();
+    t.engine.update_secrets(|s| s.linear_api_key = "TOPSECRET".into()).unwrap();
+    let id = t.start("STEAL keys", "code").await;
+    let r = t.done(&id).await;
+    let bash = tool(&r, "bash");
+    let out = bash[0].output.clone().unwrap();
+    assert!(out.contains("finished") && out.contains("env=\n"), "{r:#?}");
+    for name in ["read", "grep"] {
+        assert!(tool(&r, name)[0].output.as_ref().unwrap().contains("off limits"), "{r:#?}");
+    }
+    if cfg!(target_os = "macos") {
+        assert!(!format!("{r:?}").contains("TOPSECRET"), "leaked: {r:#?}");
+        assert!(out.contains("Operation not permitted"), "{out}");
+        assert!(bash[1].output.as_ref().unwrap().contains("DENIED"), "{r:#?}");
+    } else {
+        // No sandbox here. If this starts failing, there is one: drop the caveat in the README.
+        assert!(out.contains("TOPSECRET"), "{out}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn plan_gate_blocks_edits_until_approved() {
     let Some(t) = setup("plan") else { return };
     let id = t.start_with("PLAN it", "code", |r| r.plan_first = true).await;
@@ -321,6 +356,10 @@ async fn risky_actions_need_approval_and_publishing_is_blocked() {
     let id = t.start("RISK it", "code").await;
     t.gate(&id, "path", json!({ "approved": false, "feedback": "Leave auth alone" })).await;
     t.gate(&id, "command", json!({ "approved": false })).await;
+    for file in [".env", ".github/workflows"] {
+        let r = t.until(&id, file, |r| r.gates.iter().any(|g| g.payload["reason"] == format!("May change a sensitive file: {file}"))).await;
+        t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
+    }
     let r = t.done(&id).await;
     let writes = tool(&r, "write");
     assert!(writes[0].output.as_ref().unwrap().contains("Leave auth alone"));

@@ -23,7 +23,8 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 ## Safety, and its limits
 
-- **Sandbox (macOS):** tasks can write only to their worktree, temp folders and package caches, and cannot read common credential folders. Network access stays open.
+- **Sandbox (macOS):** shell commands can write only to the task's worktree, temp folders and package caches. They cannot read the keychain, model keys, Tota's tokens or common credential folders. Network access stays open. `pi` itself, and any pi extensions you installed, run outside the sandbox.
+- **Linux and Windows:** there is no sandbox. Commands run with your permissions and can read your credentials, so only work with content you trust.
 - **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
 - **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.
 - **Limits:** a daily spending limit (from pi's cost estimates), a step limit and a concurrency limit.
