@@ -95,6 +95,13 @@ export default function App() {
     </button>
   );
 
+  // A dialog covers and silences the rest of the page, so while one is open the message goes inside it.
+  const toast = (
+    <div className={`toast ${tota.toast ? 'show' : ''} ${tota.toast?.bad ? 'bad' : ''}`} role="status">
+      {tota.toast?.text}
+    </div>
+  );
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -231,12 +238,10 @@ export default function App() {
               setRunId(id);
             }}
           />
+          {toast}
         </NewTask>
       )}
-
-      <div className={`toast ${tota.toast ? 'show' : ''} ${tota.toast?.bad ? 'bad' : ''}`} role="status">
-        {tota.toast?.text}
-      </div>
+      {!asking && toast}
     </div>
   );
 }
