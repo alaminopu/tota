@@ -586,6 +586,96 @@ async fn a_review_knows_which_commit_it_read() {
     }
 }
 
+/// On Do, failing checks on the user's own pull request are fixed on its branch, and never over someone's commit.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn own_pull_requests_are_fixed_on_their_branch() {
+    let Some(d) = desk("desk-fix").await else { return };
+    let url = |n: u32| format!("{APP}/{n}");
+    let push = |branch: &str, file: &str| {
+        sh(&d.t.repo, &format!("git checkout -q -B {branch} origin/{branch} 2>/dev/null || git checkout -q -b {branch} main; echo x > {file}; git add -A; git commit -qm {file}; git push -q origin {branch}; git checkout -q main"));
+        sh(&d.t.repo, &format!("git rev-parse {branch}"))
+    };
+    let tip = |branch: &str| sh(&d.t.repo, &format!("git --git-dir ../github.git rev-parse {branch}"));
+    sh(&d.t.repo, "git init -q --bare ../github.git && git remote set-url origin \"$(cd .. && pwd)/github.git\" && git push -q origin main");
+    let failing = |n: u32, branch: &str, head: &str| {
+        let mut p = pr(&url(n), head, "FAILURE", T1);
+        p["headRefName"] = json!(branch);
+        p["state"] = json!("OPEN");
+        p
+    };
+    let show = |all: Value, view: &Value| {
+        github(&d.t.repo, "pr-list", all);
+        github(&d.t.repo, "pr-view", view.clone());
+    };
+    let first = push("mine", "mine.txt");
+    let p = failing(41, "mine", &first);
+    show(json!([p]), &p);
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Do);
+    d.set(|c| drop(c.workspaces.insert(d.t.repo.display().to_string(), tota_lib::store::WorkspaceConfig { auto_merge: true, ..Default::default() })));
+    d.refresh().await;
+    let id = d.runs()[0].id.clone();
+    let r = d.t.until(&id, "a pushed fix", |r| r.published_sha.is_some() && r.status == Status::Done).await;
+    let fixed = r.published_sha.unwrap();
+    assert_eq!((tip("mine"), sh(&d.t.repo, &format!("git rev-parse {fixed}^"))), (fixed.clone(), first.clone()));
+    assert_eq!(sh(&d.t.repo, &format!("git show --name-only --format= {fixed}")), "auto.txt");
+    assert_eq!(sh(&d.t.repo, "git rev-parse mine"), first, "the user's own branch is theirs");
+    let asked = || std::fs::read_to_string(d.t.repo.join("../gh.log")).unwrap();
+    assert!(!asked().contains("pr create"));
+
+    // The same task watches what it pushed: no second one starts, it tries again, and it never merges.
+    d.t.done(&id).await;
+    let p = failing(41, "mine", &fixed);
+    show(json!([p]), &p);
+    d.refresh().await;
+    assert_eq!(d.runs().len(), 1);
+    d.t.engine.refresh_prs().await;
+    let r = d.t.until(&id, "a second fix", |r| r.published_sha.as_ref().is_some_and(|s| *s != fixed) && r.status == Status::Done).await;
+    assert_eq!(r.auto_rounds, 1);
+    let mut good = failing(41, "mine", r.published_sha.as_ref().unwrap());
+    good["statusCheckRollup"][0]["conclusion"] = json!("SUCCESS");
+    good["reviewDecision"] = json!("APPROVED");
+    show(json!([good]), &good);
+    d.t.done(&id).await;
+    d.t.engine.refresh_prs().await;
+    assert_eq!(d.t.engine.get_run(&id).unwrap().pr.unwrap().checks, "pass");
+    assert!(!asked().contains("pr merge"));
+
+    // More work on it, while someone else pushed or the server refuses. The reason given is the real one.
+    let more = async || {
+        d.t.done(&id).await;
+        d.t.engine.set_autopilot(&id, true).await.unwrap();
+        d.t.engine.send(&id, "MORE").unwrap();
+        d.t.until(&id, "hand back", |r| !r.autopilot).await.messages.last().unwrap().text.clone()
+    };
+    let hook = "../github.git/hooks/pre-receive";
+    sh(&d.t.repo, &format!("printf '#!/bin/sh\necho signed commits only >&2; exit 1\n' > {hook}; chmod +x {hook}"));
+    let why = more().await;
+    assert!(why.contains("signed commits only") && !why.contains("Someone pushed"), "{why}");
+    sh(&d.t.repo, &format!("rm {hook}"));
+    let theirs = push("mine", "theirs.txt");
+    let why = more().await;
+    assert!(why.contains("Someone pushed another commit"), "{why}");
+    assert_eq!(tip("mine"), theirs);
+
+    // Someone pushed while GitHub still named the older commit: nothing is overwritten.
+    let old = push("other", "a.txt");
+    let new = push("other", "b.txt");
+    let p = failing(42, "other", &old);
+    show(json!([p]), &p);
+    d.refresh().await;
+    let r = d.run(&format!("pr:{}", url(42))).await;
+    assert!(r.status == Status::Error && r.published_sha.is_none(), "{r:#?}");
+    assert_eq!(tip("other"), new);
+
+    // From a fork it can only explain.
+    let mut p = failing(43, "theirs", &old);
+    p["isCrossRepository"] = json!(true);
+    show(json!([p]), &p);
+    d.refresh().await;
+    assert_eq!(d.run(&format!("pr:{}", url(43))).await.mode, "ask");
+}
+
 /// What belongs to one project never starts work in another, and one project's settings don't hide the rest.
 #[tokio::test(flavor = "multi_thread")]
 async fn projects_keep_their_own_work() {

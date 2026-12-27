@@ -361,6 +361,27 @@ pub async fn create_worktree(
     })
 }
 
+/// The same, starting from commit `sha` at the tip of a branch on `origin`.
+/// The user's own branches stay as they are.
+pub async fn create_worktree_onto(repo: &Path, dest: &Path, branch: &str, remote: &str, sha: &str) -> Result<NewWorktree, String> {
+    // A name of its own, because another task may be fetching too.
+    let mark = format!("refs/{branch}");
+    let spec = format!("+refs/heads/{remote}:{mark}");
+    run_env("git", &["fetch", "--quiet", "--no-tags", "origin", &spec], repo, &[], 180)
+        .await
+        .map_err(|e| format!("The branch {remote} could not be fetched: {e}"))?;
+    let tip = git(repo, &["rev-parse", &mark]).await;
+    let _ = git(repo, &["update-ref", "-d", &mark]).await;
+    if tip? != sha {
+        return Err("Someone pushed another commit to the pull request meanwhile.".into());
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    git(repo, &["worktree", "add", "-b", branch, &dest.display().to_string(), sha]).await?;
+    Ok(NewWorktree { head_sha: sha.into(), base_sha: sha.into(), base_branch: remote.into(), branch: branch.into() })
+}
+
 pub async fn restore_worktree(repo: &Path, dest: &Path, branch: &str) -> Result<(), String> {
     let _ = git(repo, &["worktree", "prune"]).await;
     git(repo, &["worktree", "add", &dest.display().to_string(), branch])
