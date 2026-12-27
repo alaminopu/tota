@@ -107,8 +107,18 @@ pub async fn my_issues(e: &Engine) -> Result<Vec<Issue>, String> {
 /// Open issues in the chosen projects, for the inbox and routines.
 pub async fn issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
     let l = login(e)?;
-    let keys: Vec<String> = e.config().jira_projects().iter().filter(|k| is_key(k)).map(|k| format!("\"{k}\"")).collect();
-    let which = if keys.is_empty() { "updated >= -30d".to_string() } else { format!("project in ({})", keys.join(", ")) };
+    let cfg = e.config();
+    let (chosen, tied) = (cfg.jira_projects(), cfg.jira_tied());
+    let list = |keys: &[String]| match keys.iter().find(|k| !is_key(k)) {
+        Some(bad) => Err(format!("{bad} is not a Jira project key. It looks like ENG.")),
+        None => Ok(format!("project in ({})", keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", "))),
+    };
+    let which = match (chosen.is_empty(), tied.is_empty()) {
+        (false, _) => list(&chosen)?,
+        // Everything there is would be years of issues. Projects the user named are read in full.
+        (true, false) => format!("(updated >= -30d OR {})", list(&tied)?),
+        (true, true) => "updated >= -30d".into(),
+    };
     let all = search(&l, &format!("{which} AND statusCategory != Done ORDER BY updated DESC")).await?;
     Ok((l.site, all))
 }
@@ -117,10 +127,22 @@ fn is_key(k: &str) -> bool {
     !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Nobody works through more than a thousand open issues here.
+const MAX_PAGES: usize = 10;
+
 async fn search(l: &JiraLogin, jql: &str) -> Result<Vec<Issue>, String> {
     let fields = ["summary", "description", "priority", "status", "labels", "assignee", "creator", "updated"];
-    let v = post(l, "search/jql", json!({ "jql": jql, "maxResults": 50, "fields": fields })).await?;
-    Ok(v["issues"].as_array().ok_or("There is no Jira at that address.")?.iter().map(|i| issue(l, i)).collect())
+    let mut out = vec![];
+    let mut ask = json!({ "jql": jql, "maxResults": 100, "fields": fields });
+    for _ in 0..MAX_PAGES {
+        let v = post(l, "search/jql", ask.clone()).await?;
+        out.extend(v["issues"].as_array().ok_or("There is no Jira at that address.")?.iter().map(|i| issue(l, i)));
+        match v["nextPageToken"].as_str() {
+            Some(next) => ask["nextPageToken"] = json!(next),
+            None => break,
+        }
+    }
+    Ok(out)
 }
 
 fn issue(l: &JiraLogin, i: &Value) -> Issue {
@@ -289,13 +311,15 @@ fn from_markdown(md: &str) -> Value {
         }
         para.clear();
     };
-    let mut lines = md.lines().peekable();
-    while let Some(l) = lines.next() {
-        let t = l.trim();
+    let lines: Vec<&str> = md.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let t = lines[i].trim();
         let hashes = t.chars().take_while(|c| *c == '#').count();
         if let Some(lang) = t.strip_prefix("```") {
             flush(&mut para, &mut out);
-            let code: Vec<&str> = lines.by_ref().take_while(|l| l.trim() != "```").collect();
+            let code: Vec<&str> = lines[i + 1..].iter().copied().take_while(|l| l.trim() != "```").collect();
+            i += code.len() + 1;
             let mut block = json!({ "type": "codeBlock", "attrs": {}, "content": [] });
             if !lang.is_empty() {
                 block["attrs"]["language"] = json!(lang);
@@ -307,28 +331,55 @@ fn from_markdown(md: &str) -> Value {
         } else if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
             flush(&mut para, &mut out);
             out.push(json!({ "type": "heading", "attrs": { "level": hashes }, "content": spans(t[hashes..].trim()) }));
-        } else if let Some((kind, first)) = item(t) {
+        } else if item(t).is_some() {
             flush(&mut para, &mut out);
-            let mut items = vec![first.to_string()];
-            while let Some(next) = lines.peek().copied() {
-                match item(next.trim()) {
-                    Some((k, more)) if k == kind => items.push(more.to_string()),
-                    // A line that goes on with the item above it.
-                    None if next.starts_with(' ') && !next.trim().is_empty() => *items.last_mut().unwrap() += &format!(" {}", next.trim()),
-                    _ => break,
+            // It goes on for as long as there are items, or lines that are set in.
+            let more = |l: &str| !l.trim().starts_with("```") && (item(l.trim()).is_some() || (l.starts_with([' ', '\t']) && !l.trim().is_empty()));
+            let mut end = i + 1;
+            while end < lines.len() {
+                let next = if lines[end].trim().is_empty() { end + 1 } else { end };
+                if !lines.get(next).is_some_and(|l| more(l)) {
+                    break;
                 }
-                lines.next();
+                end = next + 1;
             }
-            let items: Vec<Value> = items.iter().map(|i| json!({ "type": "listItem", "content": [{ "type": "paragraph", "content": spans(i) }] })).collect();
-            out.push(json!({ "type": kind, "content": items }));
+            let block: Vec<&str> = lines[i..end].iter().copied().filter(|l| !l.trim().is_empty()).collect();
+            out.extend(lists(&block));
+            i = end;
+            continue;
         } else if t.is_empty() {
             flush(&mut para, &mut out);
         } else {
             para.push(t);
         }
+        i += 1;
     }
     flush(&mut para, &mut out);
     json!({ "type": "doc", "version": 1, "content": out })
+}
+
+/// Lists, with what is set in further inside the item above it.
+fn lists(lines: &[&str]) -> Vec<Value> {
+    let depth = |l: &str| l.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
+    let top = lines.first().map_or(0, |l| depth(l));
+    let mut out: Vec<Value> = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let (kind, first) = item(lines[i].trim()).unwrap_or(("bulletList", lines[i].trim()));
+        let inside = lines[i + 1..].iter().take_while(|l| item(l.trim()).is_none() || depth(l) > top + 1).count();
+        let inside = &lines[i + 1..i + 1 + inside];
+        let own = inside.iter().take_while(|l| item(l.trim()).is_none()).count();
+        let text = [&[first][..], &inside[..own].iter().map(|l| l.trim()).collect::<Vec<_>>()].concat().join(" ");
+        let mut content = vec![json!({ "type": "paragraph", "content": spans(&text) })];
+        content.extend(lists(&inside[own..]));
+        let entry = json!({ "type": "listItem", "content": content });
+        match out.last_mut().filter(|l| l["type"] == kind) {
+            Some(list) => list["content"].as_array_mut().expect("made here").push(entry),
+            None => out.push(json!({ "type": kind, "content": [entry] })),
+        }
+        i += 1 + inside.len();
+    }
+    out
 }
 
 /// The kind of list a line belongs to, and its text.
@@ -362,21 +413,30 @@ fn spans(s: &str) -> Vec<Value> {
             Some((&inner[..end], &inner[end + close.len()..]))
         };
         let found = if let Some((t, after)) = marked("`", "`") {
-            Some((json!({ "type": "text", "text": t, "marks": [{ "type": "code" }] }), after))
+            Some((vec![json!({ "type": "text", "text": t, "marks": [{ "type": "code" }] })], after))
         } else if let Some((t, after)) = marked("**", "**") {
-            Some((json!({ "type": "text", "text": t.replace('`', ""), "marks": [{ "type": "strong" }] }), after))
+            // Jira does not allow bold code, so code inside stays code.
+            let inner = spans(t).into_iter().map(|mut n| {
+                if n["type"] == "text" && n["marks"][0]["type"] != "code" {
+                    let mut marks = n["marks"].as_array().cloned().unwrap_or_default();
+                    marks.push(json!({ "type": "strong" }));
+                    n["marks"] = json!(marks);
+                }
+                n
+            });
+            Some((inner.collect(), after))
         } else if let Some((t, after)) = marked("[", "](") {
             after
                 .split_once(')')
                 .filter(|(url, _)| (url.starts_with("https://") || url.starts_with("http://")) && !t.contains('\n'))
-                .map(|(url, after)| (json!({ "type": "text", "text": t, "marks": [{ "type": "link", "attrs": { "href": url } }] }), after))
+                .map(|(url, after)| (vec![json!({ "type": "text", "text": t, "marks": [{ "type": "link", "attrs": { "href": url } }] })], after))
         } else {
             None
         };
         match found {
-            Some((node, after)) => {
+            Some((nodes, after)) => {
                 push(&mut plain, &mut out);
-                out.push(node);
+                out.extend(nodes);
                 rest = after;
             }
             None => {
@@ -409,6 +469,12 @@ mod tests {
         assert_eq!(to_markdown(&from_markdown(md)), md);
         let doc = from_markdown("");
         assert_eq!(doc["content"], json!([]));
+        let nested = "- a\n  - b\n    - c\n  - d\n- e";
+        assert_eq!(to_markdown(&from_markdown(nested)), nested);
+        assert_eq!(to_markdown(&from_markdown("1. a\n   - b\n\n2. c\n   goes on\n\ntext")), "1. a\n   - b\n2. c goes on\n\ntext");
+        assert_eq!(to_markdown(&from_markdown("**run `bun test` now** and **`x`**")), "**run **`bun test`** now** and `x`");
+        let bold = from_markdown("**run `bun test`**")["content"][0]["content"].clone();
+        assert_eq!(bold, json!([{ "type": "text", "text": "run ", "marks": [{ "type": "strong" }] }, { "type": "text", "text": "bun test", "marks": [{ "type": "code" }] }]));
         // Nothing here is a mark, and no piece of text is empty.
         for odd in ["a ** b", "`", "[x](javascript:alert(1))", "****", "2.5 is a number", "#hashtag"] {
             assert_eq!(to_markdown(&from_markdown(odd)), odd);

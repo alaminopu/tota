@@ -17,7 +17,7 @@ pub struct Config {
     pub memory: Vec<MemoryRule>,
     pub slack_channels: String,
     pub linear_team: String,
-    /// The Jira project to read and to create issues in. Empty: all of them.
+    /// The Jira projects to read and, if it is one, to create issues in. Empty: all of them.
     pub jira_project: String,
     pub github_draft_default: bool,
     pub daily_cap_usd: f64,
@@ -237,7 +237,7 @@ impl Config {
 
     /// The same for Jira projects.
     pub fn jira_project_for(&self, workspace: &str) -> String {
-        only_one(self.jira_of(|p| p == workspace)).unwrap_or_else(|| self.jira_project.trim().to_uppercase())
+        only_one(self.jira_of(|p| p == workspace)).or_else(|| only_one(keys(&self.jira_project))).unwrap_or_default()
     }
 
     fn teams_of(&self, whose: impl Fn(&str) -> bool) -> Vec<String> {
@@ -251,12 +251,18 @@ impl Config {
     /// The Linear teams to read. None means all of them, and a project's own
     /// are added to a choice.
     pub fn teams(&self) -> Vec<String> {
-        chosen(&self.linear_team, self.teams_of(|p| !p.is_empty()))
+        let general = Some(self.linear_team.trim().to_uppercase()).filter(|t| !t.is_empty());
+        chosen(general.into_iter().collect(), self.teams_of(|p| !p.is_empty()))
     }
 
     /// The same for Jira projects.
     pub fn jira_projects(&self) -> Vec<String> {
-        chosen(&self.jira_project, self.jira_of(|p| !p.is_empty()))
+        chosen(keys(&self.jira_project), self.jira_tied())
+    }
+
+    /// Jira projects that belong to one of the user's projects.
+    pub fn jira_tied(&self) -> Vec<String> {
+        self.jira_of(|p| !p.is_empty())
     }
 
     /// The Slack channels to read.
@@ -270,12 +276,16 @@ fn only_one(mut all: Vec<String>) -> Option<String> {
     all.pop().filter(|_| all.is_empty())
 }
 
-fn chosen(general: &str, own: Vec<String>) -> Vec<String> {
-    let general = general.trim().to_uppercase();
+/// `eng, shop` as `ENG` and `SHOP`.
+fn keys(list: &str) -> Vec<String> {
+    list.split([',', ' ']).filter(|k| !k.is_empty()).map(str::to_uppercase).collect()
+}
+
+fn chosen(general: Vec<String>, own: Vec<String>) -> Vec<String> {
     if general.is_empty() {
         return vec![];
     }
-    let mut all = [vec![general], own].concat();
+    let mut all = [general, own].concat();
     all.sort();
     all.dedup();
     all

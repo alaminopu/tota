@@ -122,8 +122,8 @@ export function JiraSource({ tota }: { tota: Tota }) {
             Disconnect
           </button>
         </Setting>
-        <Setting title="Project" help="Its key, such as ENG, for project inboxes, routines and new issues. Leave empty for all projects.">
-          <SavedInput aria-label="Jira project key" placeholder="ENG" value={c.jiraProject ?? ''} onSave={async (jiraProject) => void ((await tota.updateConfig({ jiraProject })) && (await tota.refreshInbox()))} />
+        <Setting title="Projects" help="Their keys, for project inboxes and routines. If it is one, new issues go there. Leave empty for all projects.">
+          <SavedInput aria-label="Jira project keys" placeholder="ENG, SHOP" value={c.jiraProject ?? ''} onSave={async (jiraProject) => void ((await tota.updateConfig({ jiraProject })) && (await tota.refreshInbox()))} />
         </Setting>
       </div>
     );
