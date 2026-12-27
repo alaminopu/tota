@@ -22,6 +22,8 @@ export interface StartRunRequest {
   prompt: string;
   cwd: string;
   mode: 'code' | 'review' | 'ask';
+  provider?: string;
+  model?: string;
 }
 
 export interface GitFileChange {

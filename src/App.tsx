@@ -84,6 +84,8 @@ export default function App() {
   const [backlot, setBacklot] = useState<BacklotSnapshot | null>(null);
   const [backlotUrl, setBacklotUrl] = useState('http://127.0.0.1:8000');
   const [backlotToken, setBacklotToken] = useState('admin-service-token');
+  const [piProvider, setPiProvider] = useState('');
+  const [piModel, setPiModel] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
   // Active session selection
@@ -215,7 +217,7 @@ export default function App() {
 
           if (ev.type === 'turn_end') {
             void refreshWorkspace(run.workspace);
-            return { ...run, status: 'done' };
+            return { ...run, status: run.status === 'error' ? 'error' : 'done' };
           }
 
           if (ev.type === 'stopped') {
@@ -337,6 +339,8 @@ export default function App() {
         prompt: `${prompt}${memoryContext}`,
         cwd,
         mode,
+        provider: piProvider.trim() || undefined,
+        model: piModel.trim() || undefined,
       });
       showToast(`Started pi (${mode}) in ${workspace?.name ?? cwd}`);
     } catch (err) {
@@ -390,6 +394,8 @@ export default function App() {
           prompt: text,
           cwd: currentRun.workspace,
           mode: currentRun.mode,
+          provider: piProvider.trim() || undefined,
+          model: piModel.trim() || undefined,
         });
         return;
       }
@@ -1457,6 +1463,30 @@ export default function App() {
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 6 }}>
                       {workspace?.remoteUrl ?? workspace?.path ?? 'None'}
                     </div>
+                  </div>
+                </div>
+
+                <div className="section-title">
+                  <span>pi Harness model override (optional)</span>
+                </div>
+                <div className="calm-card" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>Provider (e.g. anthropic, openai, google)</div>
+                    <input
+                      className="field-input mono"
+                      value={piProvider}
+                      onChange={(e) => setPiProvider(e.target.value)}
+                      placeholder="Leave blank for pi default"
+                    />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>Model (e.g. claude-sonnet-4-5, gpt-4o)</div>
+                    <input
+                      className="field-input mono"
+                      value={piModel}
+                      onChange={(e) => setPiModel(e.target.value)}
+                      placeholder="Leave blank for pi default"
+                    />
                   </div>
                 </div>
 

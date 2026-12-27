@@ -35,6 +35,8 @@ pub struct StartRunRequest {
     pub prompt: String,
     pub cwd: String,
     pub mode: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
 
 struct ActiveRun {
@@ -108,9 +110,14 @@ impl PiRpcManager {
         self.stop_run(&req.run_id).await;
 
         let mut cmd = Command::new(&bin);
-        cmd.arg("--mode")
-            .arg("rpc")
-            .current_dir(&req.cwd)
+        cmd.arg("--mode").arg("rpc");
+        if let Some(p) = req.provider.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--provider").arg(p.trim());
+        }
+        if let Some(m) = req.model.as_deref().filter(|s| !s.trim().is_empty()) {
+            cmd.arg("--model").arg(m.trim());
+        }
+        cmd.current_dir(&req.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -319,6 +326,29 @@ fn map_pi_json(run_id: &str, msg: &serde_json::Value) -> Option<HarnessEvent> {
                 .map(|s| s.to_string()),
             timestamp: now_ms(),
         }),
+        "message_end" => {
+            let m = msg.get("message")?;
+            if m.get("role").and_then(|v| v.as_str()) != Some("assistant") {
+                return None;
+            }
+            if m.get("stopReason").and_then(|v| v.as_str()) == Some("error") {
+                let provider = m.get("provider").and_then(|v| v.as_str()).unwrap_or("pi");
+                let model = m.get("model").and_then(|v| v.as_str()).unwrap_or("default");
+                let raw_err = m
+                    .get("errorMessage")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Assistant returned an error");
+                let clean = extract_clean_error(raw_err);
+                return Some(HarnessEvent {
+                    run_id: run_id.to_string(),
+                    event_type: "error".to_string(),
+                    text: Some(format!("{provider} / {model}: {clean}")),
+                    tool_name: None,
+                    timestamp: now_ms(),
+                });
+            }
+            None
+        }
         "agent_end" | "turn_end" => Some(HarnessEvent {
             run_id: run_id.to_string(),
             event_type: "turn_end".to_string(),
@@ -340,4 +370,19 @@ fn map_pi_json(run_id: &str, msg: &serde_json::Value) -> Option<HarnessEvent> {
         }
         _ => None,
     }
+}
+
+fn extract_clean_error(raw: &str) -> String {
+    // Unwrap nested Google/OpenAI/Anthropic JSON error envelopes if present
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(inner_msg) = v.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+            if let Ok(inner_v) = serde_json::from_str::<serde_json::Value>(inner_msg) {
+                if let Some(deep) = inner_v.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+                    return deep.to_string();
+                }
+            }
+            return inner_msg.to_string();
+        }
+    }
+    raw.to_string()
 }
