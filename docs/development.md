@@ -47,6 +47,8 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
 
+`TOTA_LIVE_CLAUDE=haiku cargo test --test e2e live_claude -- --ignored --nocapture` runs one small task with the Claude Code you are signed in to. It uses a little of your plan.
+
 `TOTA_LIVE_PR=https://github.com/owner/repo/pull/1 cargo test --test e2e live_pr -- --ignored --nocapture` reads a real pull request with your `gh` sign-in.
 
 ## The website

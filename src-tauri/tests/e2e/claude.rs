@@ -111,3 +111,37 @@ async fn claude_code_says_when_it_can_not_be_used() {
     assert!(r.status == Status::Error && said(&r, "guardrails"), "{r:#?}");
     assert_eq!(r.steps, 0);
 }
+
+/// Uses the Claude Code on this computer, and a little of the account it is signed in with.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn live_claude() {
+    let model = std::env::var("TOTA_LIVE_CLAUDE").expect("set TOTA_LIVE_CLAUDE to a model, such as haiku");
+    let Some(b) = setup("claude-live") else { return };
+    sh(&b.repo, "printf 'def total(prices):\\n    return sum(prices) + 1\\n' > cart.py && git add -A && git commit -qm cart");
+    let model = format!("claude-code/{model}");
+    let id = b.start_with("cart.py adds 1 to every total. Fix it, run it once with python3 to check, and submit evidence.", "code", |r| r.model = Some(model)).await;
+    for _ in 0..240 {
+        let r = b.engine.get_run(&id).unwrap();
+        if !r.active() || !r.gates.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let show = |r: &Run| {
+        eprintln!("{:?} model={:?} cost={} steps={}", r.status, r.model, r.cost_usd, r.steps);
+        for m in &r.messages {
+            eprintln!("[{} {}] {} => {}", m.role, m.tool.as_deref().unwrap_or(""), m.text, m.output.as_deref().unwrap_or(""));
+        }
+    };
+    let r = b.engine.get_run(&id).unwrap();
+    show(&r);
+    assert_eq!(r.status, Status::Review);
+    assert!(r.evidence.is_some() && b.engine.changes(&id, false).await.unwrap().diff.contains("+    return sum(prices)"));
+
+    b.engine.send(&id, "Without using tools: which file did you just change?").unwrap();
+    let before = r.messages.len();
+    let r = b.done(&id).await;
+    show(&r);
+    assert!(r.messages[before..].iter().any(|m| m.role == "assistant" && m.text.contains("cart.py")));
+}

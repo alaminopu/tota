@@ -67,7 +67,9 @@ fn env() -> Option<&'static Env> {
         std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
         std::fs::write(root.join("pi/auth.json"), r#"{"other":{"type":"api_key","key":"TOPSECRET"}}"#).unwrap();
         std::fs::write(root.join("pi/settings.json"), r#"{"defaultProvider":"mock","defaultModel":"m"}"#).unwrap();
-        claude::fake_claude(&root.join("bin"));
+        if std::env::var_os("TOTA_LIVE_CLAUDE").is_none() {
+            claude::fake_claude(&root.join("bin"));
+        }
         if live_repo().is_none() {
             fake_gh(&root.join("bin"));
         }
