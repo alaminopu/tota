@@ -152,6 +152,7 @@ export function useTota() {
         activeWorkspace: w.path,
         recentWorkspaces: withProject(c.recentWorkspaces, path, w.path),
       }));
+      if (turn !== opening.current) return;
       if (path.startsWith(`${w.path}/`) || path.startsWith(`${w.path}\\`)) say(`${baseName(path)} is part of the ${w.name} repository, so ${w.name} is open`);
       void refreshInbox();
     },
