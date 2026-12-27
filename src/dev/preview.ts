@@ -37,7 +37,7 @@ new file mode 100644
 +});
 `;
 const changes: Changes = {
-  tree: 'abc', diff, warnings: ['Touches sensitive paths: src/auth/session.ts'],
+  tree: 'abc', diff, warnings: ['Touches sensitive paths: src/cart/total.ts'],
   files: [
     { path: 'src/cart/total.ts', status: 'M', additions: 3, deletions: 1 },
     { path: 'src/cart/total.test.ts', status: 'A', additions: 4, deletions: 0 },
