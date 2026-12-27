@@ -10,6 +10,8 @@ export function timeAgo(ts: number): string {
 }
 
 export const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`);
+/** One, two and three. */
+export const listed = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 export const modeName: Record<Mode, string> = { code: 'Code', review: 'Review', ask: 'Ask' };
@@ -18,7 +20,7 @@ export const isActive = (s: Status) => s === 'queued' || s === 'running' || s ==
 /** Decisions count until they are made. A failure is only news, so it counts until it is seen. */
 export const needsYou = (r: Run) => r.status === 'waiting' || r.status === 'review' || (r.status === 'error' && !r.seen) || (!isActive(r.status) && !!waitingToSend(r));
 const waitingToSend = (r: Run) => r.proposals?.find((p) => p.state === 'ready');
-const READY: Record<string, string> = { slack_reply: 'Reply ready', linear_comment: 'Comment ready', pr_review: 'Review ready' };
+const READY: Record<string, string> = { slack_reply: 'Reply ready', linear_comment: 'Comment ready', jira_comment: 'Comment ready', pr_review: 'Review ready' };
 
 const GATES: Record<string, string> = {
   plan: 'Plan to approve',
@@ -71,5 +73,5 @@ export const canEdit = (r: Pick<Run, 'mode' | 'allowEdits' | 'worktree'>) => r.a
 export const ACTIONS: Record<string, string> = {
   plan: 'Plan', command: 'Command', sensitive_path: 'Sensitive file', step_limit: 'Step limit', question: 'Question', prompt: 'Prompt', apply: 'Applied',
   push: 'Pushed', open_pr: 'Opened PR', update_pr: 'Updated PR', merge: 'Merged PR', autopilot_fix: 'Fixing failed checks', autopilot_stopped: 'Autopilot stopped', post_review: 'Posted review', report_back: 'Posted link', slack_reply: 'Slack reply',
-  linear_issue: 'Linear issue', linear_comment: 'Linear comment', github_issue: 'GitHub issue', discard: 'Discarded', pause_all: 'Paused all', resume_all: 'Resumed',
+  linear_issue: 'Linear issue', linear_comment: 'Linear comment', jira_issue: 'Jira issue', jira_comment: 'Jira comment', github_issue: 'GitHub issue', discard: 'Discarded', pause_all: 'Paused all', resume_all: 'Resumed',
 };

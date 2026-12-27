@@ -5,11 +5,11 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
-import { CalendarSource, GithubSource, LinearSource, SlackSource } from './InboxSources';
+import { CalendarSource, GithubSource, JiraSource, LinearSource, SlackSource } from './InboxSources';
 import Logo from './Logo';
 import { Menu, openLink, Reveal, still, Toggle } from './ui';
 
-export type InboxSource = 'slack' | 'linear' | 'github' | 'calendar';
+export type InboxSource = 'slack' | 'linear' | 'jira' | 'github' | 'calendar';
 type Draft = { preset?: Preset; edit?: Integration };
 
 export default function IntegrationsView({ tota, source, onSource }: { tota: Tota; source: InboxSource | null; onSource: (s: InboxSource | null) => void }) {
@@ -103,7 +103,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
       <h2>Your day, inbox and routines</h2>
       <p className="dim">These fill your Today screen and inbox, and start routines. Slack’s connection also gives tasks its tools. The others are set up separately from the tools above.</p>
       <div className="panel">
-        {(['github', 'linear', 'slack', 'calendar'] as const).map((id) => {
+        {(['github', 'linear', 'jira', 'slack', 'calendar'] as const).map((id) => {
           const feed = id === 'calendar' ? { configured: tota.secrets.calendar, error: null } : tota.inbox?.[id];
           const open = source === id;
           return (
@@ -111,13 +111,13 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
               <button className="source-head" aria-expanded={open} onClick={() => onSource(open ? null : id)}>
                 <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
                 {id === 'calendar' ? <span className="logo calendar"><CalendarDays size={14} /></span> : <Logo id={id} name={id} size={24} />}
-                <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', github: 'GitHub', calendar: 'Calendar' }[id]}</span>
+                <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', jira: 'Jira', github: 'GitHub', calendar: 'Calendar' }[id]}</span>
                 <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>
                   {feed?.error ? 'Problem' : feed?.configured ? 'Connected' : tota.inboxLoading ? 'Checking…' : 'Not connected'}
                 </span>
               </button>
               <Reveal open={open}>
-                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : id === 'calendar' ? <CalendarSource tota={tota} /> : id === 'slack' ? <SlackSource tota={tota} /> : <LinearSource tota={tota} />}</div>
+                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : id === 'calendar' ? <CalendarSource tota={tota} /> : id === 'jira' ? <JiraSource tota={tota} /> : id === 'slack' ? <SlackSource tota={tota} /> : <LinearSource tota={tota} />}</div>
               </Reveal>
             </div>
           );

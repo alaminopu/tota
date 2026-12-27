@@ -62,7 +62,7 @@ pub struct DeskItem {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DeskError {
-    /// github | linear | slack
+    /// github | linear | jira | slack
     pub source: String,
     pub message: String,
 }
@@ -83,7 +83,7 @@ pub struct Desk {
 #[serde(rename_all = "camelCase", default)]
 struct Found {
     item: DeskItem,
-    /// What was asked: `linear`, `slack`, or a project's folder for GitHub.
+    /// What was asked: `linear`, `jira`, `slack`, or a project's folder for GitHub.
     place: String,
     /// The whole description or message.
     text: String,
@@ -327,7 +327,7 @@ fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
 /// `ENG` for ENG-103, or `Slack`.
 fn team(f: &Found) -> &str {
     match f.item.source.kind.as_str() {
-        "linear" => f.item.source.label.split('-').next().unwrap_or_default(),
+        "linear" | "jira" => f.item.source.label.split('-').next().unwrap_or_default(),
         _ => "Slack",
     }
 }
@@ -356,8 +356,8 @@ fn projects(cfg: &Config) -> Vec<String> {
 /// Look at every service again, then start what the settings allow.
 pub async fn refresh(e: &Arc<Engine>) {
     let _one = e.desk.collecting.lock().await;
-    let (mut batches, linear, slack) = tokio::join!(github(e), linear(e), slack(e));
-    batches.extend([linear, slack]);
+    let (mut batches, linear, jira, slack) = tokio::join!(github(e), linear(e), jira(e), slack(e));
+    batches.extend([linear, jira, slack]);
     let runs = e.list_runs();
     if let Err(why) = change(e, |s| s.take(batches, &runs)) {
         eprintln!("tota: {why}");
@@ -452,10 +452,18 @@ fn github_error(project: &str, raw: &str) -> String {
 
 async fn linear(e: &Engine) -> Batch {
     let result = match api::linear_connected(e) {
-        true => api::my_issues(e).await.map(|all| all.into_iter().map(from_issue).collect()),
+        true => api::my_issues(e).await.map(|all| all.into_iter().map(|i| from_issue(i, "linear")).collect()),
         false => Ok(vec![]),
     };
     Batch { source: "linear", place: "linear".into(), result }
+}
+
+async fn jira(e: &Engine) -> Batch {
+    let result = match crate::jira::connected(e) {
+        true => crate::jira::my_issues(e).await.map(|all| all.into_iter().map(|i| from_issue(i, "jira")).collect()),
+        false => Ok(vec![]),
+    };
+    Batch { source: "jira", place: "jira".into(), result }
 }
 
 async fn slack(e: &Engine) -> Batch {
@@ -509,17 +517,17 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
     }
 }
 
-fn from_issue(i: api::Issue) -> Found {
+fn from_issue(i: api::Issue, service: &str) -> Found {
     Found {
-        place: "linear".into(),
+        place: service.into(),
         item: DeskItem {
-            key: format!("issue:{}", i.id),
+            key: if service == "linear" { format!("issue:{}", i.id) } else { format!("issue:{service}:{}", i.id) },
             kind: "issue".into(),
             title: i.title,
             detail: excerpt(&i.description),
             who: i.creator,
             url: i.url.clone(),
-            source: Source { kind: "linear".into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() },
+            source: Source { kind: service.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() },
             at: iso_time(&i.updated_at),
             priority: i.priority,
             state: i.state,
@@ -807,7 +815,7 @@ fn mention_prompt(f: &Found) -> String {
 
 A great reply answers the actual question in the first sentence, backs it with what you found, and is honest about what you could not confirm. Write it as the user would to a colleague: friendly, plain, under 120 words, no headings. Name files only where that helps the reader. Promise no work and no dates for the user.
 
-Hand the reply in with propose, kind slack_reply, if available. If the message shows a real bug or a task worth tracking, also propose a linear_issue or github_issue with the cause and how to reproduce it. If no reply is needed, propose nothing and say why. Then tell the user in a few lines what you found, with file paths.
+Hand the reply in with propose, kind slack_reply, if available. If the message shows a real bug or a task worth tracking, also propose a linear_issue, jira_issue or github_issue with the cause and how to reproduce it. If no reply is needed, propose nothing and say why. Then tell the user in a few lines what you found, with file paths.
 
 {ALONE}
 
@@ -818,18 +826,20 @@ Hand the reply in with propose, kind slack_reply, if available. If the message s
 
 fn issue_prompt(f: &Found, act: bool) -> String {
     let id = one_line(&f.item.source.label);
+    let (service, comment) = if f.item.source.kind == "jira" { ("Jira", "jira_comment") } else { ("Linear", "linear_comment") };
     let how = if act {
         "Find the cause or the right place in the code first. Then make the smallest change that fully resolves the issue, in the style of the code around it, with a test that fails without it where the project has tests. Run the checks that matter.
 
-A great result is one a reviewer can merge without questions: it does what the issue asks and nothing else, is proven to work, and says what you assumed. If the issue is too unclear to resolve, or belongs in another repository, change nothing, say what is missing, and use propose with kind linear_comment, if available, to ask for it."
+A great result is one a reviewer can merge without questions: it does what the issue asks and nothing else, is proven to work, and says what you assumed. If the issue is too unclear to resolve, or belongs in another repository, change nothing, say what is missing, and use propose with kind COMMENT, if available, to ask for it."
     } else {
         "Find the cause or the right place in the code first, then hand in a plan with submit_plan before you change anything.
 
-A great plan can be approved in a minute: what is wrong or missing and why, the files you will change and how, how you will prove it works, and any choice the user should make. Be specific to this code and keep it under 25 lines. If the issue is too unclear, or belongs in another repository, let the plan say what is missing and use propose with kind linear_comment, if available, to ask for it.
+A great plan can be approved in a minute: what is wrong or missing and why, the files you will change and how, how you will prove it works, and any choice the user should make. Be specific to this code and keep it under 25 lines. If the issue is too unclear, or belongs in another repository, let the plan say what is missing and use propose with kind COMMENT, if available, to ask for it.
 
 Once approved, make the smallest change that fully resolves the issue, with a test where the project has tests."
     };
-    format!("Resolve Linear issue {id}, which is assigned to the user.\n\n{how}\n\n{}", quoted(&format!("Linear issue {id}"), &[&f.item.title, &f.text]))
+    let how = how.replace("COMMENT", comment);
+    format!("Resolve {service} issue {id}, which is assigned to the user.\n\n{how}\n\n{}", quoted(&format!("{service} issue {id}"), &[&f.item.title, &f.text]))
 }
 
 fn own_pr_prompt(f: &Found, log: Option<&str>) -> String {

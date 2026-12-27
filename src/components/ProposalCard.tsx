@@ -8,7 +8,7 @@ import { plural } from '../lib/format';
 import Logo from './Logo';
 import { openLink } from './ui';
 
-const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', github_issue: 'github', pr_review: 'github' };
+const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', jira_issue: 'jira', jira_comment: 'jira', github_issue: 'github', pr_review: 'github' };
 
 /** Something the task wrote for you to send. You can change every word first. */
 export default function ProposalCard({ run, proposal: p, tota, children, comments = 0, onPost }: { run: Run; proposal: Proposal; tota: Tota; children?: React.ReactNode; /** Comments on the code that go along. */ comments?: number; onPost?: (body: string) => Promise<boolean> }) {

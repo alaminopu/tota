@@ -3,7 +3,7 @@ import { Check, ExternalLink, Inbox, RefreshCw, Undo2 } from 'lucide-react';
 import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { plural, timeAgo } from '../lib/format';
+import { listed, plural, timeAgo } from '../lib/format';
 import { dismissItems, findTask, inboxOf, restoreItem, type Item } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
@@ -11,8 +11,8 @@ import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
-const NAMES: Record<InboxSource, string> = { linear: 'Linear', github: 'GitHub', slack: 'Slack' };
-const GIVES: Record<InboxSource, string> = { linear: 'open issues', github: 'pull requests', slack: 'channel messages' };
+const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', github: 'GitHub', slack: 'Slack' };
+const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', github: 'pull requests', slack: 'channel messages' };
 const SOURCES = Object.keys(NAMES) as InboxSource[];
 const PAGE = 20;
 
@@ -135,7 +135,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
 
           {missing.length > 0 && (
             <div className="connect-more">
-              <span>Also bring in {missing.map((s) => GIVES[s]).join(' and ')}</span>
+              <span>Also bring in {listed(missing.map((s) => GIVES[s]))}</span>
               {missing.map((s) => (
                 <ConnectButton key={s} source={s} onClick={() => onSettings(s)} />
               ))}

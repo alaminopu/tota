@@ -64,7 +64,10 @@ function describe(t: Trigger): string {
     case 'slack':
       return `When a message in ${t.channel || '#?'}${t.keyword ? ` contains "${t.keyword}"` : ' arrives'}`;
     case 'linear':
-      return t.label ? `When a Linear issue is labelled ${t.label}` : 'When a Linear issue opens';
+    case 'jira': {
+      const name = t.kind === 'jira' ? 'Jira' : 'Linear';
+      return t.label ? `When a ${name} issue is labelled ${t.label}` : `When a ${name} issue opens`;
+    }
     case 'github':
       return 'When a pull request opens';
     default:
@@ -175,7 +178,7 @@ function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
-  const missing = t.kind !== 'schedule' && inbox && !inbox[t.kind].configured && { linear: 'Linear', github: 'GitHub', slack: 'Slack' }[t.kind];
+  const missing = t.kind !== 'schedule' && inbox && !inbox[t.kind].configured && { linear: 'Linear', jira: 'Jira', github: 'GitHub', slack: 'Slack' }[t.kind];
   const trig = (change: Partial<Trigger>) => setR({ ...r, trigger: { ...t, ...change } });
   return (
     <form
@@ -209,6 +212,7 @@ function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine
             <option value="schedule">A schedule</option>
             <option value="github">A new pull request</option>
             <option value="linear">A Linear issue</option>
+            <option value="jira">A Jira issue</option>
             <option value="slack">A Slack message</option>
           </select>
         </label>
@@ -246,7 +250,7 @@ function Form({ initial, inbox, projects, onCancel, onSave }: { initial: Routine
             </label>
           </>
         )}
-        {t.kind === 'linear' && (
+        {(t.kind === 'linear' || t.kind === 'jira') && (
           <label>
             With label (optional)
             <input className="field" placeholder="auto-fix" value={t.label} onChange={(e) => trig({ label: e.target.value })} />
