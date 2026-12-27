@@ -1,6 +1,7 @@
 [package]
 name = "tota"
 version = "0.2.0"
+license = "MIT"
 description = "Tota — Calm autonomous engineering desktop app backed by pi"
 edition = "2024"
 rust-version = "1.89"

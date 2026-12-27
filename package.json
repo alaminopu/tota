@@ -1,6 +1,7 @@
 {
   "name": "tota",
   "version": "0.2.0",
+  "license": "MIT",
   "description": "Tota — Calm autonomous engineering desktop app (Tauri v2 + pi)",
   "type": "module",
   "scripts": {
