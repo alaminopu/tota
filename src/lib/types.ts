@@ -47,6 +47,8 @@ export interface Run {
   id: string;
   title: string;
   mode: Mode;
+  /** An Ask task that may make changes. */
+  canEdit?: boolean;
   workspace: string;
   status: Status;
   createdAt: number;
@@ -245,6 +247,8 @@ export interface StartRequest {
   mode: Mode;
   workspace: string;
   planFirst?: boolean;
+  /** Lets an Ask task make changes, in its own copy like a Code task. */
+  canEdit?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
 }

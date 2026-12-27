@@ -98,7 +98,10 @@ async fn start_run(e: Eng<'_>, req: StartRequest) -> Res<Run> {
 }
 
 #[tauri::command]
-async fn send_message(e: Eng<'_>, id: String, text: String) -> Res<()> {
+async fn send_message(e: Eng<'_>, id: String, text: String, allow_edits: Option<bool>, include_uncommitted: Option<bool>) -> Res<()> {
+    if allow_edits == Some(true) {
+        e.allow_edits(&id, include_uncommitted == Some(true)).await?;
+    }
     e.send(&id, &text)
 }
 

@@ -51,6 +51,8 @@ pub struct StartRequest {
     pub model: Option<String>,
     pub plan_first: bool,
     pub include_uncommitted: bool,
+    /// Lets an Ask task make changes, in its own copy like a Code task.
+    pub can_edit: bool,
     pub source: Option<Source>,
     #[serde(skip)]
     pub untrusted: bool,
@@ -317,12 +319,9 @@ impl Engine {
         if !ws.exists {
             return Err(format!("Folder not found: {}", req.workspace));
         }
-        if req.mode == "code" && !ws.has_commits {
-            return Err(if ws.is_git {
-                "Coding tasks branch from your latest commit, and this repository has none yet. Make a first commit, then try again.".into()
-            } else {
-                "Coding tasks need a git repository so your files stay safe. Run `git init` and commit, or use Ask instead.".into()
-            });
+        let can_edit = req.mode == "ask" && req.can_edit;
+        if req.mode == "code" || can_edit {
+            can_branch(&ws)?;
         }
         let title = Some(req.title.trim())
             .filter(|t| !t.is_empty())
@@ -332,6 +331,7 @@ impl Engine {
         let mut r = Run {
             title: title.chars().take(90).collect(),
             mode: req.mode,
+            can_edit,
             workspace: ws.path,
             status: Status::Queued,
             created_at: now,
@@ -380,6 +380,26 @@ impl Engine {
         if cap > 0.0 && self.spent_today() >= cap {
             return Err(format!("Today's ${cap:.2} spending limit is used up. Raise it in Settings → Limits."));
         }
+        Ok(())
+    }
+
+    /// Let a finished Ask task make changes from its next message on. It gets its
+    /// own copy of the project, like a Code task.
+    pub async fn allow_edits(self: &Arc<Self>, id: &str, include_uncommitted: bool) -> Result<(), String> {
+        let _held = self.reserve(id)?;
+        let r = self.get_run(id)?;
+        if r.edits() {
+            return Ok(());
+        }
+        if r.mode != "ask" {
+            return Err("Reviews are read-only. Start a new task to make changes.".into());
+        }
+        self.check_can_run()?;
+        can_branch(&git::inspect(&r.workspace).await)?;
+        self.update(id, |r| {
+            r.can_edit = true;
+            r.include_uncommitted = include_uncommitted;
+        });
         Ok(())
     }
 
@@ -533,7 +553,7 @@ impl Engine {
     /// Make sure the run has a place to work.
     async fn prepare(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<Option<End>, String> {
         let r = self.get_run(id)?;
-        if r.mode != "code" {
+        if !r.edits() {
             return Ok(None);
         }
         let repo = PathBuf::from(&r.workspace);
@@ -656,7 +676,7 @@ impl Engine {
         }
         let git_dir = run("git", &["rev-parse", "--absolute-git-dir"], root).await.ok();
         let common = run("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], root).await.ok();
-        let profile = sandbox_profile(&self.paths, root, r.mode == "code", git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
+        let profile = sandbox_profile(&self.paths, root, r.edits(), git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
         let file = self.paths.worker().join(format!("{}.sb", r.id));
         write_atomic(&file, &profile, true)?;
         Ok(Some(file))
@@ -677,7 +697,7 @@ impl Engine {
         save(
             &policy,
             &json!({
-                "mode": r.mode,
+                "mode": if r.edits() { "code" } else { r.mode.as_str() },
                 "root": root,
                 "sensitive": cfg.sensitive_paths,
                 "gateSensitive": cfg.plan_gate_sensitive,
@@ -694,7 +714,7 @@ impl Engine {
         let sessions = self.paths.home.join("sessions");
         std::fs::create_dir_all(&sessions).map_err(|e| e.to_string())?;
 
-        let tools = if r.mode == "code" {
+        let tools = if r.edits() {
             "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,submit_plan,submit_evidence"
         } else {
             "read,grep,find,ls,ask_user,git_read,pr_read"
@@ -817,7 +837,7 @@ impl Engine {
                             Flow::Continue => {}
                             Flow::Reply(reply) => send(&mut stdin, reply).await,
                             Flow::Integration(call, request) => {
-                                let (mcp, bridge, writes) = (self.mcp.clone(), bridge.clone(), r.mode == "code");
+                                let (mcp, bridge, writes) = (self.mcp.clone(), bridge.clone(), r.edits());
                                 let key = call.clone();
                                 let task = tokio::spawn(async move {
                                     let answer = mcp.request(&request, writes).await;
@@ -1520,6 +1540,17 @@ pub fn clean_error(raw: &str) -> String {
     text
 }
 
+/// Changes are made on a branch, so there has to be a commit to start from.
+fn can_branch(ws: &git::Workspace) -> Result<(), String> {
+    if ws.has_commits {
+        Ok(())
+    } else if ws.is_git {
+        Err("Tasks that make changes branch from your latest commit, and this repository has none yet. Make a first commit, then try again.".into())
+    } else {
+        Err("Tasks that make changes need a git repository so your files stay safe. Run `git init` and commit, or use Ask as read-only instead.".into())
+    }
+}
+
 fn system_prompt(r: &Run, cfg: &Config, services: &[String]) -> String {
     let mut p = String::from("You are working inside Tota, a desktop app where a developer hands you tasks and reviews the result.\n");
     match r.mode.as_str() {
@@ -1534,6 +1565,12 @@ You don't need to commit. When finished, call submit_evidence once, then give a 
         "review" => {
             p += "This is a read-only code review. Use git_read and pr_read to see the changes, and read the surrounding code before judging. \
 Report only real problems, most serious first, each with severity (Critical, Warning or Nit), file:line, what goes wrong, and a fix. If it is sound, say so.\n";
+        }
+        _ if r.edits() => {
+            p += "Answer the user's question directly, citing file paths. Change files only when the user asks for a change. \
+You are in a dedicated git worktree on your own branch, so edits here are safe. It is a separate copy: files you read earlier in this conversation may have been in the user's own folder, so read them again here before editing. \
+Do not push, open pull requests or merge: the user does that from Tota after reviewing. You don't need to commit. \
+If you changed files, verify your work, then call submit_evidence once and give a short summary.\n";
         }
         _ => p += "This is a read-only investigation. Answer the question directly, citing file paths.\n",
     }

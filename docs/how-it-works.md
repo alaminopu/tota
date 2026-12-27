@@ -9,4 +9,4 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 You can run tasks in several projects at once; the sidebar lists your projects and what is waiting in each.
 
-**Review** and **Ask** tasks are read-only. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
+**Review** tasks are read-only. **Ask** tasks are too, unless you switch one to "Can make changes", when you start it or in a later reply. It then works in its own copy, and you review the result like any other change. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.

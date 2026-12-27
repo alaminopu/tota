@@ -454,6 +454,43 @@ async fn ask_mode_cannot_write() {
     assert!(tool(&r, "git_read")[0].output.as_ref().unwrap().contains("+changed"));
 }
 
+/// Ask may change files once the user allows it, but only ever in its own copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_can_be_allowed_to_edit() {
+    let Some(t) = setup("ask-edit") else { return };
+    std::fs::write(t.repo.join("base.txt"), "mine\n").unwrap();
+
+    // From the start.
+    let r = t.done(&t.start_with("BUILD it", "ask", |r| r.can_edit = true).await).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert!(!t.repo.join("hello.txt").exists());
+    assert!(Path::new(r.worktree.as_ref().unwrap()).join("hello.txt").exists());
+
+    // Partway through: read-only until allowed, then in a copy of its own.
+    let id = t.start("READONLY", "ask").await;
+    let r = t.done(&id).await;
+    assert!(r.worktree.is_none() && !r.can_edit);
+    t.engine.send(&id, "MORE still read-only").unwrap();
+    t.done(&id).await;
+    assert!(!t.repo.join("more.txt").exists());
+    t.engine.allow_edits(&id, true).await.unwrap();
+    t.engine.send(&id, "BUILD now").unwrap();
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    let copy = PathBuf::from(r.worktree.as_ref().unwrap());
+    assert!(copy.join("hello.txt").exists() && !t.repo.join("hello.txt").exists());
+    assert_eq!(tool(&r, "bash")[0].output.as_ref().unwrap().lines().next(), Some("hello"), "shell runs in the copy");
+    assert_eq!(std::fs::read_to_string(copy.join("base.txt")).unwrap().trim(), "mine");
+
+    // Only Ask can be switched.
+    let review = t.start("READONLY", "review").await;
+    t.done(&review).await;
+    assert!(t.engine.allow_edits(&review, false).await.unwrap_err().contains("read-only"));
+    let e = t.engine.start(StartRequest { prompt: "x".into(), mode: "review".into(), can_edit: true, workspace: t.repo.display().to_string(), ..Default::default() }).await.unwrap();
+    assert!(!e.can_edit, "a review never gets to edit");
+    t.done(&e.id).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn questions_reach_the_user() {
     let Some(t) = setup("question") else { return };

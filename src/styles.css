@@ -450,6 +450,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .new-task-box .shelf { margin: 10px 14px 14px; }
 .new-task-box .composer textarea { min-height: 84px; }
 .composer-bar { display: flex; align-items: center; gap: 16px; }
+.access { font-size: 13px; color: var(--ink-3); }
 .composer-note { font-size: 13px; color: var(--ink-3); }
 .segmented { position: relative; display: flex; padding: 2px; border-radius: 8px; background: var(--hover); }
 .segmented::before { content: ''; position: absolute; left: 0; top: 2px; bottom: 2px; width: var(--w, 0); border-radius: 6px; background: var(--thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); transform: translateX(var(--x, 0)); transition: transform 0.26s var(--ease), width 0.26s var(--ease); }

@@ -203,6 +203,9 @@ pub struct Run {
     pub session_file: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// An Ask task that may make changes. Always false for other tasks.
+    #[serde(default)]
+    pub can_edit: bool,
     #[serde(default)]
     pub plan_first: bool,
     #[serde(default)]
@@ -252,6 +255,11 @@ pub struct Run {
 }
 
 impl Run {
+    /// Works in its own copy of the project and may change it.
+    pub fn edits(&self) -> bool {
+        self.mode == "code" || self.can_edit
+    }
+
     pub fn active(&self) -> bool {
         matches!(self.status, Status::Queued | Status::Running | Status::Waiting)
     }

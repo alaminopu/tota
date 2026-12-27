@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, Folder, GitBranch } from 'lucide-react';
+import { ArrowUp, ChevronDown, Folder, GitBranch, Lock, Pencil } from 'lucide-react';
 import type { Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -16,10 +16,12 @@ const HINTS: Record<Mode, string> = {
 export function useDrafts() {
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [options, setOptions] = useState({ mode: 'code' as Mode, planFirst: false, withLocal: false });
+  /** Boxes where Ask may make changes, by task id or `new`. Read-only again after each send. */
+  const [edits, setEdits] = useState<Record<string, boolean>>({});
   /** Drafts being sent, by task id or `new`. */
   const [sending, setSending] = useState<Record<string, boolean>>({});
   const locks = useRef(new Set<string>());
-  return { texts, setTexts, options, setOptions, sending, setSending, locks: locks.current };
+  return { texts, setTexts, options, setOptions, edits, setEdits, sending, setSending, locks: locks.current };
 }
 
 /** The bar at the bottom: starts a task, or replies to the open one. */
@@ -45,7 +47,13 @@ export default function Composer({
   const projects = tota.config?.recentWorkspaces ?? [];
   const closed = run?.outcome === 'discarded';
   const modes = useMarker<HTMLDivElement>();
-  const branch = run ? run.branch : ws?.isGit && ws.branch;
+  // Ask is read-only until you say otherwise. An open Ask task can be switched once it has finished.
+  const canSwitch = run ? run.mode === 'ask' && !run.canEdit && !isActive(run.status) : mode === 'ask';
+  const editing = canSwitch && !!drafts.edits[key];
+  /** Sending this makes a new copy of the project. */
+  const copies = editing || (!run && mode === 'code');
+  const canAddLocal = copies && !!ws?.changedFiles && (!run || run.workspace === ws.path);
+  const branch = run && (!editing || run.workspace !== ws?.path) ? (run.branch ?? run.baseBranch) : ws?.isGit && ws.branch;
 
   useEffect(() => {
     const el = inputRef.current;
@@ -61,7 +69,7 @@ export default function Composer({
     drafts.setSending((s) => ({ ...s, [key]: true }));
     const ok = await tota.attempt(async () => {
       if (run) {
-        await api.send(run.id, prompt);
+        await api.send(run.id, prompt, editing ? { allowEdits: true, includeUncommitted: canAddLocal && withLocal } : undefined);
         return;
       }
       const started = await api.start({
@@ -69,11 +77,15 @@ export default function Composer({
         mode,
         workspace: ws!.path,
         planFirst: mode === 'code' && planFirst,
-        includeUncommitted: mode === 'code' && withLocal && ws!.changedFiles > 0,
+        canEdit: editing,
+        includeUncommitted: canAddLocal && withLocal,
       });
       onStarted(started.id);
     });
-    if (ok) setText('');
+    if (ok) {
+      setText('');
+      drafts.setEdits((e) => ({ ...e, [key]: false }));
+    }
     drafts.locks.delete(key);
     drafts.setSending((s) => ({ ...s, [key]: false }));
   };
@@ -115,9 +127,25 @@ export default function Composer({
                   Plan first
                 </label>
               ) : (
-                <span className="composer-note">Read-only</span>
+                mode === 'review' && <span className="composer-note">Read-only</span>
               )}
             </>
+          )}
+          {canSwitch && (
+            <span className="shelf-item access" title="Changes are made in a separate copy, and you review them before they reach your files">
+              {editing ? <Pencil size={12} /> : <Lock size={12} />}
+              {editing ? 'Can make changes' : 'Read-only'}
+              <ChevronDown size={11} />
+              <select
+                aria-label="What this task may do"
+                value={editing ? 'edit' : 'read'}
+                disabled={busy}
+                onChange={(e) => drafts.setEdits((d) => ({ ...d, [key]: e.target.value === 'edit' }))}
+              >
+                <option value="read">Read-only</option>
+                <option value="edit">Can make changes</option>
+              </select>
+            </span>
           )}
           <button className="send" aria-label="Send" disabled={!text.trim() || busy || !ws?.exists} onClick={() => void submit()}>
             <ArrowUp size={16} strokeWidth={2.4} />
@@ -144,10 +172,10 @@ export default function Composer({
         {branch && (
           <span className="shelf-item">
             <GitBranch size={12} />
-            <span className="shelf-text">{!run && mode === 'code' ? `new branch from ${branch}` : branch}</span>
+            <span className="shelf-text">{copies ? `new branch from ${branch}` : branch}</span>
           </span>
         )}
-        {!run && mode === 'code' && !!ws?.changedFiles && (
+        {canAddLocal && (
           <label className="check" title="Otherwise the task starts from your last commit">
             <input type="checkbox" checked={withLocal} onChange={(e) => choose({ withLocal: e.target.checked })} />
             Include {plural(ws.changedFiles, 'uncommitted file')}
