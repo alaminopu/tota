@@ -152,7 +152,8 @@ async fn merge_requests_work_like_pull_requests() {
     e.save_config(c).unwrap();
     desk::refresh(e).await;
     let d = desk::current(e);
-    let seen: Vec<_> = d.items.iter().map(|i| (i.kind.as_str(), i.source.kind.as_str(), i.source.label.as_str(), i.comments, i.url.as_str())).collect();
+    // The fake Linear is shared with tests that run at the same time.
+    let seen: Vec<_> = d.items.iter().filter(|i| i.source.kind == "gitlab").map(|i| (i.kind.as_str(), i.source.kind.as_str(), i.source.label.as_str(), i.comments, i.url.as_str())).collect();
     assert_eq!(seen.len(), 2, "{d:#?}");
     assert!(seen.contains(&("review", "gitlab", "MR !5", 0, url)) && seen.contains(&("pr", "gitlab", "MR !9", 1, "https://gitlab.com/acme/web/shop/-/merge_requests/9")), "{seen:?}");
     let feed = integrations::inbox(e, &ws).await.gitlab;
