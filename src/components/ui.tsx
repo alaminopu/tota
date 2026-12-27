@@ -121,13 +121,27 @@ export function Setting({
 export function SavedInput({
   value,
   onSave,
+  long,
   ...rest
-}: { value: string; onSave: (v: string) => void } & Omit<
+}: { value: string; onSave: (v: string) => void; /** Several lines. */ long?: boolean } & Omit<
   React.InputHTMLAttributes<HTMLInputElement>,
   'value' | 'onChange' | 'onBlur'
 >) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
+  if (long) {
+    return (
+      <textarea
+        aria-label={rest['aria-label']}
+        placeholder={rest.placeholder}
+        className={`field ${rest.className ?? ''}`}
+        rows={3}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => draft !== value && onSave(draft)}
+      />
+    );
+  }
   return (
     <input
       {...rest}

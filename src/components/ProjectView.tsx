@@ -98,7 +98,7 @@ export default function ProjectView({
           {tab === 'inbox' && (ws ? <InboxView tota={tota} onPr={onPr} onStarted={onOpen} onSettings={onConnect} /> : <div className="line dim">Loading…</div>)}
           {tab === 'tasks' && <Tasks runs={work.runs} onOpen={onOpen} />}
           {tab === 'routines' && <RoutinesView tota={tota} project={path} onShowToday={() => onTab('overview')} />}
-          {tab === 'settings' && (ws ? <ProjectSettings tota={tota} ws={ws} onAutomation={onAutomation} onRemove={onRemove} /> : <div className="line dim">Loading…</div>)}
+          {tab === 'settings' && (ws ? <ProjectSettings tota={tota} ws={ws} onOpen={onOpen} onAutomation={onAutomation} onRemove={onRemove} /> : <div className="line dim">Loading…</div>)}
         </>
       )}
     </section>

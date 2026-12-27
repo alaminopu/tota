@@ -4,6 +4,7 @@
 
 mod day;
 mod desk;
+mod howto;
 mod proposals;
 
 use serde_json::{Value, json};

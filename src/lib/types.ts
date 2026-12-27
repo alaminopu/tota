@@ -231,6 +231,18 @@ export interface Workspace {
 export type WorkLevels = Pick<DeskConfig, 'reviews' | 'mentions' | 'ownPrs' | 'issues'>;
 
 /** A project's own settings. */
+/** How a project runs, as found out by a task or written by you. */
+export interface HowTo {
+  setup: string;
+  check: string;
+  run: string;
+  url: string;
+  notes: string;
+  at: number;
+  /** The task that found it out. None once you edited it. */
+  runId?: string | null;
+}
+
 export interface ProjectConfig {
   setupCommand: string;
   autoMerge?: boolean;
@@ -368,6 +380,8 @@ export interface Boot {
   runs: Run[];
   paused: boolean;
   spentToday: number;
+  /** By project folder. */
+  howto: Record<string, HowTo>;
   secrets: { slack: boolean; linear: boolean; calendar: boolean };
   platform: string;
   home: string;

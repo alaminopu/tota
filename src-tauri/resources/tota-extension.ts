@@ -9,8 +9,9 @@
  * file access the agent makes runs inside it, with limited writes and without
  * stored credentials. Only pi itself is outside, because it needs model keys.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-coding-agent";
@@ -33,6 +34,8 @@ interface Policy {
 	integrations: string[];
 	/** This is a code review, which ends with a report. */
 	review: boolean;
+	/** It may write down how this project runs, for later tasks. */
+	notes: boolean;
 	/** What this task may prepare for the user to send, and where each goes. */
 	proposals: { kind: string; target: string }[];
 	/** macOS sandbox profile for shell commands, if any. */
@@ -49,19 +52,31 @@ const PUBLISHING: [RegExp, string][] = [
 	[/\bgh\s+(pr\s+(create|merge|close|comment|review|edit)|release|repo\s+(delete|edit)|workflow\s+run)\b/, "Tota handles GitHub writes after the user approves."],
 ];
 
+const SENDS = "Sends data to another server";
 const RISKY: [RegExp, string][] = [
 	[/\bsudo\b/, "Runs with administrator rights"],
 	[/\brm\s+(-\w*[rR]\w*|--recursive)/, "Deletes files recursively"],
 	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|branch\s+-D|config|remote)\b/, "Rewrites git state"],
 	[/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry)\s+(publish|push)\b/, "Publishes a package"],
 	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, "Runs a script from the internet"],
-	[/\b(curl|wget)\b.*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--?d(ata\S*)?\b|\s-F\b|\s-T\b|--upload)/i, "Sends data to another server"],
+	[/\b(curl|wget)\b.*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--?d(ata\S*)?\b|\s-F\b|\s-T\b|--upload)/i, SENDS],
 	[/\bgh\s+api\b/, "Calls the GitHub API"],
 	[/\bpi\s+(auth|mcp|install|remove|uninstall|update|config)\b/, "Uses or changes pi's own sign-ins and settings"],
 	[/\b(docker|podman|kubectl|helm|terraform|pulumi|aws|gcloud|az|fly|vercel|netlify|ssh|scp|rsync)\b/, "Reaches containers, cloud or other machines"],
 	[/\b(launchctl|crontab|osascript|systemctl)\b/, "Changes or automates this computer"],
 	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, "Reads stored credentials"],
 ];
+
+/** Trying out an app that runs on this computer. Anything that could lead elsewhere counts as elsewhere. */
+function staysHere(command: string): boolean {
+	const requests = command.split(/[;|&\n]+/).filter((s) => /\b(curl|wget)\b/i.test(s));
+	return requests.length > 0 && requests.every((s) => {
+		const words = s.trim().split(/\s+/).map((w) => w.replace(/^["']|["']$/g, ""));
+		const here = words.filter((w) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?][^@]*)?$/i.test(w));
+		const elsewhere = /^(--proxy|--preproxy|--socks|--resolve|--connect-to|--config|--location|--url|--next|-\w*[xKL])|^[A-Za-z][\w+.-]*:\/\/|^[\w-]+(\.[\w-]+)+(?=$|[:/])|^[$`(]/;
+		return here.length > 0 && words.every((w) => here.includes(w) || !elsewhere.test(w));
+	});
+}
 
 function globToRegex(glob: string): RegExp {
 	const g = glob.trim().replace(/^\.\//, "").replace(/\/$/, "");
@@ -154,7 +169,7 @@ export default function (pi: any) {
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
 		const { toolName, input } = event;
-		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "propose"].includes(toolName)) return undefined;
+		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "propose", "save_project_notes"].includes(toolName)) return undefined;
 
 		steps++;
 		if (steps > limit) {
@@ -168,7 +183,10 @@ export default function (pi: any) {
 			policy.autopilot = false;
 		}
 
-		const changes = toolName === "bash" || toolName === "write" || toolName === "edit";
+		// Reading its output or stopping it runs nothing.
+		if (toolName === "serve" && input.op !== "start") return undefined;
+		const shell = toolName === "bash" || toolName === "serve";
+		const changes = shell || toolName === "write" || toolName === "edit";
 		if (changes && policy.mode !== "code") return { block: true, reason: "This is a read-only task." };
 		// Paths are checked against `root`, so tools working anywhere else must not run.
 		if (ctx.cwd && resolveReal(ctx.cwd) !== root) return { block: true, reason: "This task is not running in its own folder. Start a new task." };
@@ -177,7 +195,7 @@ export default function (pi: any) {
 		}
 
 		const target = input.path ?? (["grep", "find", "ls"].includes(toolName) ? "." : undefined);
-		if (toolName !== "bash" && typeof target === "string") {
+		if (!shell && typeof target === "string") {
 			const real = resolveReal(target);
 			const rel = path.relative(root, real).split(path.sep).join("/");
 			if (changes && (rel === ".git" || rel.startsWith(".git/"))) return { block: true, reason: "Git's own files are off limits." };
@@ -199,11 +217,11 @@ export default function (pi: any) {
 			return undefined;
 		}
 
-		if (toolName === "bash") {
+		if (shell) {
 			shellUsed = true;
 			const command = String(input.command ?? "");
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
-			const risk = RISKY.find(([re]) => re.test(command));
+			const risk = RISKY.find(([re, why]) => re.test(command) && !(why === SENDS && staysHere(command)));
 			if (risk && policy.autopilot) return { block: true, reason: `Not allowed while nobody is watching: ${risk[1].toLowerCase()}. Find another way, or leave it out and say so.` };
 			const file = policy.gateSensitive && !policy.autopilot ? sensitiveTarget(command) : undefined;
 			if (risk || file || policy.approveCommands) {
@@ -249,6 +267,9 @@ export default function (pi: any) {
 		use(createWriteTool(root));
 		use(createEditTool(root));
 	}
+
+	const servers = new Map<string, Server>();
+	process.on("exit", () => servers.forEach(halt));
 
 	const text = (t: string) => ({ content: [{ type: "text", text: t }], details: {} });
 
@@ -445,6 +466,70 @@ export default function (pi: any) {
 
 	if (policy.mode === "code") {
 		pi.registerTool({
+			name: "serve",
+			label: "Run the app",
+			description:
+				"Run a server or app that keeps going, such as a dev server, while you try it. 'start' waits until it answers on its port, 'logs' shows its latest output, 'stop' ends it. The usual port may be taken by the user's own copy, so prefer the free one in $PORT. Everything is stopped when you finish.",
+			parameters: Type.Object({
+				op: Type.Union(["start", "logs", "stop"].map((v) => Type.Literal(v))),
+				command: Type.Optional(Type.String({ description: "For start, e.g. npm run dev -- --port $PORT" })),
+				port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535, description: "The port it listens on, if the command can't use $PORT" })),
+				name: Type.Optional(Type.String({ description: "To tell several apart. Default: app" })),
+			}),
+			async execute(_id: string, p: any, signal: any) {
+				const name = p.name?.trim() || "app";
+				const known = servers.get(name);
+				if (p.op !== "start") {
+					if (!known) return text(`Nothing called ${name} was started.`);
+					if (p.op === "stop") {
+						halt(known);
+						servers.delete(name);
+					}
+					return text(`${p.op === "stop" ? "Stopped" : (known.ended ?? `Running on port ${known.port}`)}.\n${known.log.trim() || "(no output)"}`);
+				}
+				if (!p.command?.trim()) throw new Error("start needs a command.");
+				if (known) {
+					halt(known);
+					servers.delete(name);
+					// It gives its port back a moment later.
+					for (let i = 0; i < 40 && !known.ended; i++) await new Promise((r) => setTimeout(r, 50));
+				}
+				const port = p.port ?? (await freePort());
+				if (p.port && (await answers(port))) throw new Error(`Port ${port} is already in use, probably by the user's own copy. Leave it alone and use $PORT instead.`);
+				const s = serve(p.command, port);
+				servers.set(name, s);
+				const until = Date.now() + SERVE_WAIT;
+				while (!s.ended && !signal?.aborted && Date.now() < until) {
+					if (await answers(port)) return text(`Running. It answers at http://localhost:${port}\n${s.log.trim()}`);
+					await new Promise((r) => setTimeout(r, 250));
+				}
+				if (signal?.aborted) {
+					halt(s);
+					throw new Error("Stopped.");
+				}
+				if (s.ended) servers.delete(name);
+				throw new Error(`${s.ended ?? `Still running, but nothing answers on port ${port} yet. Check the logs, or whether it uses another port`}.\n${s.log.trim() || "(no output)"}`);
+			},
+		});
+
+		if (policy.notes) {
+			const line = (description: string) => Type.Optional(Type.String({ description }));
+			pi.registerTool({
+				name: "save_project_notes",
+				label: "Save project notes",
+				description: "Write down how this project is installed, checked and run, for later tasks. Only commands you ran here that worked. What you leave out stays as it was. Never include passwords or keys.",
+				parameters: Type.Object({
+					setup: line("Installs what a fresh copy needs"),
+					check: line("Runs the tests or build"),
+					run: line("Starts the app, using $PORT if it can"),
+					url: line("Where the running app answers, if not just its port"),
+					notes: line("What else a newcomer trips over, in a few lines"),
+				}),
+				execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "howto", p),
+			});
+		}
+
+		pi.registerTool({
 			name: "submit_plan",
 			label: "Submit plan",
 			description: "Send a short implementation plan to the user for approval before changing anything.",
@@ -488,6 +573,80 @@ function imageType(head: Buffer): string | null {
 	if (at("\xff\xd8\xff")) return "image/jpeg";
 	if (at("GIF8")) return "image/gif";
 	return at("RIFF") && at("WEBP", 8) ? "image/webp" : null;
+}
+
+interface Server {
+	child: ChildProcess;
+	port: number;
+	log: string;
+	ended?: string;
+}
+const SERVE_WAIT = 90_000;
+
+/** Start something that keeps running, inside the sandbox when there is one. */
+function serve(command: string, port: number): Server {
+	const env = { ...withoutSecrets(process.env), PORT: String(port) } as NodeJS.ProcessEnv;
+	const stdio: ["ignore", "pipe", "pipe"] = ["ignore", "pipe", "pipe"];
+	// Not detached, so that it also ends with the task when pi is killed.
+	const child = policy.sandbox
+		? spawn("/usr/bin/sandbox-exec", ["-f", policy.sandbox, "/bin/bash", "-c", command], { cwd: root, env, stdio })
+		: spawn(command, { cwd: root, env, stdio, shell: process.platform === "win32" || "/bin/bash" });
+	const s: Server = { child, port, log: "" };
+	const add = (d: Buffer) => void (s.log = (s.log + d.toString()).slice(-8000));
+	child.stdout!.on("data", add);
+	child.stderr!.on("data", add);
+	child.on("error", (e) => (s.ended = `It could not be started: ${e.message}`));
+	child.on("exit", (code, signal) => (s.ended = `It ended with ${signal ?? `code ${code}`}`));
+	return s;
+}
+
+/** End a server with everything it started. */
+function halt(s: Server) {
+	const pid = s.child.pid;
+	if (!pid || s.ended) return;
+	try {
+		if (process.platform === "win32") {
+			execFileSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+			return;
+		}
+		const table = execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" }).trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number));
+		const tree = [pid];
+		for (const p of tree) for (const [child, parent] of table) if (parent === p) tree.push(child);
+		for (const p of tree) {
+			try {
+				process.kill(p, "SIGKILL");
+			} catch {}
+		}
+	} catch {
+		s.child.kill("SIGKILL");
+	}
+}
+
+function freePort(): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const s = net.createServer();
+		s.on("error", reject);
+		s.listen(0, "127.0.0.1", () => {
+			const { port } = s.address() as net.AddressInfo;
+			s.close(() => resolve(port));
+		});
+	});
+}
+
+/** Whether something listens there. Dev servers use either kind of address. */
+async function answers(port: number): Promise<boolean> {
+	const at = (host: string) =>
+		new Promise<boolean>((resolve) => {
+			const c = net.connect({ port, host });
+			const done = (ok: boolean) => {
+				c.destroy();
+				resolve(ok);
+			};
+			c.setTimeout(1000, () => done(false));
+			c.on("connect", () => done(true));
+			c.on("error", () => done(false));
+		});
+	return (await Promise.all(["127.0.0.1", "::1"].map(at))).some(Boolean);
 }
 
 interface RunOptions {

@@ -103,6 +103,7 @@ pub struct Engine {
     pub slack_names: Mutex<HashMap<String, String>>,
     pub(crate) desk: crate::desk::State,
     pub calendar: crate::day::Calendar,
+    pub(crate) howto: crate::howto::Notes,
 }
 
 enum Owner {
@@ -161,6 +162,7 @@ impl Engine {
             slack_names: Default::default(),
             desk: crate::desk::State::load(&paths),
             calendar: Default::default(),
+            howto: crate::howto::Notes::load(&paths.howto()),
             emit,
             paths,
         })
@@ -817,6 +819,7 @@ impl Engine {
                 "workspace": r.workspace,
                 "integrations": services,
                 "review": r.mode == "review",
+                "notes": crate::howto::may_write(r),
                 "proposals": offers.iter().map(|o| json!({ "kind": o.kind, "target": o.target })).collect::<Vec<_>>(),
             }),
             true,
@@ -825,13 +828,16 @@ impl Engine {
         std::fs::create_dir_all(&sessions).map_err(|e| e.to_string())?;
 
         let tools = if r.edits() {
-            "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,submit_plan,submit_evidence"
+            "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,serve,submit_plan,submit_evidence"
         } else {
             "read,grep,find,ls,ask_user,git_read,pr_read"
         };
         let mut tools = tools.to_string();
         if r.mode == "review" {
             tools += ",submit_review";
+        }
+        if crate::howto::may_write(r) {
+            tools += ",save_project_notes";
         }
         if !offers.is_empty() {
             tools += ",propose";
@@ -847,7 +853,7 @@ impl Engine {
             .arg("--session-dir")
             .arg(&sessions)
             .arg("--append-system-prompt")
-            .arg(system_prompt(r, &cfg, &services, offers));
+            .arg(system_prompt(r, &cfg, &services, offers) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace)));
         if let Some(f) = r.session_file.as_deref().filter(|f| Path::new(f).exists()) {
             cmd.arg("--session").arg(f);
         }
@@ -1056,6 +1062,11 @@ impl Engine {
         }
         self.pids.lock().unwrap().remove(id);
         // pi can exit by itself and still leave a command it started running.
+        // SAFETY: plain syscall on the group this worker was started in.
+        #[cfg(unix)]
+        if pid > 1 {
+            unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        }
         #[cfg(windows)]
         crate::job::kill(pid);
         end
@@ -1681,9 +1692,13 @@ impl Worker<'_> {
         let title = v["title"].as_str().unwrap_or("");
         let gate = match title.strip_prefix("tota:").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
             Some(p) if p["kind"] == "mcp" => return Flow::Integration(id, p),
-            Some(p) if p["kind"] == "propose" || p["kind"] == "review" => {
+            Some(p) if ["propose", "review", "howto"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
-                let answer = if p["kind"] == "review" { proposals::report(e, self.id, &p["args"]) } else { proposals::propose(e, self.id, &self.offers, &p["args"]) };
+                let answer = match p["kind"].as_str() {
+                    Some("review") => proposals::report(e, self.id, &p["args"]),
+                    Some("howto") => proposals::reply(crate::howto::learn(e, self.id, &p["args"])),
+                    _ => proposals::propose(e, self.id, &self.offers, &p["args"]),
+                };
                 return Flow::Reply(json!({ "type": "extension_ui_response", "id": id, "value": answer.to_string() }));
             }
             Some(p) => Gate { id, kind: p["kind"].as_str().unwrap_or("question").into(), payload: p },
@@ -1817,6 +1832,11 @@ fn describe_args(tool: &str, args: &Value) -> String {
     let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
     let text = match tool {
         "bash" => s("command"),
+        "serve" => match args["op"].as_str() {
+            Some("start") | None => s("command"),
+            Some(op) => op.into(),
+        },
+        "save_project_notes" => ["setup", "check", "run", "url", "notes"].map(s).into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"),
         "grep" | "find" => format!("{} {}", s("pattern"), s("path")),
         "git_read" => format!("{} {} {}", s("op"), s("ref"), s("path")),
         "pr_read" => format!("#{} {}", args["number"], s("part")),

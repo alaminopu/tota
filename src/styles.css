@@ -577,6 +577,10 @@ button.feed-title:hover { color: var(--accent-ink); }
 .setting-help .gate-code { margin-top: 8px; }
 .setting-control { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; max-width: 55%; overflow-wrap: anywhere; }
 .setting-control .field { width: 280px; }
+/* Commands are read more than they are typed, so they get the room. */
+.how-to .setting:has(.field) .setting-text { flex: 0 1 220px; }
+.how-to .setting:has(.field) .setting-control { flex: 1; max-width: none; }
+.how-to .setting-control .field { width: 100%; max-width: 520px; resize: vertical; }
 .setting-control .field[type='number'] { width: 84px; text-align: right; }
 .inline-form { display: flex; gap: 8px; }
 .inline-form .field { width: 200px; }
@@ -831,8 +835,13 @@ button.feed-title:hover { color: var(--accent-ink); }
 .project-branch { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-3); font-size: 12.5px; }
 .tab-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; margin-bottom: 18px; color: var(--ink-2); }
 .tab-note { margin-bottom: 14px; color: var(--ink-2); }
-.panel-note { padding: 0 0 14px; color: var(--ink-3); font-size: 12.5px; }
+.panel-note { padding: 0 16px 14px; color: var(--ink-3); font-size: 12.5px; }
 .form-field { display: grid; justify-items: start; gap: 5px; }
 :is(.setting-control, .form-field) .picker-button { height: var(--control); padding: 0 10px; border: 1px solid var(--line-2); background: var(--sheet); color: var(--ink); font-size: 13px; }
 :is(.setting-control, .form-field) .picker-button:hover { border-color: var(--ink-3); }
 .form-field { font-size: 12.5px; font-weight: 550; color: var(--ink-2); }
+
+@media (max-width: 900px) {
+  .how-to .setting:has(.field) { flex-direction: column; align-items: stretch; gap: 8px; }
+  .how-to .setting:has(.field) .setting-text { flex: none; }
+}

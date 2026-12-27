@@ -107,7 +107,7 @@ pub fn report(e: &Engine, run: &str, args: &Value) -> Value {
     }))
 }
 
-fn reply(r: Result<String, String>) -> Value {
+pub(crate) fn reply(r: Result<String, String>) -> Value {
     match r {
         Ok(text) => json!({ "ok": true, "text": text }),
         Err(text) => json!({ "ok": false, "text": text }),
@@ -437,7 +437,7 @@ fn exposes_credential(e: &Engine, p: &Proposal) -> bool {
     secret(e, &format!("{}\n{}", p.title, p.body))
 }
 
-fn secret(e: &Engine, text: &str) -> bool {
+pub(crate) fn secret(e: &Engine, text: &str) -> bool {
     let s = e.secrets();
     has_credential(text) || [s.slack_token, s.linear_api_key, s.calendar_url].iter().any(|k| !k.is_empty() && text.contains(k))
 }

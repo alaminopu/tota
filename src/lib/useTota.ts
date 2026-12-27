@@ -5,7 +5,7 @@ import { api, errorText } from './api';
 import { withProject } from './projects';
 import { createSaver } from './saver';
 import { baseName, isActive, needsYou } from './format';
-import type { Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
+import type { HowTo, Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
 /** App state. The Rust engine is the source of truth; this mirrors its events. */
 export function useTota() {
@@ -21,6 +21,7 @@ export function useTota() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [paused, setPausedState] = useState(false);
   const [spentToday, setSpentToday] = useState(0);
+  const [howto, setHowto] = useState<Record<string, HowTo>>({});
   const [secrets, setSecrets] = useState({ slack: false, linear: false, calendar: false });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [pi, setPi] = useState<PiConfig | null>(null);
@@ -94,6 +95,7 @@ export function useTota() {
       ),
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
       listen<Desk>('tota:desk', ({ payload }) => setDesk(payload)),
+      listen<Record<string, HowTo>>('tota:howto', ({ payload }) => setHowto(payload)),
       listen<Integration[]>('tota:integrations', ({ payload }) => setIntegrations(payload)),
     ];
     // Subscribe first so nothing is missed between loading and listening.
@@ -108,6 +110,7 @@ export function useTota() {
         setPausedState(b.paused);
         setSpentToday(b.spentToday);
         setSecrets(b.secrets);
+        setHowto(b.howto);
         wsPath.current = b.config.activeWorkspace;
         void refreshPi();
         void api.desk().then((d) => alive && setDesk((now) => now ?? d));
@@ -200,7 +203,7 @@ export function useTota() {
   );
 
   return {
-    boot, fatal, config, runs, routines, paused, spentToday, secrets, workspace, pi, inbox, inboxLoading, integrations, desk, toast,
+    boot, fatal, config, runs, routines, paused, spentToday, secrets, howto, workspace, pi, inbox, inboxLoading, integrations, desk, toast,
     say, attempt, latest: () => latest.current, updateConfig, openWorkspace, removeProject, setPaused, setSecrets, refreshWorkspace, refreshInbox, refreshPi,
   };
 }
