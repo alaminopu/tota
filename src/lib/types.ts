@@ -199,6 +199,7 @@ export interface PiConfig {
   /** pi's suggested model for each provider that is ready. */
   recommended: Record<string, string>;
   kinds: Record<string, 'api_key' | 'oauth'>;
+  outdated: boolean;
 }
 
 export interface Integration {

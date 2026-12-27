@@ -1,6 +1,8 @@
 pub mod engine;
 pub mod git;
 pub mod integrations;
+#[cfg(windows)]
+mod job;
 pub mod mcp;
 pub mod pi_config;
 pub mod routines;
@@ -236,7 +238,7 @@ async fn save_pi_api_key(provider: String, api_key: String) -> Res<()> {
 
 #[tauri::command]
 async fn test_pi_connection(provider: String, model: String) -> Res<pi_config::PiTestResult> {
-    let cwd = std::env::temp_dir().display().to_string();
+    let cwd = pi_config::pi_agent_dir().display().to_string();
     let model = match model.trim() {
         "" => pi_config::automatic_model().await.ok_or("No model is ready yet. Sign in or add an API key first.")?,
         m => format!("{provider}/{m}"),

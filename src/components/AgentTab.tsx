@@ -7,7 +7,7 @@ import { openLink, Setting } from './ui';
 
 const NAMES: Record<string, string> = {
   anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', openrouter: 'OpenRouter', groq: 'Groq', xai: 'xAI', mistral: 'Mistral',
-  deepseek: 'DeepSeek', 'openai-codex': 'ChatGPT plan', 'github-copilot': 'GitHub Copilot plan',
+  deepseek: 'DeepSeek', 'openai-codex': 'ChatGPT plan', 'github-copilot': 'GitHub Copilot plan', 'google-ai-ultra': 'Google AI Ultra plan',
 };
 const KEYED = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'xai', 'mistral', 'deepseek'];
 const PLANS = [
@@ -38,15 +38,20 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   }, []);
 
   if (!pi) return <p className="dim">Checking your pi installation…</p>;
-  if (!pi.binaryPath) {
+  if (!pi.binaryPath || pi.outdated) {
     return (
       <div className="panel">
         <Setting
-          title="Install pi"
+          title={pi.outdated ? 'Update pi' : 'Install pi'}
           help={
             <>
-              Tota runs tasks with pi, an open source coding agent. Run this in a terminal, then check again:
-              <pre className="gate-code">npm install -g @mariozechner/pi-coding-agent</pre>
+              {pi.outdated
+                ? `pi ${pi.version} is no longer updated: the project moved to a new package. Your keys and settings are kept.`
+                : 'Tota runs tasks with pi, an open source coding agent.'}{' '}
+              Run this in a terminal, then check again:
+              <pre className="gate-code">
+                {pi.outdated && 'npm uninstall -g @mariozechner/pi-coding-agent\n'}npm install -g @earendil-works/pi-coding-agent
+              </pre>
             </>
           }
         >
@@ -59,11 +64,13 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   }
 
   const models = pi.models.filter((m) => m.provider === provider);
-  const providers = [...new Set([...Object.keys(pi.recommended), ...pi.configuredProviders, ...KEYED, provider])].filter(Boolean);
-  const isPlan = PLANS.some((p) => p.id === provider);
+  const providers = [...new Set([...Object.keys(pi.recommended), ...pi.models.map((m) => m.provider), ...pi.configuredProviders, ...KEYED, provider])].filter(Boolean);
+  const isPlan = provider === 'google-ai-ultra' || PLANS.some((p) => p.id === provider);
   const signedIn = (id: string) => pi.kinds[id] === 'oauth';
   const hasKey = pi.kinds[provider] === 'api_key' || (models.length > 0 && !signedIn(provider));
   const best = pi.recommended[provider];
+  // Providers added by a pi package come without a recommendation, so the user picks.
+  const mustPick = !best && models.length > 0;
 
   const save = async (next = { provider, model, key: key.trim() }) => {
     setBusy(true);
@@ -141,6 +148,31 @@ export default function AgentTab({ tota }: { tota: Tota }) {
           </Setting>
         ))}
         <Setting
+          title="Google AI Ultra"
+          help={
+            signedIn('google-ai-ultra') ? (
+              'Google asks you to sign in again every 7 days, and may review what you send on this plan.'
+            ) : (
+              <>
+                Google only allows this sign-in from pi itself. Run <code>pi auth login google-ai-ultra</code> in a terminal, then check again.
+              </>
+            )
+          }
+        >
+          {signedIn('google-ai-ultra') ? (
+            <>
+              <span className="plus">{pi.defaultProvider === 'google-ai-ultra' ? 'In use' : 'Signed in'}</span>
+              <button className="btn" onClick={() => forget('google-ai-ultra')}>
+                Sign out
+              </button>
+            </>
+          ) : (
+            <button className="btn" onClick={() => void tota.attempt(tota.refreshPi)}>
+              Check again
+            </button>
+          )}
+        </Setting>
+        <Setting
           title="Claude"
           help={
             <>
@@ -173,7 +205,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             {providers.map((p) => (
               <option key={p} value={p}>
                 {label(p)}
-                {pi.recommended[p] ? '' : ' (not set up)'}
+                {pi.recommended[p] || pi.models.some((m) => m.provider === p) ? '' : ' (not set up)'}
               </option>
             ))}
           </select>
@@ -186,9 +218,9 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             <input className="field" type="password" aria-label="API key" autoComplete="off" placeholder={hasKey ? '••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
           </Setting>
         )}
-        <Setting title="Model" help={model ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
+        <Setting title="Model" help={model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
           <select className="field" aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="">{best ? `Automatic (${best})` : 'Automatic'}</option>
+            <option value="">{best ? `Automatic (${best})` : mustPick ? 'Choose a model' : 'Automatic'}</option>
             {model && !models.some((m) => m.model === model) && <option value={model}>{model}</option>}
             {models.map((m) => (
               <option key={m.model} value={m.model}>
@@ -199,7 +231,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         </Setting>
         <Setting title="Thinking" help="More thinking is slower and costs more.">
           <select className="field" aria-label="Thinking" value={thinking} onChange={(e) => setThinking(e.target.value)}>
-            {['off', 'minimal', 'low', 'medium', 'high', 'xhigh'].map((t) => (
+            {['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((t) => (
               <option key={t}>{t}</option>
             ))}
           </select>
@@ -209,7 +241,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             {test && (test.ok ? <Check size={14} /> : <X size={14} />)}
             {test?.message ?? `pi ${pi.version}`}
           </span>
-          <button className="btn primary" disabled={busy || !!signing || !provider || (isPlan && !signedIn(provider))} onClick={() => void save()}>
+          <button className="btn primary" disabled={busy || !!signing || !provider || (mustPick && !model) || (isPlan && !signedIn(provider))} onClick={() => void save()}>
             {busy ? 'Testing…' : 'Save and test'}
           </button>
         </div>

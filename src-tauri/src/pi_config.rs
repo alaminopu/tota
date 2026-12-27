@@ -30,6 +30,8 @@ pub struct PiConfig {
     pub recommended: BTreeMap<String, String>,
     /// How each saved provider signs in: `api_key` or `oauth`.
     pub kinds: BTreeMap<String, String>,
+    /// Installed from the package pi no longer updates.
+    pub outdated: bool,
     pub settings_path: String,
     pub auth_path: String,
 }
@@ -100,7 +102,7 @@ pub async fn get_pi_config() -> PiConfig {
 
     let mut models = vec![];
     if binary_path.is_some()
-        && let Ok(out) = command("pi").arg("--list-models").stdin(Stdio::null()).output().await
+        && let Ok(out) = command("pi").arg("--list-models").args(crate::util::PI_ISOLATED).current_dir(home_dir()).stdin(Stdio::null()).output().await
             && out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines().skip(1) {
@@ -124,6 +126,7 @@ pub async fn get_pi_config() -> PiConfig {
     PiConfig {
         recommended: info.recommended,
         kinds: info.kinds,
+        outdated: crate::util::pi_outdated().await,
         binary_path,
         version,
         default_provider,
@@ -300,7 +303,7 @@ pub async fn test_pi_connection(
     };
 
     let mut cmd = command("pi");
-    cmd.args(["--mode", "rpc", "--no-session", "--no-tools"]);
+    cmd.args(["--mode", "rpc", "--no-session", "--no-tools"]).args(crate::util::PI_ISOLATED);
     if let Some(p) = provider.filter(|s| !s.trim().is_empty()) {
         cmd.arg("--provider").arg(p.trim());
     }

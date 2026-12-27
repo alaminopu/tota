@@ -123,7 +123,7 @@ mockIPC(
           [1.84, 3.1, 0.6, 0, 0, 4.42, 2.2, 7.9, 1.1, 0.4, 0, 0, 2.7, 3.3, 5.2, 0.9, 1.6, 0, 0, 2.1].map((usd, i) => [new Date(Date.now() - i * 864e5).toLocaleDateString('sv'), usd]),
         ), spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
       case 'get_pi_config':
-        return { binaryPath: '/usr/local/bin/pi', version: '0.73.1', defaultProvider: 'anthropic', defaultModel: '', recommended: fresh ? {} : { anthropic: 'claude-sonnet', 'openai-codex': 'gpt-codex' }, kinds: fresh ? {} : { anthropic: 'api_key', 'openai-codex': 'oauth' }, defaultThinkingLevel: 'medium', configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
+        return { binaryPath: '/usr/local/bin/pi', version: '1.12.0', defaultProvider: 'anthropic', defaultModel: '', recommended: fresh ? {} : { anthropic: 'claude-sonnet', 'openai-codex': 'gpt-codex' }, kinds: fresh ? {} : { anthropic: 'api_key', 'openai-codex': 'oauth' }, defaultThinkingLevel: 'medium', outdated: new URLSearchParams(location.search).has('oldpi'), configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
       case 'fetch_inbox':
         return {
           slack: { configured: false, account: '', items: [] },

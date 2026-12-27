@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@mariozechner/pi-coding-agent";
+import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 interface Policy {
@@ -51,9 +51,10 @@ const RISKY: [RegExp, string][] = [
 	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, "Runs a script from the internet"],
 	[/\b(curl|wget)\b.*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--?d(ata\S*)?\b|\s-F\b|\s-T\b|--upload)/i, "Sends data to another server"],
 	[/\bgh\s+api\b/, "Calls the GitHub API"],
+	[/\bpi\s+(auth|mcp|install|remove|uninstall|update|config)\b/, "Uses or changes pi's own sign-ins and settings"],
 	[/\b(docker|podman|kubectl|helm|terraform|pulumi|aws|gcloud|az|fly|vercel|netlify|ssh|scp|rsync)\b/, "Reaches containers, cloud or other machines"],
 	[/\b(launchctl|crontab|osascript|systemctl)\b/, "Changes or automates this computer"],
-	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|secrets\.json|\bsecurity\s+find-/, "Reads stored credentials"],
+	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, "Reads stored credentials"],
 ];
 
 function globToRegex(glob: string): RegExp {

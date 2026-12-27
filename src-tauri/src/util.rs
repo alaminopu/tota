@@ -106,20 +106,47 @@ pub fn command(bin: &str) -> Command {
     Command::new(bin)
 }
 
+/// The script npm installed for `pi`, with links resolved.
+fn pi_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return pi_script();
+    #[cfg(not(windows))]
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("pi")).find(|p| p.is_file()).and_then(|p| real_path(&p).ok())
+}
+
 /// The folder with pi's own modules, when it was installed with npm.
 pub fn pi_dist() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let script = pi_script();
-    #[cfg(not(windows))]
-    let script = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("pi")).find(|p| p.is_file()).and_then(|p| real_path(&p).ok());
-    script?.parent().filter(|d| d.join("index.js").is_file()).map(Path::to_path_buf)
+    pi_path()?.ancestors().find(|d| d.ends_with("dist") && d.join("index.js").is_file()).map(Path::to_path_buf)
+}
+
+/// Settings, extensions and MCP servers found in a folder would run outside the
+/// sandbox and the approvals, and an agent can write them itself. Every pi that
+/// Tota starts gets these.
+pub const PI_ISOLATED: [&str; 2] = ["--no-approve", "--no-mcp"];
+
+/// pi moved to a new npm package at version 1. Older ones get no updates and
+/// don't know the options above. The version is read from pi's files when they
+/// can be found, which is much faster than asking pi.
+pub async fn pi_outdated() -> bool {
+    let from_file = || {
+        let file = pi_path()?.ancestors().map(|d| d.join("package.json")).find(|f| f.is_file())?;
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        v["name"].as_str().filter(|n| n.ends_with("/pi-coding-agent"))?;
+        v["version"].as_str().map(str::to_string)
+    };
+    let version = match from_file() {
+        Some(v) => v,
+        None => run("pi", &["--version"], &home_dir()).await.unwrap_or_default(),
+    };
+    version.trim().trim_start_matches('v').starts_with("0.")
 }
 
 #[cfg(windows)]
 fn pi_script() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|d| d.join("pi.cmd").is_file())
-        .map(|d| d.join("node_modules/@mariozechner/pi-coding-agent/dist/cli.js"))
+    let dir = std::env::split_paths(&std::env::var_os("PATH")?).find(|d| d.join("pi.cmd").is_file())?.join("node_modules");
+    ["@earendil-works/pi-coding-agent/dist/bundle/cli.js", "@mariozechner/pi-coding-agent/dist/cli.js"]
+        .map(|p| dir.join(p))
+        .into_iter()
         .find(|p| p.is_file())
 }
 
