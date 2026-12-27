@@ -1,0 +1,113 @@
+//! Tasks that run with Claude Code: a stand-in for it, with Tota's real bridge and tools.
+
+use super::*;
+
+/// Put it where the real one would be found first. Windows can't start a script by its name.
+pub fn fake_claude(bin: &Path) {
+    let script = include_str!("fake-claude.js");
+    if cfg!(windows) {
+        let dir = bin.join("node_modules/@anthropic-ai/claude-code");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cli.js"), script).unwrap();
+        std::fs::write(dir.join("package.json"), "{}").unwrap();
+    } else {
+        let file = bin.join("claude");
+        std::fs::write(&file, script).unwrap();
+        // Or the one of this repository would make it a module.
+        std::fs::write(bin.join("package.json"), "{}").unwrap();
+        assert!(Command::new("chmod").arg("+x").arg(&file).status().unwrap().success());
+    }
+}
+
+/// What the stand-in was started with.
+fn started(r: &Run) -> Value {
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(r.session_file.as_ref().unwrap()).unwrap()).unwrap();
+    let file = env().unwrap().root.join("claude").join(format!("{}.args.json", kept["session"].as_str().unwrap()));
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_builds_with_totas_tools_and_goes_on_later() {
+    let Some(b) = setup("claude-build") else { return };
+    let mut c = b.engine.config();
+    c.agent = "claude-code".into();
+    c.claude_effort = "high".into();
+    b.engine.save_config(c).unwrap();
+    sh(&b.repo, "echo 'Use tabs here.' > AGENTS.md && git add -A && git commit -qm words");
+    let id = b.start("BUILD it", "code").await;
+    let r = b.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert_eq!(r.model.as_deref(), Some("claude-code/default"));
+    assert!(r.evidence.is_some() && r.steps == 3, "{r:#?}");
+    assert!(r.messages.iter().any(|m| m.role == "assistant" && m.text == "All done."));
+    assert_eq!(std::fs::read_to_string(Path::new(r.worktree.as_ref().unwrap()).join("hello.txt")).unwrap().replace("\r\n", "\n"), "hello\n");
+    if cfg!(target_os = "macos") {
+        let bash = tool(&r, "bash")[0].output.clone().unwrap();
+        assert!(bash.contains("DENIED"), "sandbox did not hold: {bash}");
+    }
+    // The user's plan pays, so nothing was spent.
+    assert_eq!((r.cost_usd, b.engine.spent_today()), (0.0, 0.0));
+
+    let s = started(&r);
+    let args: Vec<&str> = s["args"].as_array().unwrap().iter().filter_map(|a| a.as_str()).collect();
+    for needed in ["--restricted", "--strict-mcp-config", "--disable-slash-commands"] {
+        assert!(args.contains(&needed), "{args:?}");
+    }
+    assert!(args.windows(2).any(|w| w == ["--tools", ""]) && args.windows(2).any(|w| w == ["--effort", "high"]), "{args:?}");
+    assert_eq!(s["leaked"], json!([]), "a key would be billed instead of the plan");
+    assert!(s["prompt"].as_str().unwrap().contains("Use tabs here."));
+    assert!(!Path::new(s["cwd"].as_str().unwrap()).starts_with(tota_lib::util::real_path(&b.repo).unwrap()));
+
+    b.engine.send(&id, "MORE please").unwrap();
+    let r = b.done(&id).await;
+    assert!(r.messages.iter().any(|m| m.text == "users=2"), "{r:#?}");
+    assert!(started(&r)["args"].as_array().unwrap().contains(&json!("--resume")));
+
+    let folder = b.engine.paths.worker().join(format!("{id}.claude"));
+    assert!(folder.exists());
+    b.engine.delete(&id).await.unwrap();
+    assert!(!folder.exists() && !Path::new(r.session_file.as_ref().unwrap()).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_waits_for_a_plan_and_can_be_stopped() {
+    let Some(b) = setup("claude-plan") else { return };
+    let id = b.start_with("PLAN it", "code", |r| {
+        r.plan_first = true;
+        r.model = Some("claude-code/opus".into());
+    }).await;
+    let r = b.until(&id, "the plan", |r| !r.gates.is_empty()).await;
+    assert_eq!(r.model.as_deref(), Some("claude-code/opus"));
+    let tree = PathBuf::from(r.worktree.as_ref().unwrap());
+    assert!(!tree.join("early.txt").exists());
+    b.gate(&id, "plan", json!({ "approved": true })).await;
+    let r = b.done(&id).await;
+    assert!(tree.join("late.txt").exists() && r.status == Status::Review, "{r:#?}");
+
+    let id = b.start_with("PLAN again", "code", |r| {
+        r.plan_first = true;
+        r.model = Some("claude-code/opus".into());
+    }).await;
+    b.until(&id, "the plan", |r| !r.gates.is_empty()).await;
+    b.engine.stop(&id);
+    assert_eq!(b.done(&id).await.status, Status::Stopped);
+}
+
+fn said(r: &Run, words: &str) -> bool {
+    r.messages.iter().any(|m| m.text.contains(words))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_says_when_it_can_not_be_used() {
+    let Some(b) = setup("claude-no") else { return };
+    let with = |m: &'static str| move |r: &mut StartRequest| r.model = Some(format!("claude-code/{m}"));
+    let id = b.start_with("BUILD it", "code", with("signed-out")).await;
+    let r = b.done(&id).await;
+    assert!(r.status == Status::Error && said(&r, "Run `claude` in a terminal"), "{r:#?}");
+
+    // Tools of its own would get around every check.
+    let id = b.start_with("BUILD it", "code", with("own-tools")).await;
+    let r = b.done(&id).await;
+    assert!(r.status == Status::Error && said(&r, "guardrails"), "{r:#?}");
+    assert_eq!(r.steps, 0);
+}

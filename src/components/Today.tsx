@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Coins, Compass, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
+import { agentReady, CLAUDE_CODE, usesClaudeCode } from '../lib/agent';
 import { api } from '../lib/api';
 import { agoShort, fullTime, isActive, money, plural } from '../lib/format';
 import { brief, dayKey, glance, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
@@ -152,7 +153,9 @@ export function Board({
   const [later, setLater] = useState(() => localStorage.getItem(LATER) === 'yes');
   const ws = tota.workspace?.exists && (!project || tota.workspace.path === project) ? tota.workspace : null;
   const many = !project && new Set(runs.map((r) => r.workspace)).size > 1;
-  const setup = pi && (!pi.binaryPath || pi.configuredProviders.length === 0);
+  const setup = pi && !agentReady(pi, tota.config);
+  // The user is signed in there already, so one click is enough.
+  const claude = !!pi?.binaryPath && !pi.outdated && pi.claudeCode.signedIn && !usesClaudeCode(tota.config!);
   const done = project ? work.rest.slice(0, 5) : work.finished;
   const start = (prompt: string, title: string, mode: 'review' | 'ask') =>
     tota.attempt(async () => onOpen((await api.start({ prompt, title, mode, workspace: ws!.path })).id));
@@ -162,12 +165,17 @@ export function Board({
         <div className="notice">
           <Tile icon={KeyRound} tone="blue" />
           <div>
-            <strong>{pi.binaryPath ? 'Connect a model provider' : 'Install pi, the coding agent Tota runs'}</strong>
-            <div>{pi.binaryPath ? 'With an API key, or your ChatGPT or Copilot plan.' : 'Settings has the install command.'}</div>
+            <strong>{claude ? 'Choose what does the work' : pi.outdated ? 'Update pi, the coding agent Tota runs' : pi.binaryPath ? 'Connect a model provider' : 'Install pi, the coding agent Tota runs'}</strong>
+            <div>{claude ? 'Claude Code is on this computer and signed in.' : pi.binaryPath && !pi.outdated ? 'With an API key, or a plan you already have.' : 'Settings has the command.'}</div>
           </div>
-          <button className="btn primary" onClick={onSettings}>
-            Open settings
+          <button className={`btn ${claude ? '' : 'primary'}`} onClick={onSettings}>
+            {claude ? 'Other options' : 'Open settings'}
           </button>
+          {claude && (
+            <button className="btn primary" onClick={() => void tota.updateConfig({ agent: CLAUDE_CODE })}>
+              Use Claude Code
+            </button>
+          )}
         </div>
       )}
 

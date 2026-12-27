@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import type { Access, HowTo, ProjectConfig, Workspace } from '../lib/types';
 import type { Tota } from '../lib/useTota';
+import { CLAUDE_CODE, CLAUDE_MODELS, modelName } from '../lib/agent';
 import { api } from '../lib/api';
 import { LEVELS } from '../lib/desk';
 import { isActive, timeAgo } from '../lib/format';
@@ -152,6 +153,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             empty={{ label: own.model ?? '', icon: <Cpu size={14} /> }}
             options={[
               { value: '', label: 'As everywhere', icon: <Cpu size={14} /> },
+              ...(tota.pi?.claudeCode.signedIn ? CLAUDE_MODELS.map((m) => ({ value: `${CLAUDE_CODE}/${m}`, label: modelName(m), note: 'Claude Code', icon: <Terminal size={14} /> })) : []),
               ...models.map((m) => ({ value: `${m.provider}/${m.model}`, label: m.model, note: m.provider, icon: <Cpu size={14} /> })),
             ]}
             onChange={(model) => void set({ model })}

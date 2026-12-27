@@ -30,6 +30,11 @@ pub struct Config {
     pub notifications: bool,
     /// Find out how a project runs as soon as it is added.
     pub set_up_projects: bool,
+    /// What does the work: `claude-code`, or else pi, which has its own settings.
+    pub agent: String,
+    /// For Claude Code. Empty: its own choice.
+    pub claude_model: String,
+    pub claude_effort: String,
     /// What Tota does by itself with the user's work.
     pub desk: DeskConfig,
     /// Inbox items the user put away, and when. Newer activity brings them back.
@@ -59,6 +64,9 @@ impl Default for Config {
             sandbox: true,
             notifications: true,
             set_up_projects: true,
+            agent: String::new(),
+            claude_model: String::new(),
+            claude_effort: String::new(),
             desk: DeskConfig::default(),
             inbox_dismissed: BTreeMap::new(),
         }

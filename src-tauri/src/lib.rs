@@ -1,3 +1,4 @@
+pub mod claude_code;
 pub mod day;
 pub mod desk;
 pub mod engine;
@@ -392,6 +393,9 @@ async fn save_pi_api_key(provider: String, api_key: String) -> Res<()> {
 
 #[tauri::command]
 async fn test_pi_connection(provider: String, model: String) -> Res<pi_config::PiTestResult> {
+    if provider == "claude-code" {
+        return Ok(claude_code::test(model.trim()).await);
+    }
     let cwd = pi_config::pi_agent_dir().display().to_string();
     let model = match model.trim() {
         "" => pi_config::automatic_model().await.ok_or("No model is ready yet. Sign in or add an API key first.")?,

@@ -1,15 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { BadgeCheck, Brain, Check, CircleCheck, Cloud, Cpu, KeyRound, LogIn, LogOut, X } from 'lucide-react';
+import { BadgeCheck, Brain, Check, CircleCheck, Cloud, Cpu, KeyRound, LogIn, LogOut, RefreshCw, Terminal, X } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
+import { CLAUDE_CODE, CLAUDE_MODELS, modelName, usesClaudeCode } from '../lib/agent';
 import { api, errorText } from '../lib/api';
 import Logo from './Logo';
-import { Act, Bit, Head } from './marks';
+import { Act, Bit, Bits, Head } from './marks';
+import Picker from './Picker';
 import { openLink, Setting, still } from './ui';
 
 const NAMES: Record<string, string> = {
   anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', openrouter: 'OpenRouter', groq: 'Groq', xai: 'xAI', mistral: 'Mistral',
-  deepseek: 'DeepSeek', 'openai-codex': 'ChatGPT plan', 'github-copilot': 'GitHub Copilot plan', 'google-ai-ultra': 'Google AI Ultra plan',
+  deepseek: 'DeepSeek', 'openai-codex': 'ChatGPT plan', 'github-copilot': 'GitHub Copilot plan', 'google-ai-ultra': 'Google AI Ultra plan', [CLAUDE_CODE]: 'Claude Code',
 };
 const KEYED = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'xai', 'mistral', 'deepseek'];
 const PLANS = [
@@ -18,10 +20,13 @@ const PLANS = [
 ];
 const InUse = ({ on, otherwise = 'Signed in' }: { on: boolean; otherwise?: string }) =>
   on ? <span className="tag mark sage"><Check size={13} /><span>In use</span></span> : <Bit icon={CircleCheck} tone="sage" name={otherwise} />;
+const THINKING = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const label = (id: string) => NAMES[id] ?? id;
 
 export default function AgentTab({ tota }: { tota: Tota }) {
   const pi = tota.pi;
+  const c = tota.config!;
+  const claudeCode = usesClaudeCode(c);
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
   const [thinking, setThinking] = useState('medium');
@@ -34,10 +39,10 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   useEffect(() => {
     // A key being typed belongs to the provider chosen next to it.
     if (!pi || key) return;
-    setProvider(pi.defaultProvider || Object.keys(pi.recommended)[0] || pi.configuredProviders[0] || 'anthropic');
-    setModel(pi.defaultModel);
-    setThinking(pi.defaultThinkingLevel);
-  }, [pi]);
+    setProvider(claudeCode ? CLAUDE_CODE : pi.defaultProvider || Object.keys(pi.recommended)[0] || pi.configuredProviders[0] || 'anthropic');
+    setModel(claudeCode ? c.claudeModel : pi.defaultModel);
+    setThinking(claudeCode ? c.claudeEffort : pi.defaultThinkingLevel);
+  }, [pi, claudeCode, c.claudeModel, c.claudeEffort]);
   useEffect(() => {
     const sub = listen<{ url: string; instructions: string }>('tota:sign-in', ({ payload }) => setPage(payload));
     return () => void sub.then((off) => off());
@@ -53,7 +58,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             <>
               {pi.outdated
                 ? `pi ${pi.version} is no longer updated: the project moved to a new package. Your keys and settings are kept.`
-                : 'Tota runs tasks with pi, an open source coding agent.'}{' '}
+                : 'Tota’s tools come from pi, an open source coding agent. It is needed for Claude Code too.'}{' '}
               Run this in a terminal, then check again:
               <pre className="gate-code">
                 {pi.outdated && 'npm uninstall -g @mariozechner/pi-coding-agent\n'}npm install -g @earendil-works/pi-coding-agent
@@ -70,13 +75,17 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   }
 
   const models = pi.models.filter((m) => m.provider === provider);
-  const providers = [...new Set([...Object.keys(pi.recommended), ...pi.models.map((m) => m.provider), ...pi.configuredProviders, ...KEYED, provider])].filter(Boolean);
-  const isPlan = provider === 'google-ai-ultra' || PLANS.some((p) => p.id === provider);
+  const providers = [...new Set([...Object.keys(pi.recommended), ...pi.models.map((m) => m.provider), ...pi.configuredProviders, ...KEYED, provider])].filter((p) => p && p !== CLAUDE_CODE);
+  if (pi.claudeCode.signedIn || provider === CLAUDE_CODE) providers.unshift(CLAUDE_CODE);
+  const here = provider === CLAUDE_CODE;
+  /** pi keeps its own choice while Claude Code does the work. */
+  const inUse = (id: string) => (id === CLAUDE_CODE ? claudeCode : !claudeCode && pi.defaultProvider === id);
+  const isPlan = here || provider === 'google-ai-ultra' || PLANS.some((p) => p.id === provider);
   const signedIn = (id: string) => pi.kinds[id] === 'oauth';
   const hasKey = pi.kinds[provider] === 'api_key' || (models.length > 0 && !signedIn(provider));
   const best = pi.recommended[provider];
   // Providers added by a pi package come without a recommendation, so the user picks.
-  const mustPick = !best && models.length > 0;
+  const mustPick = !here && !best && models.length > 0;
 
   const claudeKey = pi.kinds.anthropic === 'api_key' || (!!pi.recommended.anthropic && !signedIn('anthropic'));
 
@@ -92,12 +101,31 @@ export default function AgentTab({ tota }: { tota: Tota }) {
     });
   };
 
+  const choose = (id: string) => {
+    const now = id === CLAUDE_CODE;
+    setProvider(id);
+    setModel(now ? c.claudeModel : id === pi.defaultProvider ? pi.defaultModel : '');
+    // They count thinking in different steps.
+    if (now !== here) setThinking(now ? c.claudeEffort : pi.defaultThinkingLevel);
+    setKey('');
+    setTest(null);
+  };
+
   const save = async (next = { provider, model, key: key.trim() }) => {
     setBusy(true);
     setTest(null);
+    const claude = next.provider === CLAUDE_CODE;
     try {
+      const level = claude === here ? thinking : claude ? c.claudeEffort : pi.defaultThinkingLevel;
+      if (claude) {
+        if (!(await tota.updateConfig({ agent: CLAUDE_CODE, claudeModel: next.model, claudeEffort: level }))) return setBusy(false);
+        setProvider(CLAUDE_CODE);
+        setTest(await api.testPi(CLAUDE_CODE, next.model));
+        return setBusy(false);
+      }
       if (next.key) await api.savePiKey(next.provider, next.key);
-      await api.savePiSettings(next.provider, next.model, thinking);
+      await api.savePiSettings(next.provider, next.model, level);
+      if (claudeCode && !(await tota.updateConfig({ agent: '' }))) return setBusy(false);
       setKey('');
       await tota.refreshPi();
       setTest(await api.testPi(next.provider, next.model));
@@ -120,63 +148,55 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   const forget = (id: string) =>
     void tota.attempt(async () => {
       await api.removeProvider(id);
-      if (provider === id) await api.savePiSettings(provider, '', thinking);
+      if (pi.defaultProvider === id) await api.savePiSettings(id, '', pi.defaultThinkingLevel);
       setTest(null);
       await tota.refreshPi();
     });
 
   return (
     <>
-      <Head icon={KeyRound} tone="amber">Claude</Head>
+      <Head icon={BadgeCheck} tone="sage">Use a plan you already pay for</Head>
       <div className="panel">
         <Setting
-          icon={<Logo id="anthropic" name="Claude" />}
-          title="Claude"
+          icon={Terminal}
+          tone="coral"
+          title="Claude Code"
           help={
-            signedIn('anthropic') ? (
+            !pi.claudeCode.installed ? (
               <>
-                Signed in through pi. According to pi, Anthropic bills this as{' '}
-                <button className="link" onClick={() => openLink('https://claude.ai/settings/usage')}>
-                  extra usage
-                </button>
-                , per token, and not from your plan’s limits.
+                <button className="link" onClick={() => openLink('https://code.claude.com/docs/en/setup')}>
+                  Install it
+                </button>{' '}
+                and sign in there, then check again.
               </>
-            ) : claudeKey ? (
-              'Uses your API key. You pay per use in the Claude Console.'
+            ) : !pi.claudeCode.signedIn ? (
+              <>
+                Run <code>claude</code> in a terminal and sign in there, then check again.
+              </>
+            ) : pi.claudeCode.plan === null ? (
+              'Signed in on this computer. Anthropic bills what you use.'
             ) : (
-              <>
-                Use a key from the{' '}
-                <button className="link" onClick={() => openLink('https://platform.claude.com/settings/keys')}>
-                  Claude Console
-                </button>
-                . Anthropic doesn’t let other apps sign in to a Claude plan.
-              </>
+              <Bits>
+                <Bit icon={BadgeCheck} tone="sage" name="Your plan">{pi.claudeCode.plan ? `${pi.claudeCode.plan[0].toUpperCase() + pi.claudeCode.plan.slice(1)} plan` : 'Claude plan'}</Bit>
+                <Bit icon={KeyRound} name="Sign-in">Sign-in stays there</Bit>
+              </Bits>
             )
           }
+          more="Tasks run with the Claude Code on this computer, and count toward the limits of the account you signed in with there. Tota gives it its own tools, so approvals and the sandbox work the same. Your Claude Code settings, hooks, skills and servers are not used. Tota never sees your sign-in."
         >
-          {signedIn('anthropic') || claudeKey ? (
-            <>
-              <InUse on={pi.defaultProvider === 'anthropic'} otherwise={signedIn('anthropic') ? 'Signed in' : 'Key saved'} />
-              {pi.defaultProvider !== 'anthropic' && (
-                <button className="btn" disabled={busy || !!signing} onClick={() => void save({ provider: 'anthropic', model: '', key: '' })}>
-                  Use Claude
-                </button>
-              )}
-              {signedIn('anthropic') && (
-                <Act icon={LogOut} name="Sign out" onClick={() => forget('anthropic')} />
-              )}
-            </>
+          {!pi.claudeCode.signedIn ? (
+            <button className="btn" onClick={() => void tota.attempt(tota.refreshPi)}>
+              <RefreshCw size={14} />
+              Check again
+            </button>
+          ) : claudeCode ? (
+            <InUse on />
           ) : (
-            <button className="btn primary" disabled={busy || !!signing} onClick={addClaudeKey}>
-              <KeyRound size={14} />
-              Add API key
+            <button className="btn primary" disabled={busy || !!signing} onClick={() => void save({ provider: CLAUDE_CODE, model: c.claudeModel, key: '' })}>
+              Use
             </button>
           )}
         </Setting>
-      </div>
-
-      <Head icon={BadgeCheck} tone="sage">Use a plan you already pay for</Head>
-      <div className="panel">
         {PLANS.map((p) => (
           <Setting
             key={p.id}
@@ -204,7 +224,12 @@ export default function AgentTab({ tota }: { tota: Tota }) {
               </button>
             ) : signedIn(p.id) ? (
               <>
-                <InUse on={provider === p.id && pi.defaultProvider === p.id} />
+                <InUse on={inUse(p.id)} />
+                {!inUse(p.id) && (
+                  <button className="btn" disabled={busy || !!signing} onClick={() => void save({ provider: p.id, model: '', key: '' })}>
+                    Use
+                  </button>
+                )}
                 <Act icon={LogOut} name="Sign out" onClick={() => forget(p.id)} />
               </>
             ) : (
@@ -230,7 +255,12 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         >
           {signedIn('google-ai-ultra') ? (
             <>
-              <InUse on={pi.defaultProvider === 'google-ai-ultra'} />
+              <InUse on={inUse('google-ai-ultra')} />
+                {!inUse('google-ai-ultra') && (
+                  <button className="btn" disabled={busy || !!signing} onClick={() => void save({ provider: 'google-ai-ultra', model: '', key: '' })}>
+                    Use
+                  </button>
+                )}
               <Act icon={LogOut} name="Sign out" onClick={() => forget('google-ai-ultra')} />
             </>
           ) : (
@@ -241,27 +271,69 @@ export default function AgentTab({ tota }: { tota: Tota }) {
         </Setting>
       </div>
 
+      <Head icon={KeyRound} tone="amber">Pay per use</Head>
+      <div className="panel">
+        <Setting
+          icon={<Logo id="anthropic" name="Claude" />}
+          title="Claude API"
+          help={
+            signedIn('anthropic') ? (
+              <>
+                Signed in through pi. According to pi, Anthropic bills this as{' '}
+                <button className="link" onClick={() => openLink('https://claude.ai/settings/usage')}>
+                  extra usage
+                </button>
+                , per token, and not from your plan’s limits.
+              </>
+            ) : claudeKey ? (
+              'Uses your API key. You pay per use in the Claude Console.'
+            ) : (
+              <>
+                Use a key from the{' '}
+                <button className="link" onClick={() => openLink('https://platform.claude.com/settings/keys')}>
+                  Claude Console
+                </button>
+                . For a Claude plan, use Claude Code above.
+              </>
+            )
+          }
+        >
+          {signedIn('anthropic') || claudeKey ? (
+            <>
+              <InUse on={inUse('anthropic')} otherwise={signedIn('anthropic') ? 'Signed in' : 'Key saved'} />
+              {!inUse('anthropic') && (
+                <button className="btn" disabled={busy || !!signing} onClick={() => void save({ provider: 'anthropic', model: '', key: '' })}>
+                  Use
+                </button>
+              )}
+              {signedIn('anthropic') && (
+                <Act icon={LogOut} name="Sign out" onClick={() => forget('anthropic')} />
+              )}
+            </>
+          ) : (
+            <button className="btn primary" disabled={busy || !!signing} onClick={addClaudeKey}>
+              <KeyRound size={14} />
+              Add API key
+            </button>
+          )}
+        </Setting>
+      </div>
+
       <Head icon={Cpu} tone="violet">Model</Head>
       <div className="panel">
         <Setting icon={Cloud} tone="blue" title="Provider">
-          <select
-            className="field"
-            aria-label="Provider"
+          <Picker
+            below
+            label="Provider"
             value={provider}
-            onChange={(e) => {
-              setProvider(e.target.value);
-              setModel(e.target.value === pi.defaultProvider ? pi.defaultModel : '');
-              setKey('');
-              setTest(null);
-            }}
-          >
-            {providers.map((p) => (
-              <option key={p} value={p}>
-                {label(p)}
-                {pi.recommended[p] || pi.models.some((m) => m.provider === p) ? '' : ' (not set up)'}
-              </option>
-            ))}
-          </select>
+            options={providers.map((p) => ({
+              value: p,
+              label: label(p),
+              icon: p === CLAUDE_CODE ? <Terminal size={14} /> : <Logo id={p} name={label(p)} size={16} />,
+              note: p === CLAUDE_CODE || pi.recommended[p] || pi.models.some((m) => m.provider === p) ? undefined : 'Not set up',
+            }))}
+            onChange={choose}
+          />
         </Setting>
         {!isPlan && (
           <Setting
@@ -273,35 +345,40 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             <input ref={keyField} className="field" type="password" aria-label="API key" autoComplete="off" placeholder={hasKey ? '••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
           </Setting>
         )}
-        <Setting icon={Cpu} tone="violet" title="Model" more={model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
-          <select className="field" aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="">{best ? `Automatic (${best})` : mustPick ? 'Choose a model' : 'Automatic'}</option>
-            {model && !models.some((m) => m.model === model) && <option value={model}>{model}</option>}
-            {models.map((m) => (
-              <option key={m.model} value={m.model}>
-                {m.model}
-              </option>
-            ))}
-          </select>
+        <Setting icon={Cpu} tone="violet" title="Model" more={here ? undefined : model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>
+          <Picker
+            below
+            label="Model"
+            value={model}
+            empty={{ label: model }}
+            options={[
+              { value: '', label: here ? 'Claude Code’s own choice' : mustPick ? 'Choose a model' : 'Automatic', note: best },
+              ...(here ? CLAUDE_MODELS.map((m) => ({ value: m, label: modelName(m), note: 'Newest' })) : models.map((m) => ({ value: m.model, label: m.model }))),
+            ]}
+            onChange={setModel}
+          />
         </Setting>
         <Setting icon={Brain} tone="coral" title="Thinking" more="More thinking is slower and costs more.">
-          <select className="field" aria-label="Thinking" value={thinking} onChange={(e) => setThinking(e.target.value)}>
-            {['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
+          <Picker
+            below
+            label="Thinking"
+            value={thinking}
+            empty={{ label: thinking }}
+            options={here ? [{ value: '', label: 'Automatic' }, ...THINKING.slice(2).map((t) => ({ value: t, label: t }))] : THINKING.map((t) => ({ value: t, label: t }))}
+            onChange={setThinking}
+          />
         </Setting>
         <div className="panel-foot">
           <span className={test ? (test.ok ? 'plus' : 'minus') : 'dim'}>
             {test && (test.ok ? <Check size={14} /> : <X size={14} />)}
-            {test?.message ?? `pi ${pi.version}`}
+            {test?.message ?? (here ? '' : `pi ${pi.version}`)}
           </span>
-          <button className="btn primary" disabled={busy || !!signing || !provider || (mustPick && !model) || (isPlan && !signedIn(provider))} onClick={() => void save()}>
+          <button className="btn primary" disabled={busy || !!signing || !provider || (mustPick && !model) || (here ? !pi.claudeCode.signedIn : isPlan && !signedIn(provider))} onClick={() => void save()}>
             {busy ? 'Testing…' : 'Save and test'}
           </button>
         </div>
       </div>
-      <p className="foot-note">These settings are shared with pi in your terminal.</p>
+      {!here && <p className="foot-note">These settings are shared with pi in your terminal.</p>}
     </>
   );
 }

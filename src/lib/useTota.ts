@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { agentReady } from './agent';
 import { api, errorText } from './api';
 import { withProject } from './projects';
 import { createSaver } from './saver';
@@ -72,10 +73,10 @@ export function useTota() {
     }
   }, []);
 
-  const piReady = useRef<boolean | null>(null);
+  const piNow = useRef<PiConfig | null>(null);
   const refreshPi = useCallback(async () => {
     const now = await api.piConfig();
-    piReady.current = !!now.binaryPath && !now.outdated && now.configuredProviders.length > 0;
+    piNow.current = now;
     // The same answer is no reason to reset what someone is choosing in Settings.
     setPi((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
   }, []);
@@ -128,7 +129,7 @@ export function useTota() {
     // Someone who left to sign in or install in a terminal finds it done when they come back.
     const onFocus = () => {
       void refreshWorkspace();
-      if (piReady.current === false) void refreshPi();
+      if (piNow.current && (!agentReady(piNow.current, latest.current) || !piNow.current.claudeCode.signedIn)) void refreshPi();
     };
     window.addEventListener('focus', onFocus);
     return () => {
@@ -206,7 +207,7 @@ export function useTota() {
 
   // A project that was just added is set up as soon as there is an agent to do it.
   const settingUp = useRef(new Set<string>()).current;
-  const canWork = !!pi?.binaryPath && !pi.outdated && pi.configuredProviders.length > 0 && !paused;
+  const canWork = agentReady(pi, config) && !paused;
   useEffect(() => {
     if (!config?.setUpProjects || !canWork) return;
     for (const path of config.recentWorkspaces.filter((p) => config.workspaces[p]?.setUpDue && !settingUp.has(p))) {
