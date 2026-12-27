@@ -287,16 +287,28 @@ fn map_pi_json(run_id: &str, msg: &serde_json::Value) -> Option<HarnessEvent> {
             }
             None
         }
-        "tool_execution_start" => Some(HarnessEvent {
-            run_id: run_id.to_string(),
-            event_type: "tool_start".to_string(),
-            text: None,
-            tool_name: msg
+        "tool_execution_start" => {
+            let tool_name = msg
                 .get("toolName")
                 .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            timestamp: now_ms(),
-        }),
+                .map(|s| s.to_string());
+            let summary = msg
+                .get("args")
+                .and_then(|a| {
+                    a.get("path")
+                        .or_else(|| a.get("command"))
+                        .or_else(|| a.get("file_path"))
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                });
+            Some(HarnessEvent {
+                run_id: run_id.to_string(),
+                event_type: "tool_start".to_string(),
+                text: summary,
+                tool_name,
+                timestamp: now_ms(),
+            })
+        }
         "tool_execution_end" => Some(HarnessEvent {
             run_id: run_id.to_string(),
             event_type: "tool_end".to_string(),

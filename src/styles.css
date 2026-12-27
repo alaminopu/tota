@@ -221,6 +221,71 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .tool-row:hover { background: rgba(28, 25, 20, 0.04); }
 }
 
+.workspace-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid var(--line);
+  text-align: left;
+  width: 100%;
+  transition: background-color 130ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .workspace-btn:hover { background: rgba(255, 255, 255, 0.85); }
+}
+
+.tool-call-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: var(--sheet-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-bottom: 8px;
+}
+
+.diff-scroll {
+  max-height: 360px;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.field-input, .field-textarea {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #FFFFFF;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+
+.field-textarea {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  min-height: 200px;
+  resize: vertical;
+}
+
+.empty-state {
+  padding: 32px 24px;
+  border-radius: 14px;
+  background: var(--sheet-subtle);
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.dot-off { width: 7px; height: 7px; border-radius: 50%; background: #C8C4BC; flex-shrink: 0; }
+
 .dot-live { width: 7px; height: 7px; border-radius: 50%; background: #28B463; flex-shrink: 0; }
 
 .sidebar-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }

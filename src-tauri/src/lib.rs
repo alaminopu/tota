@@ -1,7 +1,9 @@
 mod pi_rpc;
+mod workspace;
 
 use pi_rpc::{HarnessStatus, PiRpcManager, StartRunRequest};
 use tauri::{AppHandle, State};
+use workspace::{TotaState, WorkspaceSnapshot};
 
 #[tauri::command]
 async fn harness_status(manager: State<'_, PiRpcManager>) -> Result<HarnessStatus, String> {
@@ -38,6 +40,41 @@ async fn stop_all_runs(manager: State<'_, PiRpcManager>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+async fn load_app_state() -> Result<TotaState, String> {
+    Ok(workspace::load_state())
+}
+
+#[tauri::command]
+async fn save_app_state(state: TotaState) -> Result<(), String> {
+    workspace::save_state(&state)
+}
+
+#[tauri::command]
+async fn inspect_workspace(cwd: String) -> Result<WorkspaceSnapshot, String> {
+    Ok(workspace::inspect_workspace(&cwd).await)
+}
+
+#[tauri::command]
+async fn pick_workspace_folder() -> Result<Option<String>, String> {
+    Ok(workspace::pick_folder_macos().await)
+}
+
+#[tauri::command]
+async fn save_agents_md(cwd: String, content: String) -> Result<(), String> {
+    workspace::write_agents_md(&cwd, &content)
+}
+
+#[tauri::command]
+async fn create_github_pr(
+    cwd: String,
+    title: String,
+    body: String,
+    draft: bool,
+) -> Result<String, String> {
+    workspace::create_github_pr(&cwd, &title, &body, draft).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -47,7 +84,13 @@ pub fn run() {
             start_run,
             send_followup,
             stop_run,
-            stop_all_runs
+            stop_all_runs,
+            load_app_state,
+            save_app_state,
+            inspect_workspace,
+            pick_workspace_folder,
+            save_agents_md,
+            create_github_pr
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tota");
