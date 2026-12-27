@@ -278,6 +278,13 @@ async fn auto_send_only_after_success() {
     t.proposal(&id, "reply", |p| p.state == "sent").await;
     notified(&seen, "Reply sent").await;
     assert_eq!(posted("auto-fine"), 1);
+    // A reply from the user means they are here to send the next one themselves.
+    t.done(&id).await;
+    t.engine.send(&id, &tools(&[slack_reply("auto-after-you")])).unwrap();
+    t.until(&id, "second reply", |r| r.status == Status::Done && r.proposals.len() == 2).await;
+    notified(&seen, "Reply ready").await;
+    assert_eq!(t.engine.get_run(&id).unwrap().proposals[1].state, "ready");
+    assert_eq!(posted("auto-after-you"), 0);
 
     // Stopped or failed: it waits for the user.
     let question = ("ask_user", json!({ "question": "Sure?" }));
