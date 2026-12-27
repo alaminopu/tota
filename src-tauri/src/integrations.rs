@@ -21,6 +21,18 @@ pub struct Channel {
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+}
+
+/// People in the Slack workspace, so the user can say which one they are.
+pub async fn slack_people(_e: &Engine) -> Result<Vec<Person>, String> {
+    Ok(vec![])
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlackMessage {
     pub channel_id: String,
     pub channel: String,

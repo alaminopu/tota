@@ -1,3 +1,5 @@
+pub mod day;
+pub mod desk;
 pub mod engine;
 pub mod git;
 pub mod integrations;
@@ -5,6 +7,7 @@ pub mod integrations;
 mod job;
 pub mod mcp;
 pub mod pi_config;
+pub mod proposals;
 pub mod routines;
 pub mod store;
 pub mod util;
@@ -39,7 +42,7 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
 /// Tokens never go to the UI, only whether they are set.
 fn secret_state(e: &Engine) -> Value {
     let s = e.secrets();
-    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty() })
+    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty(), "calendar": !s.calendar_url.is_empty() })
 }
 
 #[tauri::command]
@@ -59,6 +62,10 @@ async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
             e.update_secrets(|s| s.slack_token = value)?;
         }
         "linear" => e.update_secrets(|s| s.linear_api_key = value)?,
+        "calendar" => {
+            day::check_link(&value).await?;
+            e.update_secrets(|s| s.calendar_url = value)?;
+        }
         _ => return Err("Unknown setting.".into()),
     }
     Ok(secret_state(&e))
@@ -173,6 +180,48 @@ async fn refresh_prs(e: Eng<'_>) -> Res<()> {
 #[tauri::command]
 async fn fetch_inbox(e: Eng<'_>, workspace: String) -> Res<integrations::Inbox> {
     Ok(integrations::inbox(&e, &workspace).await)
+}
+
+#[tauri::command]
+async fn get_desk(e: Eng<'_>) -> Res<desk::Desk> {
+    Ok(desk::current(&e))
+}
+
+#[tauri::command]
+async fn refresh_desk(e: Eng<'_>) -> Res<()> {
+    desk::refresh(&e).await;
+    Ok(())
+}
+
+/// Start the work for one item now, whatever the settings say.
+#[tauri::command]
+async fn start_desk_item(e: Eng<'_>, key: String) -> Res<Run> {
+    desk::start(&e, &key).await
+}
+
+#[tauri::command]
+async fn dismiss_desk_item(e: Eng<'_>, key: String, away: bool) -> Res<()> {
+    desk::dismiss(&e, &key, away)
+}
+
+#[tauri::command]
+async fn slack_people(e: Eng<'_>) -> Res<Vec<integrations::Person>> {
+    integrations::slack_people(&e).await
+}
+
+#[tauri::command]
+async fn send_proposal(e: Eng<'_>, id: String, proposal: String, title: String, body: String) -> Res<Proposal> {
+    proposals::send(&e, &id, &proposal, &title, &body).await
+}
+
+#[tauri::command]
+async fn dismiss_proposal(e: Eng<'_>, id: String, proposal: String) -> Res<()> {
+    proposals::dismiss(&e, &id, &proposal)
+}
+
+#[tauri::command]
+async fn get_day(e: Eng<'_>, date: String) -> Res<day::Day> {
+    day::day(&e, &date).await
 }
 
 #[tauri::command]
@@ -388,7 +437,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             boot, save_config, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
-            discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, slack_channels, slack_reply, save_routine,
+            discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
+            send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
             test_pi_connection, open_run, remove_pi_provider, pi_sign_in, cancel_pi_sign_in, list_integrations,
             save_integration, remove_integration, connect_integration, sign_in_integration, cancel_integration_sign_in

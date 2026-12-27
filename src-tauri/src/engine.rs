@@ -60,6 +60,10 @@ pub struct StartRequest {
     pub untrusted: bool,
     #[serde(skip)]
     pub routine_id: Option<String>,
+    #[serde(skip)]
+    pub desk_key: Option<String>,
+    #[serde(skip)]
+    pub auto_send: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -343,6 +347,10 @@ impl Engine {
             autopilot: req.autopilot && edits,
             auto_rounds: 0,
             auto_sha: None,
+            desk_key: req.desk_key,
+            auto_send: req.auto_send,
+            proposals: vec![],
+            report: None,
             include_uncommitted: req.include_uncommitted,
             untrusted: req.untrusted,
             routine_id: req.routine_id,

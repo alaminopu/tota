@@ -86,10 +86,10 @@ const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: {},
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
-    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {},
+    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: true, reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
-  runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true, calendar: true }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');

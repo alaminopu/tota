@@ -25,6 +25,7 @@ pub fn spawn(engine: Arc<Engine>) {
             tick(&engine).await;
             if n % 2 == 0 {
                 engine.refresh_prs().await;
+                crate::desk::tick(&engine).await;
             }
             n += 1;
         }

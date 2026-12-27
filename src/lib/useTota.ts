@@ -21,7 +21,7 @@ export function useTota() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [paused, setPausedState] = useState(false);
   const [spentToday, setSpentToday] = useState(0);
-  const [secrets, setSecrets] = useState({ slack: false, linear: false });
+  const [secrets, setSecrets] = useState({ slack: false, linear: false, calendar: false });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [pi, setPi] = useState<PiConfig | null>(null);
   const [inbox, setInbox] = useState<Inbox | null>(null);

@@ -26,6 +26,8 @@ pub struct Config {
     pub sensitive_paths: Vec<String>,
     pub sandbox: bool,
     pub notifications: bool,
+    /// What Tota does by itself with the user's work.
+    pub desk: DeskConfig,
     /// Inbox items the user put away, and when. Newer activity brings them back.
     pub inbox_dismissed: BTreeMap<String, u64>,
 }
@@ -51,9 +53,110 @@ impl Default for Config {
                 .to_vec(),
             sandbox: true,
             notifications: true,
+            desk: DeskConfig::default(),
             inbox_dismissed: BTreeMap::new(),
         }
     }
+}
+
+/// How far Tota goes by itself with one kind of work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    #[default]
+    Off,
+    /// Get it ready, and let the user take the last step.
+    Prepare,
+    /// Take the last step too.
+    Do,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeskConfig {
+    /// The user has looked at these settings and turned them on. Nothing starts before.
+    pub on: bool,
+    /// Pull requests waiting for the user's review.
+    pub reviews: Level,
+    /// Issues assigned to the user.
+    pub issues: Level,
+    /// Slack messages that mention the user.
+    pub mentions: Level,
+    /// The user's own pull requests with failing checks.
+    pub own_prs: Level,
+    /// Tasks started by itself per day.
+    pub per_day: u32,
+    /// Which project a Linear team (by key, such as `ENG`) or `slack` belongs to.
+    pub projects: BTreeMap<String, String>,
+    /// The user's own Slack member id.
+    pub slack_user: String,
+}
+
+impl Default for DeskConfig {
+    fn default() -> Self {
+        DeskConfig {
+            on: false,
+            reviews: Level::Prepare,
+            issues: Level::Prepare,
+            mentions: Level::Prepare,
+            own_prs: Level::Prepare,
+            per_day: 12,
+            projects: BTreeMap::new(),
+            slack_user: String::new(),
+        }
+    }
+}
+
+/// Something ready to leave Tota: a reply, an issue, a comment. Only the user,
+/// or a setting they chose, sends it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Proposal {
+    pub id: String,
+    /// slack_reply | linear_issue | linear_comment | github_issue | pr_review
+    pub kind: String,
+    /// Where it goes, in words: `#eng`, `ENG-103`, `PR #12`.
+    pub target: String,
+    /// Issues only.
+    pub title: String,
+    pub body: String,
+    /// ready | sent | dismissed
+    pub state: String,
+    /// The result, once sent.
+    pub url: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Finding {
+    /// critical | warning | nit
+    pub severity: String,
+    pub title: String,
+    pub file: String,
+    pub line: Option<u32>,
+    pub detail: String,
+    pub fix: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WalkStep {
+    pub title: String,
+    pub text: String,
+    pub files: Vec<String>,
+}
+
+/// What a review found, in a form the app can lay out.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Report {
+    /// approve | comment | changes
+    pub verdict: String,
+    pub summary: String,
+    /// The change explained in reading order.
+    pub walkthrough: Vec<WalkStep>,
+    pub findings: Vec<Finding>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -115,6 +218,8 @@ pub struct Routine {
 pub struct Secrets {
     pub slack_token: String,
     pub linear_api_key: String,
+    /// A private calendar link (ICS), which works like a password.
+    pub calendar_url: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +324,16 @@ pub struct Run {
     pub auto_rounds: u32,
     #[serde(default)]
     pub auto_sha: Option<String>,
+    /// The desk item this task was started for by itself.
+    #[serde(default)]
+    pub desk_key: Option<String>,
+    /// Send what it proposes without asking, because the user chose that.
+    #[serde(default)]
+    pub auto_send: bool,
+    #[serde(default)]
+    pub proposals: Vec<Proposal>,
+    #[serde(default)]
+    pub report: Option<Report>,
     #[serde(default)]
     pub plan_first: bool,
     #[serde(default)]
@@ -418,6 +533,7 @@ fn split_v1(paths: &Paths, raw: &str, replace_config: bool) -> Result<(), String
             .filter(|t| t.starts_with("xox"))
             .unwrap_or_default(),
         linear_api_key: s(&old, "linearApiKey"),
+        ..Default::default()
     };
     if !secrets.slack_token.is_empty() || !secrets.linear_api_key.is_empty() {
         save_new(&paths.secrets(), &secrets)?;

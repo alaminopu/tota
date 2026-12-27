@@ -2,6 +2,10 @@
 //! path is covered: worker, guardrails, OS sandbox, worktrees, publishing.
 //! Skipped when `pi` is not installed.
 
+mod day;
+mod desk;
+mod proposals;
+
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,8 +86,9 @@ fn fake_gh(bin: &Path) {
         assert!(Command::new("rustc").arg(&src).arg("-o").arg(bin.join("gh.exe")).status().unwrap().success());
     } else {
         let gh = bin.join("gh");
-        // A test can say what GitHub reports in ../gh.json, and read what was asked in ../gh.log.
-        let script = format!("#!/bin/sh\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
+        // A test can answer `gh pr list` with a file ../gh.d/pr-list, and so on, or
+        // say what GitHub reports about PR 7 in ../gh.json, and read what was asked in ../gh.log.
+        let script = format!("#!/bin/sh\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
         std::fs::write(&gh, script).unwrap();
         assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
     }
@@ -1046,7 +1051,7 @@ async fn live_slack_and_linear() {
     unsafe { std::env::remove_var("TOTA_EMULATOR") };
     let ws = t.repo.display().to_string();
     let set = |s: Secrets| t.engine.update_secrets(|x| *x = s).unwrap();
-    set(Secrets { slack_token: "xoxb-invalid".into(), linear_api_key: "lin_api_invalid".into() });
+    set(Secrets { slack_token: "xoxb-invalid".into(), linear_api_key: "lin_api_invalid".into(), ..Default::default() });
     let bad = tota_lib::integrations::inbox(&t.engine, &ws).await;
     println!("bad token: slack={:?} linear={:?}", bad.slack.error, bad.linear.error);
     assert!(bad.slack.error.is_some() && bad.linear.error.is_some());
