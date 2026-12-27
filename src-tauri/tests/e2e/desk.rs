@@ -706,7 +706,7 @@ async fn own_pull_requests_are_fixed_on_their_branch() {
     // More work on it, while someone else pushed or the server refuses. The reason given is the real one.
     let more = async || {
         d.t.done(&id).await;
-        d.t.engine.set_autopilot(&id, true).await.unwrap();
+        d.t.engine.set_access(&id, true, false).await.unwrap();
         d.t.engine.send(&id, "MORE").unwrap();
         d.t.until(&id, "hand back", |r| !r.autopilot).await.messages.last().unwrap().text.clone()
     };

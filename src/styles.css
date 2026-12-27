@@ -551,6 +551,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .access .picker-list .picker-icon { width: 28px; height: 28px; border-radius: 8px; background: var(--hover); }
 .access .plan .picker-icon { color: var(--amber); }
 .access .edit .picker-icon { color: var(--accent-ink); }
+.access .free .picker-icon, .access.free .picker-button svg:first-child { color: var(--sage); }
 .access .auto .picker-icon, .access.auto .picker-button svg:first-child { color: var(--violet); }
 .access.plan .picker-button svg:first-child { color: var(--amber); }
 .access.edit .picker-button svg:first-child { color: var(--accent-ink); }
