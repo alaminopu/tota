@@ -35,7 +35,7 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 ## Your day
 
-**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
+**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, errors in Sentry, your own pull requests, and Linear and Jira issues assigned to you. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
 
 Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 
