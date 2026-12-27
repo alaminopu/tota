@@ -140,6 +140,7 @@ export function simulate({ boot, transcript, changes, integrations }: { boot: Bo
       const gate = r.gates[0]?.id;
       if (answers.has(gate)) return commands.answer_gate({ id, gate, response: { approved: false, feedback: text } });
       show(r, { status: 'running', gates: [] });
+      if (allowEdits) return void code(r);
       void wait(1500).then(() => {
         if (!live(r)) return;
         say(r, { role: 'assistant', text: 'This demo has no real agent behind it. In the app, your message steers the same task and the changes update.' });
