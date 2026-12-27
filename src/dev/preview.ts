@@ -130,7 +130,7 @@ const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: { [ws]: { setupCommand: '', runReviews: true } },
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', githubDraftDefault: true, dailyCapUsd: 25,
-    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
+    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, setUpProjects: true, inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', perDay: 12, projects: {}, slackUser: '' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
@@ -211,6 +211,7 @@ mockIPC(
     switch (cmd) {
       case 'boot': return structuredClone(boot);
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
+      case 'pick_folder': return '/Users/you/projects/website';
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });
       case 'save_config': return structuredClone(Object.assign(boot.config, args.config));
       case 'inspect_workspace': {

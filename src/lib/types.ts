@@ -178,6 +178,8 @@ export interface Run {
   outcome?: 'applied' | 'discarded' | 'pr';
   /** The user has seen that this task failed. */
   seen?: boolean;
+  /** Finds out how the project runs, and leaves nothing behind. */
+  setsUp?: boolean;
   /** The user put this finished task out of sight. */
   archived?: boolean;
   costUsd: number;
@@ -260,6 +262,8 @@ export interface ProjectConfig {
   access?: Access | '';
   /** Reviews of pull requests from this repository run their code. */
   runReviews?: boolean;
+  /** It was just added, and waits to be set up. */
+  setUpDue?: boolean;
 }
 
 export interface Config {
@@ -279,6 +283,8 @@ export interface Config {
   sensitivePaths: string[];
   sandbox: boolean;
   notifications: boolean;
+  /** Find out how a project runs as soon as it is added. */
+  setUpProjects: boolean;
   desk: DeskConfig;
   /** Inbox items the user put away, and when. Newer activity brings them back. */
   inboxDismissed: Record<string, number>;

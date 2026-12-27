@@ -5,6 +5,8 @@ export const api = {
   boot: () => invoke<T.Boot>('boot'),
   saveConfig: (config: T.Config) => invoke<T.Config>('save_config', { config }),
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
+  /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */
+  setUpProject: (workspace: string, auto = false) => invoke<T.Run | null>('set_up_project', { workspace, auto }),
   saveHowto: (workspace: string, change: Partial<T.HowTo>) => invoke<void>('save_howto', { workspace, change }),
   saveSecret: (name: 'slack' | 'linear' | 'calendar', value: string) =>
     invoke<T.Boot['secrets'] & { slackMe?: string }>('save_secret', { name, value }),

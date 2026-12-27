@@ -1,13 +1,14 @@
 //! What tasks found out about running each project, for the tasks after them.
 
-use crate::engine::Engine;
+use crate::engine::{Engine, StartRequest};
+use crate::git;
 use crate::store::{Run, load, save};
 use crate::util::now_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const MAX_LINE: usize = 500;
 const MAX_NOTES: usize = 2000;
@@ -68,6 +69,34 @@ pub fn of(e: &Engine, workspace: &str) -> HowTo {
     e.howto.0.lock().unwrap().get(workspace).cloned().unwrap_or_default()
 }
 
+const SET_UP: &str = "Set this project up, so that later tasks can start right away. Nobody is watching, so don't ask anything: decide.
+
+1. Read how it is meant to be installed, checked and run: its documentation, scripts and CI.
+2. Install it here, really. Use the form that leaves lock files as they are, such as `npm ci` or `bun install --frozen-lockfile`. Every later task runs that command in a fresh copy, so afterwards `git status` has to be clean.
+3. Run the quickest check that means something.
+4. If it has an app or server, start that with serve and see that it answers.
+5. Call save_project_notes with the exact commands that worked, and what a newcomer would trip over. Always call it, also when only a part works or when earlier notes turn out to be right.
+
+This copy has only the committed files. If something needs a password, a key or an .env file, use the project's example file or its documented local stand-in. Don't look for the real ones, and don't copy anything from the user's own folder. Leave out what can't work without them, and put their names in the notes.
+
+Don't change any files of the project. End with two to four lines for the user: what works now, and what only they can add.";
+
+/// Let a task find out how a project runs. By itself (`auto`) only once for a project that
+/// is new here, and only where the sandbox holds what the project's own scripts do.
+pub async fn begin(e: &Arc<Engine>, workspace: &str, auto: bool) -> Result<Option<Run>, String> {
+    let ws = git::inspect(workspace).await;
+    let before: Vec<Run> = e.list_runs().into_iter().filter(|r| r.sets_up && r.workspace == ws.path).collect();
+    if let Some(busy) = before.iter().find(|r| r.active()) {
+        return Ok(Some(busy.clone()));
+    }
+    let new = before.is_empty() && of(e, &ws.path).is_empty();
+    if auto && !(new && ws.is_git && ws.has_commits && crate::tryout::possible(&e.config())) {
+        return Ok(None);
+    }
+    let title = format!("Set up {}", git::base_name(Path::new(&ws.path)));
+    e.start(StartRequest { prompt: SET_UP.into(), title, mode: "code".into(), workspace: ws.path, sets_up: true, ..Default::default() }).await.map(Some)
+}
+
 /// Changed by the user. Only what they changed, because a task may have
 /// updated the rest since they looked.
 pub fn edit(e: &Engine, workspace: &str, change: &Value) -> Result<(), String> {
@@ -126,6 +155,9 @@ pub fn learn(e: &Engine, run: &str, args: &Value) -> Result<String, String> {
     if new.fields().iter().any(|(_, text)| crate::proposals::secret(e, text)) {
         return Err("This looks like it contains a password or key. Leave it out.".into());
     }
+    if new.setup.contains("TOTA_WORKSPACE") || new.setup.contains(&r.workspace) {
+        return Err("The install command can't take anything from the user's own folder. Say in the notes what is missing.".into());
+    }
     put(e, |all| {
         let old = all.entry(r.workspace.clone()).or_default();
         for ((_, was), (_, now)) in old.fields().into_iter().zip(new.fields()) {
@@ -142,7 +174,8 @@ pub fn learn(e: &Engine, run: &str, args: &Value) -> Result<String, String> {
 /// For the instructions of a task that may change files.
 pub fn guidance(r: &Run, h: &HowTo) -> String {
     let mut p = String::new();
-    let known: Vec<String> = [("Install", &h.setup), ("Check", &h.check), ("Start the app", &h.run), ("It answers at", &h.url), ("Good to know", &h.notes)]
+    let done = r.messages.iter().any(|m| m.tool.as_deref() == Some("setup") && m.ok == Some(true) && m.text == h.setup);
+    let known: Vec<String> = [(if done { "Install (already done in this copy)" } else { "Install" }, &h.setup), ("Check", &h.check), ("Start the app", &h.run), ("It answers at", &h.url), ("Good to know", &h.notes)]
         .iter()
         .filter(|(_, text)| !text.is_empty())
         .map(|(name, text)| format!("- {name}: {text}\n"))

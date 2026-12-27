@@ -102,6 +102,11 @@ export default function AutomationTab({ tota, onProject }: { tota: Tota; onProje
             onSave={(v) => (v.trim() && Number(v) >= 0 ? void set({ perDay: Math.round(Number(v)) }) : tota.say('Tasks per day must be 0 or more', true))}
           />
         </Setting>
+        {tota.boot?.platform === 'macos' && (
+          <Setting title="Set up new projects" help={c.sandbox ? 'When you add a project, a task installs, checks and starts it in a separate copy, and remembers how. It runs the project’s own scripts, inside the sandbox.' : 'Needs the sandbox, which is off in Settings, Limits. You can still start it yourself on the project’s page.'}>
+            <Toggle on={c.setUpProjects && c.sandbox} disabled={!c.sandbox} label="Set up new projects" onChange={(setUpProjects) => void tota.updateConfig({ setUpProjects })} />
+          </Setting>
+        )}
       </div>
       <h2>What it does with each kind of work</h2>
       <div className={`panel ${c.desk.on ? '' : 'asleep'}`}>

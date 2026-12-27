@@ -61,6 +61,11 @@ async fn save_howto(e: Eng<'_>, workspace: String, change: Value) -> Res<()> {
 }
 
 #[tauri::command]
+async fn set_up_project(e: Eng<'_>, workspace: String, auto: bool) -> Res<Option<Run>> {
+    howto::begin(&e, &workspace, auto).await
+}
+
+#[tauri::command]
 async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
     let value = value.trim().to_string();
     match name.as_str() {
@@ -511,7 +516,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, save_config, save_howto, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            boot, save_config, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
             discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,

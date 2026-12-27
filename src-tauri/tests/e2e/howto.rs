@@ -144,3 +144,44 @@ async fn the_agent_sees_the_app_and_so_does_the_user() {
     t.engine.delete(&id).await.unwrap();
     assert!(!t.engine.paths.shots(&id).exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_project_is_set_up_without_anyone_watching() {
+    let Some(t) = setup("setup-alone") else { return };
+    let ws = tota_lib::git::inspect(&t.repo.display().to_string()).await.path;
+    let boxed = cfg!(target_os = "macos");
+    let before = sh(&t.repo, "git branch --list");
+
+    // The agent here does nothing with those instructions, so it finds nothing out and says so.
+    let first = howto::begin(&t.engine, &ws, true).await.unwrap();
+    assert_eq!(first.is_some(), boxed, "only a sandbox makes it safe to start by itself");
+    let r = match first {
+        Some(r) => r,
+        None => howto::begin(&t.engine, &ws, false).await.unwrap().unwrap(),
+    };
+    let r = t.done(&r.id).await;
+    assert!(r.status == Status::Error && r.title == "Set up app" && r.worktree.is_none(), "{r:#?}");
+    assert!(howto::begin(&t.engine, &ws, true).await.unwrap().is_none(), "it is not paid for again by itself");
+
+    // Nothing asks, nothing is kept but the notes. Not even at the step limit.
+    let mut c = t.engine.config();
+    c.max_steps_per_run = 3;
+    t.engine.save_config(c).unwrap();
+    let bash = |c: &str| ("bash", json!({ "command": c }));
+    let note = |setup: &str| ("save_project_notes", json!({ "setup": setup, "check": "true" }));
+    let steps = [note("cp $TOTA_WORKSPACE/.env ."), note("echo yes > installed.txt"), bash("sudo true"), bash("echo x > left.txt"), ("ask_user", json!({ "question": "Which?" })), bash("true"), bash("true"), bash("true")];
+    let id = t.start_with(&tools(&steps), "code", |r| r.sets_up = true).await;
+    let r = t.done(&id).await;
+    assert!(r.status == Status::Done && r.worktree.is_none() && r.branch.is_none() && r.files_changed == 0, "{r:#?}");
+    assert_eq!(tool(&r, "save_project_notes").iter().map(|m| m.ok.unwrap()).collect::<Vec<_>>(), [false, true]);
+    assert!(!tool(&r, "bash")[0].ok.unwrap());
+    assert_eq!((sh(&t.repo, "git branch --list"), sh(&t.repo, "git status --porcelain")), (before, String::new()));
+
+    // Later tasks start with it installed. One that stopped working doesn't hold them up.
+    let made = |r: &Run| Path::new(r.worktree.as_ref().unwrap()).join("installed.txt").exists();
+    let r = t.done(&t.start("Hello", "code").await).await;
+    assert_eq!((made(&r), r.messages.iter().any(|m| m.tool.as_deref() == Some("setup"))), (boxed, boxed));
+    howto::edit(&t.engine, &ws, &json!({ "setup": "exit 3" })).unwrap();
+    let r = t.done(&t.start("Hello", "code").await).await;
+    assert!(r.status == Status::Done && !made(&r), "{r:#?}");
+}
