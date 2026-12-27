@@ -11,7 +11,7 @@ You can run tasks in several projects at once; the sidebar lists your projects a
 
 Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit** or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits always works in its own copy.
 
-**Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post by themselves.
+**Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
 
 ## Your day
 

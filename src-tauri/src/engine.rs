@@ -462,6 +462,8 @@ impl Engine {
         self.update(id, |r| {
             r.auto_rounds = 0;
             r.auto_sha = None;
+            // The user is here now, so what comes next waits for them.
+            r.auto_send = false;
             r.unsent.push(text.into());
             r.status = Status::Queued;
         });
