@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
+use crate::util::{command, home_dir, run, write_atomic};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,28 +36,22 @@ pub struct PiTestResult {
     pub message: String,
 }
 
-fn pi_agent_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".pi").join("agent")
+pub fn pi_agent_dir() -> PathBuf {
+    std::env::var_os("PI_CODING_AGENT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".pi").join("agent"))
 }
 
 async fn resolve_pi_binary() -> (Option<String>, Option<String>) {
-    for bin in ["/opt/homebrew/bin/pi", "/usr/local/bin/pi", "pi"] {
-        if let Ok(out) = Command::new(bin).arg("--version").output().await {
-            if out.status.success() {
-                let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return (
-                    Some(bin.to_string()),
-                    Some(if ver.is_empty() {
-                        "installed".to_string()
-                    } else {
-                        ver
-                    }),
-                );
-            }
-        }
-    }
-    (None, None)
+    let Ok(ver) = run("pi", &["--version"], &home_dir()).await else {
+        return (None, None);
+    };
+    let finder = if cfg!(windows) { "where" } else { "which" };
+    let path = run(finder, &["pi"], &home_dir()).await.unwrap_or_else(|_| "pi".into());
+    (
+        Some(path.lines().next().unwrap_or("pi").to_string()),
+        Some(ver.trim().to_string()),
+    )
 }
 
 pub async fn get_pi_config() -> PiConfig {
@@ -69,8 +63,8 @@ pub async fn get_pi_config() -> PiConfig {
     let mut default_model = String::new();
     let mut default_thinking_level = "medium".to_string();
 
-    if let Ok(raw) = fs::read_to_string(&settings_path) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+    if let Ok(raw) = fs::read_to_string(&settings_path)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
             default_provider = v
                 .get("defaultProvider")
                 .and_then(|s| s.as_str())
@@ -87,24 +81,22 @@ pub async fn get_pi_config() -> PiConfig {
                 .unwrap_or("medium")
                 .to_string();
         }
-    }
 
     let mut configured_providers = vec![];
-    if let Ok(raw) = fs::read_to_string(&auth_path) {
-        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&raw) {
+    if let Ok(raw) = fs::read_to_string(&auth_path)
+        && let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&raw) {
             for (k, _) in map {
                 configured_providers.push(k);
             }
             configured_providers.sort();
         }
-    }
 
     let (binary_path, version) = resolve_pi_binary().await;
 
     let mut models = vec![];
-    if let Some(bin) = binary_path.as_deref() {
-        if let Ok(out) = Command::new(bin).arg("--list-models").output().await {
-            if out.status.success() {
+    if binary_path.is_some()
+        && let Ok(out) = command("pi").arg("--list-models").stdin(Stdio::null()).output().await
+            && out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines().skip(1) {
                     let cols: Vec<&str> = line.split_whitespace().collect();
@@ -118,8 +110,6 @@ pub async fn get_pi_config() -> PiConfig {
                     }
                 }
             }
-        }
-    }
 
     PiConfig {
         binary_path,
@@ -134,6 +124,17 @@ pub async fn get_pi_config() -> PiConfig {
     }
 }
 
+/// Read a JSON object to edit. A file we can't parse is left alone.
+fn read_object(path: &std::path::Path) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(format!("Could not read {}: {e}", path.display())),
+        Ok(raw) if raw.trim().is_empty() => Ok(Default::default()),
+        Ok(raw) => serde_json::from_str(&raw)
+            .map_err(|e| format!("{} is not valid JSON ({e}), so it was left unchanged.", path.display())),
+    }
+}
+
 pub fn save_pi_settings(
     provider: &str,
     model: &str,
@@ -143,11 +144,7 @@ pub fn save_pi_settings(
     fs::create_dir_all(&dir).map_err(|e| format!("Failed creating ~/.pi/agent: {e}"))?;
     let path = dir.join("settings.json");
 
-    let mut obj = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let mut obj = read_object(&path)?;
 
     if !provider.trim().is_empty() {
         obj.insert(
@@ -170,7 +167,7 @@ pub fn save_pi_settings(
 
     let json = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
         .map_err(|e| format!("Failed serializing pi settings: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("Failed writing ~/.pi/agent/settings.json: {e}"))
+    write_atomic(&path, &json, false)
 }
 
 pub fn save_pi_api_key(provider: &str, api_key: &str) -> Result<(), String> {
@@ -184,11 +181,7 @@ pub fn save_pi_api_key(provider: &str, api_key: &str) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| format!("Failed creating ~/.pi/agent: {e}"))?;
     let path = dir.join("auth.json");
 
-    let mut obj = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let mut obj = read_object(&path)?;
 
     obj.insert(
         provider,
@@ -200,15 +193,7 @@ pub fn save_pi_api_key(provider: &str, api_key: &str) -> Result<(), String> {
 
     let json = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
         .map_err(|e| format!("Failed serializing auth.json: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("Failed writing ~/.pi/agent/auth.json: {e}"))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
-
-    Ok(())
+    write_atomic(&path, &json, true)
 }
 
 pub async fn test_pi_connection(
@@ -224,8 +209,8 @@ pub async fn test_pi_connection(
         };
     };
 
-    let mut cmd = Command::new(&bin);
-    cmd.arg("--mode").arg("rpc");
+    let mut cmd = command("pi");
+    cmd.args(["--mode", "rpc", "--no-session", "--no-tools"]);
     if let Some(p) = provider.filter(|s| !s.trim().is_empty()) {
         cmd.arg("--provider").arg(p.trim());
     }
@@ -278,21 +263,12 @@ pub async fn test_pi_connection(
 
     let read_fut = async {
         let mut lines = BufReader::new(stdout).lines();
-        let mut reply = String::new();
         while let Ok(Some(line)) = lines.next_line().await {
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
                 let kind = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                if kind == "message_update" {
-                    if let Some(delta) = val
-                        .get("assistantMessageEvent")
-                        .and_then(|e| e.get("delta"))
-                        .and_then(|d| d.as_str())
-                    {
-                        reply.push_str(delta);
-                    }
-                } else if kind == "message_end" {
-                    if let Some(m) = val.get("message") {
-                        if m.get("role").and_then(|r| r.as_str()) == Some("assistant") {
+                if kind == "message_end" {
+                    if let Some(m) = val.get("message")
+                        && m.get("role").and_then(|r| r.as_str()) == Some("assistant") {
                             if m.get("stopReason").and_then(|s| s.as_str()) == Some("error") {
                                 let raw = m
                                     .get("errorMessage")
@@ -304,16 +280,15 @@ pub async fn test_pi_connection(
                                     ok: false,
                                     message: format!(
                                         "{p}/{mod_name}: {}",
-                                        crate::pi_rpc::extract_clean_error(raw)
+                                        crate::engine::clean_error(raw)
                                     ),
                                 };
                             }
                             return PiTestResult {
                                 ok: true,
-                                message: format!("Connected! Reply: {}", reply.trim()),
+                                message: "Connected. The model replied.".to_string(),
                             };
                         }
-                    }
                 } else if kind == "response"
                     && val.get("success").and_then(|b| b.as_bool()) == Some(false)
                 {
@@ -334,11 +309,11 @@ pub async fn test_pi_connection(
         }
     };
 
-    let res = match tokio::time::timeout(Duration::from_secs(18), read_fut).await {
+    let res = match tokio::time::timeout(Duration::from_secs(45), read_fut).await {
         Ok(r) => r,
         Err(_) => PiTestResult {
             ok: false,
-            message: "Timed out waiting for pi response (18s)".to_string(),
+            message: "Timed out waiting for pi response (45s)".to_string(),
         },
     };
     let _ = child.kill().await;

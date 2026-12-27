@@ -1,0 +1,600 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle, ArrowLeft, Check, ChevronRight, Code2, ExternalLink, Folder, GitPullRequest, Square, Terminal, Trash2, Undo2, X,
+} from 'lucide-react';
+import type { Changes, Message, Run } from '../lib/types';
+import type { Tota } from '../lib/useTota';
+import { useMessages } from '../lib/useTota';
+import { api, errorText } from '../lib/api';
+import { baseName, isActive, modeName, money, plural } from '../lib/format';
+import Diff from './Diff';
+import GateCard from './GateCard';
+import { Empty, Md, Menu, openLink, StatusTag, type MenuItem } from './ui';
+
+type Tab = 'chat' | 'changes';
+
+export default function RunView({
+  run,
+  tota,
+  onBack,
+  onStarted,
+  onSettings,
+}: {
+  run: Run;
+  tota: Tota;
+  onBack: () => void;
+  onStarted: (id: string) => void;
+  onSettings: () => void;
+}) {
+  const messages = useMessages(run.id);
+  const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : 'chat');
+  const active = isActive(run.status);
+  const hasTree = run.mode === 'code' && !!run.worktree;
+
+  // Show the result when a run you are watching finishes.
+  const before = useRef(run.status);
+  useEffect(() => {
+    if (before.current !== run.status && run.status === 'review') setTab('changes');
+    before.current = run.status;
+  }, [run.status]);
+
+  const lastReply = useMemo(
+    () => [...(messages ?? [])].reverse().find((m) => m.role === 'assistant' && m.text.trim())?.text ?? '',
+    [messages],
+  );
+
+  const menu: MenuItem[] = [
+    { label: 'Open in editor', icon: <Code2 size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'editor')) },
+    { label: 'Open in terminal', icon: <Terminal size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'terminal')) },
+    { label: 'Show folder', icon: <Folder size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'folder')) },
+  ];
+  if (!active) {
+    if (hasTree) {
+      menu.push({
+        label: 'Discard changes',
+        icon: <Undo2 size={14} />,
+        danger: true,
+        confirm: 'Discard for good?',
+        run: () => void tota.attempt(() => api.discard(run.id), 'Changes discarded'),
+      });
+    }
+    menu.push({
+      label: 'Delete task',
+      icon: <Trash2 size={14} />,
+      danger: true,
+      confirm: hasTree && run.status === 'review' ? 'Delete task and its changes?' : 'Delete for good?',
+      run: () => void tota.attempt(async () => {
+        await api.remove(run.id);
+        onBack();
+      }),
+    });
+  }
+
+  const meta = [
+    modeName[run.mode],
+    baseName(run.workspace),
+    run.model,
+    run.steps > 0 && plural(run.steps, 'step'),
+    run.costUsd > 0 && money(run.costUsd),
+  ].filter(Boolean);
+
+  return (
+    <section className="run-view">
+      <header className="run-head">
+        <button className="btn icon" aria-label="Back" onClick={onBack}>
+          <ArrowLeft size={15} />
+        </button>
+        <div className="run-head-text">
+          <h1>{run.title}</h1>
+          <p>{meta.join(' · ')}</p>
+        </div>
+        <StatusTag run={run} />
+        {run.source?.url && (
+          <button className="btn" onClick={() => openLink(run.source!.url!)}>
+            {run.source.label}
+            <ExternalLink size={13} />
+          </button>
+        )}
+        {active && (
+          <button className="btn" onClick={() => void tota.attempt(() => api.stop(run.id))}>
+            <Square size={11} fill="currentColor" />
+            Stop
+          </button>
+        )}
+        <Menu items={menu} />
+      </header>
+
+      {run.mode === 'code' && (
+        <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
+            Conversation
+          </button>
+          <button role="tab" aria-selected={tab === 'changes'} onClick={() => setTab('changes')}>
+            Changes
+            {run.filesChanged > 0 && <span className="count">{run.filesChanged}</span>}
+          </button>
+        </div>
+      )}
+
+      {run.pr && <PrBar run={run} tota={tota} />}
+
+      {tab === 'changes' && run.mode === 'code' ? (
+        <ChangesTab run={run} tota={tota} messages={messages ?? []} />
+      ) : (
+        <>
+          {messages === null ? null : <Transcript run={run} messages={messages} onSettings={onSettings} />}
+          {run.gates.map((g) => (
+            <GateCard key={g.id} run={run} gate={g} tota={tota} />
+          ))}
+          {run.mode === 'review' && run.status === 'done' && lastReply && (
+            <ReviewActions run={run} review={lastReply} tota={tota} onStarted={onStarted} />
+          )}
+          {run.status === 'review' && (
+            <div className="line boxed">
+              <span>
+                {plural(run.filesChanged, 'changed file')}, ready to review
+              </span>
+              <button className="btn primary" onClick={() => setTab('changes')}>
+                Review changes
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function PrBar({ run, tota }: { run: Run; tota: Tota }) {
+  const pr = run.pr!;
+  const checks = { pass: 'Checks passed', fail: 'Checks failed', pending: 'Checks running', none: 'No checks' }[pr.checks];
+  const review = { APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Awaiting review' }[pr.review];
+  const state = pr.state === 'OPEN' ? (pr.isDraft ? 'Draft' : 'Open') : pr.state === 'MERGED' ? 'Merged' : 'Closed';
+  return (
+    <div className="line boxed">
+      <span className="line-left">
+        <GitPullRequest size={15} />
+        <strong>Pull request {pr.number ? `#${pr.number}` : ''}</strong>
+        <span className="dim">{[state, pr.state === 'OPEN' && checks, review].filter(Boolean).join(' · ')}</span>
+      </span>
+      <span className="btns">
+        <button className="btn" onClick={() => void tota.attempt(() => api.refreshPrs(), 'Status updated')}>
+          Refresh
+        </button>
+        <button className="btn" onClick={() => openLink(pr.url)}>
+          Open on GitHub
+          <ExternalLink size={13} />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+// ---- conversation -----------------------------------------------------------
+
+function Transcript({ run, messages, onSettings }: { run: Run; messages: Message[]; onSettings: () => void }) {
+  const end = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  // Follow new output unless the reader has scrolled up.
+  useEffect(() => {
+    const box = end.current?.closest('.scroll');
+    if (!box) return;
+    const onScroll = () => {
+      stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    };
+    box.addEventListener('scroll', onScroll);
+    return () => box.removeEventListener('scroll', onScroll);
+  }, []);
+  useEffect(() => {
+    if (stick.current) end.current?.scrollIntoView({ block: 'end' });
+  }, [messages, run.gates.length]);
+
+  // Fold runs of tool calls together so the conversation stays readable.
+  const blocks = useMemo(() => {
+    const out: (Message | Message[])[] = [];
+    for (const m of messages) {
+      if (m.role === 'tool' && (m.tool === 'submit_plan' || m.tool === 'ask_user')) continue;
+      if (m.role === 'assistant' && !m.text.trim()) continue;
+      const last = out[out.length - 1];
+      if (m.role === 'tool' && Array.isArray(last)) last.push(m);
+      else out.push(m.role === 'tool' ? [m] : m);
+    }
+    return out;
+  }, [messages]);
+
+  return (
+    <div className="transcript">
+      {blocks.map((b, i) =>
+        Array.isArray(b) ? (
+          <Tools key={b[0].id} tools={b} live={i === blocks.length - 1 && run.status === 'running'} />
+        ) : (
+          <Bubble key={b.id} m={b} onSettings={onSettings} />
+        ),
+      )}
+      {(run.status === 'running' || run.status === 'queued') && (
+        <div className="working">
+          <span className="spinner" />
+          {run.status === 'queued' ? 'Waiting for another task to finish' : 'Working'}
+        </div>
+      )}
+      <div ref={end} className="transcript-end" />
+    </div>
+  );
+}
+
+const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSettings: () => void }) {
+  if (m.role === 'user') return <div className="bubble-user">{m.text}</div>;
+  if (m.role === 'assistant') return <Md text={m.text} />;
+  if (m.role === 'info') return <div className="info">{m.text}</div>;
+  const setup = /api key|auth|credential|not installed|401|403|model|spending limit/i.test(m.text);
+  return (
+    <div className="error-box">
+      <AlertTriangle size={15} />
+      <div>
+        <div className="error-text">{m.text}</div>
+        {setup && (
+          <button className="btn" onClick={onSettings}>
+            Open settings
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});
+
+const VERBS: Record<string, string> = {
+  read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
+  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes',
+};
+
+function Tools({ tools, live }: { tools: Message[]; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const failed = tools.filter((t) => t.ok === false).length;
+  const shown = open || tools.length <= 3 ? tools : live ? tools.slice(-2) : [];
+  return (
+    <div className="tools">
+      {tools.length > 3 && (
+        <button className="tools-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronRight size={13} className={`chev ${open ? 'open' : ''}`} />
+          {plural(tools.length, 'step')}
+          {failed > 0 && <span className="minus">{failed} failed</span>}
+        </button>
+      )}
+      {shown.map((t) => (
+        <Tool key={t.id} t={t} />
+      ))}
+    </div>
+  );
+}
+
+const Tool = React.memo(function Tool({ t }: { t: Message }) {
+  const [open, setOpen] = useState(false);
+  const canOpen = !!t.output || t.text.includes('\n') || t.text.length > 90;
+  return (
+    <div className="tool">
+      <button className="tool-line" disabled={!canOpen} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className={`tool-dot ${t.ok === undefined ? 'live' : t.ok ? 'ok' : 'bad'}`}>
+          {t.ok === undefined ? <span className="spinner" /> : t.ok ? <Check size={12} /> : <X size={12} />}
+        </span>
+        <span>{VERBS[t.tool ?? ''] ?? t.tool}</span>
+        <span className="tool-arg">{t.text.split('\n')[0]}</span>
+      </button>
+      {open && <pre className="tool-out">{[t.text.includes('\n') || t.text.length > 90 ? t.text : '', t.output].filter(Boolean).join('\n\n')}</pre>}
+    </div>
+  );
+});
+
+// ---- changes ------------------------------------------------------------------
+
+const CHECK = /\b(test|tests|jest|vitest|pytest|rspec|lint|eslint|tsc|typecheck|clippy|build|check|mypy|ruff)\b/i;
+
+function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: Message[] }) {
+  const [changes, setChanges] = useState<Changes | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [form, setForm] = useState(false);
+  const [outgoing, setOutgoing] = useState<Changes | null>(null);
+  // The task began from the user's uncommitted edits, which a pull request would include.
+  const mixed = !!run.headSha && run.headSha !== run.baseSha;
+  const active = isActive(run.status);
+
+  const load = useCallback(async () => {
+    try {
+      setChanges(await api.changes(run.id));
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [run.id]);
+  useEffect(() => {
+    void load();
+  }, [load, run.updatedAt]);
+
+  const act = async (name: string, fn: () => Promise<unknown>, done?: string) => {
+    setBusy(name);
+    const ok = await tota.attempt(fn, done);
+    setBusy(null);
+    // The likeliest refusal is "changed since you looked", so look again.
+    if (!ok) await load();
+    return ok;
+  };
+
+  if (error) return <Empty title="Could not read the changes">{error}</Empty>;
+  if (!changes) return null;
+  if (changes.files.length === 0) {
+    return (
+      <Empty title={run.outcome === 'discarded' ? 'These changes were discarded' : active ? 'No changes yet' : 'This task changed no files'} />
+    );
+  }
+
+  const checks = messages.filter((m) => m.tool === 'bash' && m.ok !== undefined && CHECK.test(m.text));
+  const ev = run.evidence;
+  const applied = run.appliedTree === changes.tree;
+  const published = run.outcome === 'pr' && run.settledTree === changes.tree;
+  const settled = applied || published;
+  const shown = form && outgoing ? outgoing : changes;
+  const openForm = async () => {
+    if (mixed) {
+      setBusy('load');
+      const ok = await tota.attempt(async () => setOutgoing(await api.changes(run.id, true)));
+      setBusy(null);
+      if (!ok) return;
+    }
+    setForm(true);
+  };
+
+  return (
+    <div className="changes">
+      {form && outgoing && (
+        <div className="warn">
+          <AlertTriangle size={14} />
+          This pull request also includes the uncommitted edits you started from. The full change is shown below.
+        </div>
+      )}
+      {shown.warnings.map((w) => (
+        <div key={w} className="warn">
+          <AlertTriangle size={14} />
+          {w}
+        </div>
+      ))}
+
+      {(ev || checks.length > 0) && !active && (
+        <div className="evidence">
+          {ev?.summary && (
+            <div>
+              <h3>What changed</h3>
+              <p>{ev.summary}</p>
+            </div>
+          )}
+          {ev?.verification && (
+            <div>
+              <h3>How it was checked, according to the agent</h3>
+              <p>{ev.verification}</p>
+            </div>
+          )}
+          <div>
+            <h3>Checks Tota saw run</h3>
+            {checks.length === 0 ? (
+              <p>None. No test, lint or build command ran.</p>
+            ) : (
+              <ul className="checks">
+                {checks.slice(-6).map((c) => (
+                  <li key={c.id} className={c.ok ? 'ok' : 'bad'}>
+                    {c.ok ? <Check size={13} /> : <X size={13} />}
+                    <code>{c.text.split('\n')[0]}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {!!ev?.assumptions?.length && <List title="Assumptions" items={ev.assumptions} />}
+          {!!ev?.untested?.length && <List title="Not tested" items={ev.untested} />}
+        </div>
+      )}
+
+      <Diff diff={shown.diff} files={shown.files} />
+
+      {!active && (
+        <div className="decide">
+          {form ? (
+            <PrForm
+              run={run}
+              tota={tota}
+              busy={busy === 'pr'}
+              onCancel={() => setForm(false)}
+              onSubmit={async (f) => {
+                const ok = await act('pr', async () => {
+                  const { warning } = await api.publish({ ...f, runId: run.id, tree: shown.tree });
+                  tota.say(warning ?? (run.pr ? 'Pull request updated' : 'Pull request opened'), !!warning);
+                });
+                if (ok) setForm(false);
+                // Keep what was typed, but show what would be sent now.
+                else if (mixed) await openForm();
+              }}
+            />
+          ) : (
+            <>
+              <span className="dim">
+                {settled ? 'Nothing new since your last decision.' : `Based on ${run.baseBranch || 'your last commit'}`}
+              </span>
+              <span className="btns">
+                <button
+                  className="btn"
+                  disabled={!!busy || applied}
+                  title="Copy these changes into your working tree, uncommitted"
+                  onClick={() => void act('apply', () => api.apply(run.id, changes.tree), 'Applied to your working tree')}
+                >
+                  {busy === 'apply' ? 'Applying…' : 'Apply to my files'}
+                </button>
+                <button className="btn primary" disabled={!!busy || published} onClick={() => void openForm()}>
+                  <GitPullRequest size={14} />
+                  {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
+                </button>
+              </span>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function List({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div>
+      <h3>{title}</h3>
+      <ul>
+        {items.map((i) => (
+          <li key={i}>{i}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PrForm({
+  run,
+  tota,
+  busy,
+  onCancel,
+  onSubmit,
+}: {
+  run: Run;
+  tota: Tota;
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (f: { title: string; body: string; draft: boolean; reportBack: boolean }) => void;
+}) {
+  const ev = run.evidence;
+  const src = run.source && run.source.kind !== 'github' ? run.source : null;
+  const [title, setTitle] = useState(ev?.prTitle || run.title);
+  const [body, setBody] = useState(() =>
+    [
+      ev?.summary,
+      ev?.verification && `**Verification**\n${ev.verification}`,
+      ev?.untested?.length && `**Not tested**\n${ev.untested.map((u) => `- ${u}`).join('\n')}`,
+      src?.kind === 'linear' && `Linear: ${src.url || src.label}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+  );
+  const [draft, setDraft] = useState(tota.config?.githubDraftDefault ?? true);
+  const [reportBack, setReportBack] = useState(false);
+  const update = run.pr?.state === 'OPEN';
+  return (
+    <form
+      className="pr-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit({ title, body, draft, reportBack: reportBack && !update });
+      }}
+    >
+      <input
+        className="field"
+        aria-label={update ? 'Commit message' : 'Pull request title'}
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        required
+        autoFocus
+      />
+      {!update && (
+        <textarea className="field" aria-label="Description" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+      )}
+      <div className="pr-form-foot">
+        {!update && (
+          <label className="check">
+            <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
+            Draft
+          </label>
+        )}
+        {!update && src && (
+          <label className="check">
+            <input type="checkbox" checked={reportBack} onChange={(e) => setReportBack(e.target.checked)} />
+            Post the link to {src.label}
+          </label>
+        )}
+        <span className="btns">
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || !title.trim()}>
+            {busy ? 'Pushing…' : update ? 'Push update' : `Push and open${draft ? ' draft' : ''}`}
+          </button>
+        </span>
+      </div>
+    </form>
+  );
+}
+
+// ---- reviews --------------------------------------------------------------------
+
+function ReviewActions({
+  run,
+  review,
+  tota,
+  onStarted,
+}: {
+  run: Run;
+  review: string;
+  tota: Tota;
+  onStarted: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pr = run.source?.kind === 'github' ? run.source : null;
+  if (editing !== null) {
+    return (
+      <div className="gate">
+        <div className="gate-title">Post to {pr!.label} as a comment review</div>
+        <textarea className="field" rows={12} value={editing} onChange={(e) => setEditing(e.target.value)} />
+        <div className="gate-actions">
+          <button className="btn" onClick={() => setEditing(null)}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            disabled={busy || !editing.trim()}
+            onClick={async () => {
+              setBusy(true);
+              if (await tota.attempt(() => api.postReview(run.id, editing), 'Review posted')) setEditing(null);
+              setBusy(false);
+            }}
+          >
+            Post review
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="line boxed">
+      <span className="dim">{pr ? 'Nothing is posted until you choose to.' : 'Turn these findings into a task.'}</span>
+      <span className="btns">
+        {pr ? (
+          <button className="btn primary" onClick={() => setEditing(review)}>
+            Post to {pr.label}…
+          </button>
+        ) : (
+          <button
+            className="btn primary"
+            onClick={() =>
+              void tota.attempt(async () => {
+                const next = await api.start({
+                  mode: 'code',
+                  workspace: run.workspace,
+                  title: `Fix: ${run.title}`,
+                  includeUncommitted: true,
+                  prompt: `Fix the real problems found in this review. Check each against the code first and skip any that are wrong, saying why.\n\n${review}`,
+                });
+                onStarted(next.id);
+              })
+            }
+          >
+            Fix these
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}

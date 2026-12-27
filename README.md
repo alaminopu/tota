@@ -1,45 +1,66 @@
 # Tota
 
-> **Status: Alpha — In Development**
-> Tota is an early-stage prototype under active development. Expect breaking changes, rough edges, and placeholder integrations while the core runtime is being built.
+> **Status: beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox.
 
-Tota is a calm, cross-platform autonomous engineering desktop app (**Tauri v2 + Rust + React + TypeScript**) backed by [`pi`](https://github.com/badlogic/pi-mono) (`pi --mode rpc`).
+Tota is a desktop app for handing coding tasks to an agent and reviewing the result. It runs [`pi`](https://github.com/badlogic/pi-mono) for you (Tauri v2, Rust, React).
 
-## Current Capabilities (Alpha)
+## How it works
 
-- **Native cross-platform shell** — lightweight Tauri v2 desktop app (macOS, Windows, Linux) with a warm, calm workspace UI.
-- **Live `pi` RPC harness** — spawns isolated `pi --mode rpc` subprocesses from Rust, streams JSONL text/tool events to the UI, supports follow-up steering, and stops active workers on **Pause**.
-- **Human-in-the-loop workflows (UI prototype)** — expandable **Today** sheets for PR approvals (with Evidence Pack, code diff, reversible/irreversible side-effect ledger, and SHA-bound stale approval protection), **Plan Gates**, **Clarifications**, **Code & Review** chat, **Routines**, **Agents & Memory**, **Outcomes**, and **Trust & Tools**.
+1. Open a git repository and describe a change.
+2. Tota creates a git worktree on its own branch and runs `pi` there. Your files are not touched.
+3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
+4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
-## Prerequisites
+If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
 
-- [Bun](https://bun.sh/) (or Node.js 20+)
-- [Rust](https://rustup.rs/) (`rustc >= 1.89`)
-- [`pi`](https://github.com/badlogic/pi-mono) installed in `PATH` (optional for UI preview, required for live runs)
+**Review** and **Ask** tasks are read-only. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
+
+## Requirements
+
+- [`pi`](https://github.com/badlogic/pi-mono) and a model provider key or subscription login (set up under Settings, Agent)
+- git
+- [GitHub CLI](https://cli.github.com), signed in, for pull requests
+
+## Safety, and its limits
+
+- **Sandbox (macOS):** shell commands, file reads and edits, and git run in a sandbox. They can write only to the task's worktree, temp folders and package caches. They cannot read the keychain, model keys, Tota's tokens or common credential folders. Network access stays open. `pi` itself, and any pi extensions you installed, run outside the sandbox.
+- **Linux and Windows:** there is no sandbox. Commands run with your permissions and can read your credentials, so only work with content you trust.
+- **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
+- **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.
+- **Limits:** a daily spending limit (from pi's cost estimates), a step limit and a concurrency limit.
+- Tokens are stored in `~/.tota/secrets.json`, unencrypted and readable only by your user account.
 
 ## Development
 
+Needs [Bun](https://bun.sh) and [Rust](https://rustup.rs) 1.89 or later.
+
 ```bash
 bun install
-bun run tauri:dev
+bun run tauri:dev     # the app
+bun run dev           # only the UI, in a browser, with sample data (?fresh for first launch)
+bun run test          # unit and end-to-end tests; needs pi, uses a scripted local model
+bun run tauri:build   # installable bundle
 ```
 
-## Local Emulator Stack (Slack, Linear, GitHub)
-
-Tota ships with a Docker Compose dev stack powered by [`brekkylab/backlot`](https://github.com/brekkylab/backlot) so you can develop and test Slack, Linear, and GitHub workflows locally without live workspace tokens or rate limits:
+Two tests use real services and only run when asked, from `src-tauri`:
 
 ```bash
-docker compose up -d
+TOTA_LIVE_REPO=/path/to/clone cargo test --test e2e live_github -- --ignored   # opens a draft PR there; close it yourself
+cargo test --test e2e live_slack -- --ignored --nocapture                      # reads with the tokens saved in Tota; never posts
 ```
 
-Default emulated endpoints:
-- **Backlot root:** `http://127.0.0.1:8000`
-- **Slack Web API:** `http://127.0.0.1:8000/slack/api`
-- **Linear GraphQL:** `http://127.0.0.1:8000/linear/graphql`
-- **GitHub API:** `http://127.0.0.1:8000/github`
+The macOS build is signed ad hoc, not notarized. On another Mac, allow it once under System Settings, Privacy & Security. To distribute it, set `APPLE_SIGNING_IDENTITY` and notarization credentials for a Developer ID ([guide](https://v2.tauri.app/distribute/sign/macos/)).
 
-## Production Bundle
+Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
-```bash
-bun run tauri:build
-```
+| Path | Purpose |
+| --- | --- |
+| `src-tauri/src/engine.rs` | Owns tasks: pi processes, approvals, limits, apply and publish |
+| `src-tauri/src/git.rs` | Worktrees, diffs, commits |
+| `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
+| `src-tauri/src/routines.rs`, `integrations.rs` | Triggers; Slack, Linear and GitHub |
+| `src/lib/useTota.ts` | UI state, mirrored from engine events |
+
+### Demo Slack and Linear data
+
+`docker compose up -d` starts [Backlot](https://github.com/brekkylab/backlot), a local emulator. Then turn on **Use demo data** in Settings, Slack.

@@ -1,0 +1,212 @@
+import React, { useState } from 'react';
+import { CircleHelp, ClipboardList, FileWarning, Gauge, Terminal } from 'lucide-react';
+import type { Gate, Run } from '../lib/types';
+import type { Tota } from '../lib/useTota';
+import { api } from '../lib/api';
+import { Md } from './ui';
+
+/** One decision the agent is waiting on. Used in Today and inside a task. */
+export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; tota: Tota }) {
+  const [note, setNote] = useState('');
+  const [remember, setRemember] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const p = gate.payload;
+
+  const answer = async (response: Record<string, unknown>) => {
+    setBusy(true);
+    if (!(await tota.attempt(() => api.answer(run.id, gate.id, response)))) setBusy(false);
+  };
+  const feedback = note.trim() || undefined;
+
+  const noteField = (placeholder: string) => (
+    <input className="field" placeholder={placeholder} value={note} onChange={(e) => setNote(e.target.value)} />
+  );
+  const buttons = (yes: string, no: string, extra?: React.ReactNode) => (
+    <div className="gate-actions">
+      <button className="btn" disabled={busy} onClick={() => void answer({ approved: false, feedback })}>
+        {no}
+      </button>
+      {extra}
+      <button className="btn primary" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+        {yes}
+      </button>
+    </div>
+  );
+
+  if (gate.kind === 'plan') {
+    return (
+      <Shell icon={<ClipboardList size={16} />} title="Approve this plan?">
+        <div className="gate-doc">
+          <Md text={String(p.plan ?? '')} />
+        </div>
+        {noteField('Notes or changes (optional)')}
+        <div className="gate-actions">
+          {feedback && (
+            <label className="check" title="Requesting changes also saves this note as a rule in Settings, Workspace">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              Make this a rule for this project
+            </label>
+          )}
+          <button
+            className="btn"
+            disabled={busy || !feedback}
+            title={feedback ? undefined : 'Write what should change first'}
+            onClick={() => {
+              if (remember && feedback) {
+                const memory = tota.config?.memory ?? [];
+                const rule = { id: `m-${Date.now()}`, rule: feedback, workspace: run.workspace, createdAt: Date.now() };
+                void tota.updateConfig({ memory: [...memory, rule] });
+              }
+              void answer({ approved: false, feedback });
+            }}
+          >
+            Request changes
+          </button>
+          <button className="btn primary" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+            Approve and start
+          </button>
+        </div>
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'question') {
+    const options: string[] = Array.isArray(p.options) ? p.options : [];
+    return (
+      <Shell icon={<CircleHelp size={16} />} title={String(p.question ?? 'Question')}>
+        {options.length > 0 && (
+          <div className="gate-options">
+            {options.map((o) => (
+              <button key={o} className="btn" disabled={busy} onClick={() => void answer({ answer: o })}>
+                {o}
+              </button>
+            ))}
+          </div>
+        )}
+        <form
+          className="gate-reply"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (feedback) void answer({ answer: feedback });
+          }}
+        >
+          {noteField(options.length ? 'Or write your own answer' : 'Your answer')}
+          <button className="btn primary" disabled={busy || !feedback}>
+            Send
+          </button>
+        </form>
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'command') {
+    return (
+      <Shell icon={<Terminal size={16} />} title="Allow this command?" sub={String(p.reason ?? '')}>
+        <pre className="gate-code">{String(p.command ?? '')}</pre>
+        {noteField('If you decline, say why (optional)')}
+        {buttons(
+          'Allow once',
+          'Decline',
+          <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
+            Allow for this task
+          </button>,
+        )}
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'path') {
+    return (
+      <Shell icon={<FileWarning size={16} />} title={`Allow editing ${p.path}?`} sub="This matches your sensitive paths">
+        {p.preview && <pre className="gate-code">{String(p.preview)}</pre>}
+        {noteField('If you decline, say why (optional)')}
+        {buttons(
+          'Allow once',
+          'Decline',
+          <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
+            Allow for this file
+          </button>,
+        )}
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'steps') {
+    return (
+      <Shell icon={<Gauge size={16} />} title="Keep going?" sub={`This task has taken ${p.steps} steps, which is your limit.`}>
+        {buttons('Keep going', 'Stop here')}
+      </Shell>
+    );
+  }
+
+  // Dialogs from the user's own pi extensions.
+  const title = String(p.title ?? 'Input needed');
+  if (gate.kind === 'select') {
+    return (
+      <Shell icon={<CircleHelp size={16} />} title={title}>
+        <div className="gate-options">
+          {(p.options ?? []).map((o: string) => (
+            <button key={o} className="btn" disabled={busy} onClick={() => void answer({ value: o })}>
+              {o}
+            </button>
+          ))}
+          <button className="btn" disabled={busy} onClick={() => void answer({ cancelled: true })}>
+            Cancel
+          </button>
+        </div>
+      </Shell>
+    );
+  }
+  if (gate.kind === 'confirm') {
+    return (
+      <Shell icon={<CircleHelp size={16} />} title={title} sub={String(p.message ?? '')}>
+        <div className="gate-actions">
+          <button className="btn" disabled={busy} onClick={() => void answer({ confirmed: false })}>
+            No
+          </button>
+          <button className="btn primary" disabled={busy} onClick={() => void answer({ confirmed: true })}>
+            Yes
+          </button>
+        </div>
+      </Shell>
+    );
+  }
+  return (
+    <Shell icon={<CircleHelp size={16} />} title={title}>
+      {noteField(String(p.placeholder ?? ''))}
+      <div className="gate-actions">
+        <button className="btn" disabled={busy} onClick={() => void answer({ cancelled: true })}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={busy} onClick={() => void answer({ value: note })}>
+          Send
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({
+  icon,
+  title,
+  sub,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  sub?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="gate">
+      <div className="gate-head">
+        {icon}
+        <div>
+          <div className="gate-title">{title}</div>
+          {sub && <div className="gate-sub">{sub}</div>}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+}

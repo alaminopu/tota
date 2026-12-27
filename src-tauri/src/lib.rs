@@ -1,184 +1,316 @@
-mod backlot;
+pub mod engine;
+pub mod git;
+pub mod integrations;
 mod pi_config;
-mod pi_rpc;
-mod workspace;
+pub mod routines;
+pub mod store;
+pub mod util;
 
-use backlot::{BacklotPr, BacklotSnapshot};
-use pi_config::{PiConfig, PiTestResult};
-use pi_rpc::{HarnessStatus, PiRpcManager, StartRunRequest};
-use tauri::{AppHandle, State};
-use workspace::{TotaState, WorkspaceSnapshot};
+use engine::{Engine, PublishRequest, StartRequest};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use store::*;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
+
+type Eng<'a> = State<'a, Arc<Engine>>;
+type Res<T> = Result<T, String>;
 
 #[tauri::command]
-async fn harness_status(manager: State<'_, PiRpcManager>) -> Result<HarnessStatus, String> {
-    Ok(manager.status().await)
+async fn boot(e: Eng<'_>) -> Res<Value> {
+    Ok(json!({
+        "config": e.config(),
+        "routines": e.routines(),
+        "runs": e.list_runs(),
+        "paused": e.paused(),
+        "spentToday": e.spent_today(),
+        "secrets": secret_state(&e),
+        "platform": std::env::consts::OS,
+        "home": e.paths.home,
+    }))
+}
+
+/// Tokens never go to the UI, only whether they are set.
+fn secret_state(e: &Engine) -> Value {
+    let s = e.secrets();
+    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty() })
 }
 
 #[tauri::command]
-async fn get_pi_config() -> Result<PiConfig, String> {
+async fn save_config(e: Eng<'_>, config: Config) -> Res<Config> {
+    e.save_config(config)?;
+    Ok(e.config())
+}
+
+#[tauri::command]
+async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
+    let value = value.trim().to_string();
+    match name.as_str() {
+        "slack" => {
+            if !value.is_empty() && !value.starts_with("xox") {
+                return Err("That does not look like a Slack bot token. It starts with `xoxb-`.".into());
+            }
+            e.update_secrets(|s| s.slack_token = value)?;
+        }
+        "linear" => e.update_secrets(|s| s.linear_api_key = value)?,
+        _ => return Err("Unknown setting.".into()),
+    }
+    Ok(secret_state(&e))
+}
+
+#[tauri::command]
+async fn inspect_workspace(path: String) -> Res<git::Workspace> {
+    Ok(git::inspect(&path).await)
+}
+
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Res<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().set_title("Choose a project").pick_folder(move |p| {
+        let _ = tx.send(p);
+    });
+    let picked = rx.await.map_err(|e| e.to_string())?;
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
+}
+
+#[tauri::command]
+async fn save_agents_md(path: String, content: String) -> Res<()> {
+    if !Path::new(&path).is_dir() {
+        return Err("Folder not found.".into());
+    }
+    util::write_atomic(&Path::new(&path).join("AGENTS.md"), &content, false)
+}
+
+#[tauri::command]
+async fn get_run(e: Eng<'_>, id: String) -> Res<Run> {
+    e.get_run(&id)
+}
+
+#[tauri::command]
+async fn start_run(e: Eng<'_>, req: StartRequest) -> Res<Run> {
+    e.start(req).await
+}
+
+#[tauri::command]
+async fn send_message(e: Eng<'_>, id: String, text: String) -> Res<()> {
+    e.send(&id, &text)
+}
+
+#[tauri::command]
+async fn stop_run(e: Eng<'_>, id: String) -> Res<()> {
+    e.stop(&id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn answer_gate(e: Eng<'_>, id: String, gate: String, response: Value) -> Res<()> {
+    e.answer(&id, &gate, response)
+}
+
+#[tauri::command]
+async fn set_paused(e: Eng<'_>, paused: bool) -> Res<()> {
+    e.set_paused(paused);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_changes(e: Eng<'_>, id: String, outgoing: bool) -> Res<git::Changes> {
+    e.changes(&id, outgoing).await
+}
+
+#[tauri::command]
+async fn apply_run(e: Eng<'_>, id: String, tree: String) -> Res<()> {
+    e.apply(&id, &tree).await
+}
+
+#[tauri::command]
+async fn publish_run(e: Eng<'_>, req: PublishRequest) -> Res<Value> {
+    let (pr, warning) = e.publish(req).await?;
+    Ok(json!({ "pr": pr, "warning": warning }))
+}
+
+#[tauri::command]
+async fn post_review(e: Eng<'_>, id: String, body: String) -> Res<()> {
+    e.post_review(&id, &body).await
+}
+
+#[tauri::command]
+async fn discard_run(e: Eng<'_>, id: String) -> Res<()> {
+    e.discard(&id).await
+}
+
+#[tauri::command]
+async fn delete_run(e: Eng<'_>, id: String) -> Res<()> {
+    e.delete(&id).await
+}
+
+#[tauri::command]
+async fn refresh_prs(e: Eng<'_>) -> Res<()> {
+    e.refresh_prs().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn fetch_inbox(e: Eng<'_>, workspace: String) -> Res<integrations::Inbox> {
+    Ok(integrations::inbox(&e, &workspace).await)
+}
+
+#[tauri::command]
+async fn slack_channels(e: Eng<'_>) -> Res<Vec<integrations::Channel>> {
+    integrations::slack_channels(&e).await
+}
+
+#[tauri::command]
+async fn slack_reply(e: Eng<'_>, channel: String, thread: String, text: String) -> Res<()> {
+    if text.trim().is_empty() {
+        return Err("Write a reply first.".into());
+    }
+    integrations::slack_post(&e, &channel, &thread, text.trim()).await?;
+    e.audit("slack_reply", text.trim(), None);
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_routine(e: Eng<'_>, mut routine: Routine) -> Res<()> {
+    routines::validate(&routine)?;
+    if !valid_id(&routine.id) {
+        routine.id = format!("r-{}", util::now_ms());
+    }
+    e.update_routines(|all| match all.iter_mut().find(|r| r.id == routine.id) {
+        Some(old) => {
+            // A changed trigger, or a pause, starts fresh so a backlog never floods in.
+            let same = serde_json::to_value(&old.trigger).ok() == serde_json::to_value(&routine.trigger).ok()
+                && old.workspace == routine.workspace;
+            let resumed = routine.enabled && !old.enabled;
+            routine.seen = if same && !resumed { old.seen.clone() } else { None };
+            routine.created_at = if same && !resumed { old.created_at } else { util::now_ms() };
+            routine.last_fired_at = if same && !resumed { old.last_fired_at } else { None };
+            routine.last_error = None;
+            *old = routine;
+        }
+        None => {
+            routine.created_at = util::now_ms();
+            routine.seen = None;
+            all.insert(0, routine);
+        }
+    })
+}
+
+#[tauri::command]
+async fn delete_routine(e: Eng<'_>, id: String) -> Res<()> {
+    e.update_routines(|all| all.retain(|r| r.id != id))
+}
+
+#[tauri::command]
+async fn run_routine(e: Eng<'_>, id: String) -> Res<()> {
+    routines::run_now(&e, &id).await
+}
+
+#[tauri::command]
+async fn activity(e: Eng<'_>) -> Res<Value> {
+    Ok(json!({
+        "spend": e.spend_by_day(),
+        "audit": read_audit(&e.paths, 200),
+        "spentToday": e.spent_today(),
+    }))
+}
+
+#[tauri::command]
+async fn get_pi_config() -> Res<pi_config::PiConfig> {
     Ok(pi_config::get_pi_config().await)
 }
 
 #[tauri::command]
-async fn save_pi_settings(
-    provider: String,
-    model: String,
-    thinking_level: String,
-) -> Result<(), String> {
+async fn save_pi_settings(provider: String, model: String, thinking_level: String) -> Res<()> {
     pi_config::save_pi_settings(&provider, &model, &thinking_level)
 }
 
 #[tauri::command]
-async fn save_pi_api_key(provider: String, api_key: String) -> Result<(), String> {
+async fn save_pi_api_key(provider: String, api_key: String) -> Res<()> {
     pi_config::save_pi_api_key(&provider, &api_key)
 }
 
 #[tauri::command]
-async fn test_pi_connection(
-    cwd: String,
-    provider: Option<String>,
-    model: Option<String>,
-    thinking_level: Option<String>,
-) -> Result<PiTestResult, String> {
-    Ok(pi_config::test_pi_connection(
-        &cwd,
-        provider.as_deref(),
-        model.as_deref(),
-        thinking_level.as_deref(),
-    )
-    .await)
+async fn test_pi_connection(provider: String, model: String) -> Res<pi_config::PiTestResult> {
+    let cwd = std::env::temp_dir().display().to_string();
+    Ok(pi_config::test_pi_connection(&cwd, Some(&provider), Some(&model), None).await)
 }
 
+/// Open a run's folder in the user's editor, terminal or file manager.
 #[tauri::command]
-async fn start_run(
-    app: AppHandle,
-    manager: State<'_, PiRpcManager>,
-    req: StartRunRequest,
-) -> Result<(), String> {
-    manager.start_run(app, req).await
+async fn open_run(e: Eng<'_>, id: String, target: String) -> Res<()> {
+    let r = e.get_run(&id)?;
+    let dir = r.worktree.unwrap_or(r.workspace);
+    let cwd = Path::new(&dir);
+    if !cwd.is_dir() {
+        return Err("That folder no longer exists.".into());
+    }
+    if target == "editor" {
+        for bin in ["cursor", "code", "zed", "subl", "idea"] {
+            // Editors install a `.cmd` launcher on Windows.
+            let bin = if cfg!(windows) { format!("{bin}.cmd") } else { bin.to_string() };
+            if util::run(&bin, &[&dir], cwd).await.is_ok() {
+                return Ok(());
+            }
+        }
+        return Err("No editor command found. Install the `code`, `cursor` or `zed` shell command.".into());
+    }
+    let (bin, args): (&str, Vec<&str>) = match (std::env::consts::OS, target.as_str()) {
+        ("macos", "terminal") => ("open", vec!["-a", "Terminal", &dir]),
+        ("macos", _) => ("open", vec![&dir]),
+        ("windows", "terminal") => ("cmd", vec!["/C", "start", "cmd"]),
+        ("windows", _) => ("explorer", vec![&dir]),
+        (_, "terminal") => ("x-terminal-emulator", vec![]),
+        _ => ("xdg-open", vec![&dir]),
+    };
+    if cfg!(target_os = "macos") {
+        return util::run(bin, &args, cwd).await.map(|_| ());
+    }
+    // Don't wait: a Linux terminal runs until closed, and Explorer's exit code
+    // says "failed" even when it worked.
+    let child = util::command(bin).args(&args).current_dir(cwd).spawn();
+    child.map(|_| ()).map_err(|e| format!("Could not run `{bin}`: {e}"))
 }
 
-#[tauri::command]
-async fn send_followup(
-    manager: State<'_, PiRpcManager>,
-    run_id: String,
-    message: String,
-) -> Result<(), String> {
-    manager.send_followup(&run_id, &message).await
+fn deliver(app: &AppHandle, event: &str, payload: Value) {
+    if event == "tota:notify" {
+        let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+        if !focused {
+            let s = |k: &str| payload[k].as_str().unwrap_or("").to_string();
+            let _ = app.notification().builder().title(s("title")).body(s("body")).show();
+        }
+        return;
+    }
+    let _ = app.emit(event, payload);
 }
 
-#[tauri::command]
-async fn stop_run(manager: State<'_, PiRpcManager>, run_id: String) -> Result<(), String> {
-    manager.stop_run(&run_id).await;
-    Ok(())
-}
-
-#[tauri::command]
-async fn stop_all_runs(manager: State<'_, PiRpcManager>) -> Result<(), String> {
-    manager.stop_all().await;
-    Ok(())
-}
-
-#[tauri::command]
-async fn load_app_state() -> Result<TotaState, String> {
-    Ok(workspace::load_state())
-}
-
-#[tauri::command]
-async fn save_app_state(state: TotaState) -> Result<(), String> {
-    workspace::save_state(&state)
-}
-
-#[tauri::command]
-async fn inspect_workspace(cwd: String) -> Result<WorkspaceSnapshot, String> {
-    Ok(workspace::inspect_workspace(&cwd).await)
-}
-
-#[tauri::command]
-async fn pick_workspace_folder() -> Result<Option<String>, String> {
-    Ok(workspace::pick_folder_macos().await)
-}
-
-#[tauri::command]
-async fn save_agents_md(cwd: String, content: String) -> Result<(), String> {
-    workspace::write_agents_md(&cwd, &content)
-}
-
-#[tauri::command]
-async fn create_github_pr(
-    cwd: String,
-    title: String,
-    body: String,
-    draft: bool,
-) -> Result<String, String> {
-    workspace::create_github_pr(&cwd, &title, &body, draft).await
-}
-
-#[tauri::command]
-async fn fetch_backlot_snapshot(
-    base_url: String,
-    token: String,
-) -> Result<BacklotSnapshot, String> {
-    Ok(backlot::fetch_snapshot(&base_url, &token).await)
-}
-
-#[tauri::command]
-async fn post_backlot_slack(
-    base_url: String,
-    token: String,
-    channel: String,
-    text: String,
-    thread_ts: Option<String>,
-) -> Result<String, String> {
-    backlot::post_slack_message(&base_url, &token, &channel, &text, thread_ts.as_deref()).await
-}
-
-#[tauri::command]
-async fn create_backlot_pr(
-    base_url: String,
-    token: String,
-    repo_full_name: String,
-    title: String,
-    body: String,
-    head: String,
-    base_branch: String,
-) -> Result<BacklotPr, String> {
-    backlot::create_backlot_pr(
-        &base_url,
-        &token,
-        &repo_full_name,
-        &title,
-        &body,
-        &head,
-        &base_branch,
-    )
-    .await
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    util::init_path();
     tauri::Builder::default()
-        .manage(PiRpcManager::default())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let engine = Engine::new(Paths::default_home(), Arc::new(move |ev, p| deliver(&handle, ev, p)));
+            app.manage(engine.clone());
+            tauri::async_runtime::spawn(async move { routines::spawn(engine) });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            harness_status,
-            get_pi_config,
-            save_pi_settings,
-            save_pi_api_key,
-            test_pi_connection,
-            start_run,
-            send_followup,
-            stop_run,
-            stop_all_runs,
-            load_app_state,
-            save_app_state,
-            inspect_workspace,
-            pick_workspace_folder,
-            save_agents_md,
-            create_github_pr,
-            fetch_backlot_snapshot,
-            post_backlot_slack,
-            create_backlot_pr
+            boot, save_config, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            send_message, stop_run, answer_gate, set_paused, get_changes, apply_run, publish_run, post_review,
+            discard_run, delete_run, refresh_prs, fetch_inbox, slack_channels, slack_reply, save_routine,
+            delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
+            test_pi_connection, open_run
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Tota");
+        .build(tauri::generate_context!())
+        .expect("error while starting Tota")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Arc<Engine>>().kill_all();
+            }
+        });
 }

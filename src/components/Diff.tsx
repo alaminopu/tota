@@ -1,0 +1,97 @@
+import React, { useMemo, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import type { FileChange } from '../lib/types';
+
+interface Row {
+  kind: 'add' | 'del' | 'ctx' | 'hunk' | 'note';
+  text: string;
+  oldNo?: number;
+  newNo?: number;
+}
+
+/** Split a git diff into one list of rows per file, in git's order. */
+export function parseDiff(diff: string): Row[][] {
+  const files: Row[][] = [];
+  let rows: Row[] | null = null;
+  let inHunk = false;
+  let a = 0;
+  let b = 0;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      rows = [];
+      files.push(rows);
+      inHunk = false;
+      continue;
+    }
+    if (!rows) continue;
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)/.exec(line);
+    if (hunk) {
+      inHunk = true;
+      a = Number(hunk[1]);
+      b = Number(hunk[2]);
+      rows.push({ kind: 'hunk', text: hunk[3] });
+    } else if (!inHunk) {
+      if (/^(Binary files|rename |new file|deleted file|old mode|new mode|similarity)/.test(line)) {
+        rows.push({ kind: 'note', text: line });
+      }
+    } else if (line.startsWith('+')) rows.push({ kind: 'add', text: line.slice(1), newNo: b++ });
+    else if (line.startsWith('-')) rows.push({ kind: 'del', text: line.slice(1), oldNo: a++ });
+    else if (line.startsWith(' ')) rows.push({ kind: 'ctx', text: line.slice(1), oldNo: a++, newNo: b++ });
+    else if (line) rows.push({ kind: 'note', text: line.replace(/^\\ /, '') });
+  }
+  return files;
+}
+
+const NAMES: Record<string, string> = { A: 'new', D: 'deleted', R: 'renamed', M: '' };
+const LIMIT = 400;
+
+export default function Diff({ diff, files }: { diff: string; files: FileChange[] }) {
+  const parsed = useMemo(() => parseDiff(diff), [diff]);
+  return (
+    <div className="diff">
+      {files.map((f, i) => (
+        <DiffFile key={f.path} file={f} rows={parsed[i] ?? []} open={files.length <= 12} />
+      ))}
+    </div>
+  );
+}
+
+const DiffFile = React.memo(function DiffFile({ file, rows, open }: { file: FileChange; rows: Row[]; open: boolean }) {
+  const [shown, setShown] = useState(open);
+  const [all, setAll] = useState(false);
+  const visible = all ? rows : rows.slice(0, LIMIT);
+  const slash = file.path.lastIndexOf('/') + 1;
+  return (
+    <section className="diff-file">
+      <button className="diff-head" aria-expanded={shown} onClick={() => setShown(!shown)}>
+        <ChevronRight size={14} className={`chev ${shown ? 'open' : ''}`} />
+        <span className="diff-path">
+          <span className="dim">{file.path.slice(0, slash)}</span>
+          {file.path.slice(slash)}
+        </span>
+        {NAMES[file.status] && <span className="tag">{NAMES[file.status]}</span>}
+        <span className="plus">+{file.additions}</span>
+        <span className="minus">−{file.deletions}</span>
+      </button>
+      {shown && (
+        <div className="diff-body">
+          <div className="diff-rows">
+            {visible.map((r, i) => (
+              <div key={i} className={`row ${r.kind}`}>
+                <span className="no">{r.oldNo}</span>
+                <span className="no">{r.newNo}</span>
+                <span className="code">{r.text || ' '}</span>
+              </div>
+            ))}
+            {rows.length === 0 && <div className="diff-empty">No text changes to show.</div>}
+          </div>
+          {rows.length > visible.length && (
+            <button className="diff-more" onClick={() => setAll(true)}>
+              Show {rows.length - visible.length} more lines
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+});

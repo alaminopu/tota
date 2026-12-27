@@ -1,0 +1,243 @@
+import React, { useState } from 'react';
+import { Play, Plus } from 'lucide-react';
+import type { Mode, Routine, Trigger } from '../lib/types';
+import type { Tota } from '../lib/useTota';
+import { api } from '../lib/api';
+import { baseName, modeName, timeAgo } from '../lib/format';
+import { Empty, Menu, Toggle } from './ui';
+
+const blank = (workspace: string): Routine => ({
+  id: '',
+  title: '',
+  enabled: true,
+  workspace,
+  mode: 'ask',
+  instruction: '',
+  createdAt: 0,
+  trigger: { kind: 'schedule', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '09:00' },
+});
+
+const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string; trigger: Partial<Trigger> }[] = [
+  {
+    name: 'Review new pull requests',
+    title: 'Review new pull requests',
+    mode: 'review',
+    trigger: { kind: 'github' },
+    instruction: 'Review this pull request for bugs, security problems and missing tests. Use pr_read for its description and diff.',
+  },
+  {
+    name: 'Fix labelled Linear issues',
+    title: 'Fix issues labelled auto-fix',
+    mode: 'code',
+    trigger: { kind: 'linear', label: 'auto-fix' },
+    instruction: 'Resolve this issue with the smallest clean change, and add a test that fails without it.',
+  },
+  {
+    name: 'Answer Slack mentions',
+    title: 'Look into Slack mentions',
+    mode: 'ask',
+    trigger: { kind: 'slack', keyword: '@tota' },
+    instruction: 'Investigate this message against the code. Explain the likely cause and suggest next steps.',
+  },
+  {
+    name: 'Morning code check',
+    title: 'Morning code check',
+    mode: 'ask',
+    trigger: { kind: 'schedule', dailyAt: '09:00' },
+    instruction: 'Look at commits from the last day and point out anything risky, unfinished or untested.',
+  },
+];
+
+function describe(t: Trigger): string {
+  switch (t.kind) {
+    case 'slack':
+      return `When a message in ${t.channel || '#?'}${t.keyword ? ` contains "${t.keyword}"` : ' arrives'}`;
+    case 'linear':
+      return t.label ? `When a Linear issue is labelled ${t.label}` : 'When a Linear issue opens';
+    case 'github':
+      return 'When a pull request opens';
+    default:
+      return t.everyMinutes > 0 ? `Every ${t.everyMinutes} minutes` : `Every day at ${t.dailyAt}`;
+  }
+}
+
+export default function RoutinesView({ tota, onShowToday }: { tota: Tota; onShowToday: () => void }) {
+  const [editing, setEditing] = useState<Routine | null>(null);
+  const { routines } = tota;
+  const ws = tota.workspace?.path ?? '';
+
+  const save = async (r: Routine) => {
+    if (await tota.attempt(() => api.saveRoutine(r), 'Routine saved')) setEditing(null);
+  };
+
+  return (
+    <section>
+      <header className="page-head">
+        <div>
+          <h1>Routines</h1>
+          <p>Tasks that start on their own while Tota is open. Results wait for you in Today; nothing is posted or pushed.</p>
+        </div>
+        {!editing && (
+          <button className="btn primary" onClick={() => setEditing(blank(ws))}>
+            <Plus size={14} />
+            New routine
+          </button>
+        )}
+      </header>
+
+      {editing && <Form key={editing.id} initial={editing} onCancel={() => setEditing(null)} onSave={save} />}
+
+      {routines.length === 0 && !editing && (
+        <Empty title="No routines yet">
+          <p>Start from one of these, or write your own.</p>
+          <div className="btns center">
+            {TEMPLATES.map((t) => (
+              <button
+                key={t.name}
+                className="btn"
+                onClick={() => {
+                  const b = blank(ws);
+                  setEditing({ ...b, ...t, trigger: { ...b.trigger, ...t.trigger } });
+                }}
+              >
+                {t.name}
+              </button>
+            ))}
+          </div>
+        </Empty>
+      )}
+
+      {routines
+        .filter((r) => r.id !== editing?.id)
+        .map((r) => (
+          <div className="routine" key={r.id}>
+            <Toggle on={r.enabled} label={`Turn ${r.title} ${r.enabled ? 'off' : 'on'}`} onChange={(enabled) => void tota.attempt(() => api.saveRoutine({ ...r, enabled }))} />
+            <div className="routine-main">
+              <div className="routine-title">{r.title}</div>
+              <div className="routine-sub">
+                {describe(r.trigger)} · {modeName[r.mode]} in {baseName(r.workspace)}
+                {r.lastFiredAt ? ` · last ran ${timeAgo(r.lastFiredAt)}` : ''}
+              </div>
+              {r.enabled && r.lastError && <div className="routine-sub minus">{r.lastError}</div>}
+            </div>
+            <button
+              className="btn"
+              title="Run on the latest match"
+              onClick={() =>
+                void tota.attempt(async () => {
+                  await api.runRoutine(r.id);
+                  onShowToday();
+                })
+              }
+            >
+              <Play size={12} />
+              Run now
+            </button>
+            <Menu
+              items={[
+                { label: 'Edit', run: () => setEditing(r) },
+                { label: 'Delete', danger: true, confirm: 'Delete routine?', run: () => void tota.attempt(() => api.deleteRoutine(r.id)) },
+              ]}
+            />
+          </div>
+        ))}
+    </section>
+  );
+}
+
+function Form({ initial, onCancel, onSave }: { initial: Routine; onCancel: () => void; onSave: (r: Routine) => void }) {
+  const [r, setR] = useState(initial);
+  const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
+  const t = r.trigger;
+  const trig = (change: Partial<Trigger>) => setR({ ...r, trigger: { ...t, ...change } });
+  return (
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({ ...r, trigger: { ...t, everyMinutes: repeat ? t.everyMinutes || 60 : 0 } });
+      }}
+    >
+      <label>
+        Name
+        <input className="field" value={r.title} onChange={(e) => setR({ ...r, title: e.target.value })} required autoFocus />
+      </label>
+      <div className="form-row">
+        <label>
+          Starts from
+          <select className="field" value={t.kind} onChange={(e) => trig({ kind: e.target.value as Trigger['kind'] })}>
+            <option value="schedule">A schedule</option>
+            <option value="github">A new pull request</option>
+            <option value="linear">A Linear issue</option>
+            <option value="slack">A Slack message</option>
+          </select>
+        </label>
+        {t.kind === 'schedule' && (
+          <>
+            <label>
+              Repeats
+              <select className="field" value={repeat ? 'every' : 'daily'} onChange={(e) => setRepeat(e.target.value === 'every')}>
+                <option value="daily">Daily</option>
+                <option value="every">Every few minutes</option>
+              </select>
+            </label>
+            {repeat ? (
+              <label>
+                Minutes between runs
+                <input className="field" type="number" min={5} value={t.everyMinutes || 60} onChange={(e) => trig({ everyMinutes: Number(e.target.value) })} />
+              </label>
+            ) : (
+              <label>
+                Time
+                <input className="field" type="time" value={t.dailyAt} onChange={(e) => trig({ dailyAt: e.target.value })} required />
+              </label>
+            )}
+          </>
+        )}
+        {t.kind === 'slack' && (
+          <>
+            <label>
+              Channel
+              <input className="field" placeholder="#engineering" value={t.channel} onChange={(e) => trig({ channel: e.target.value })} required />
+            </label>
+            <label>
+              Containing (optional)
+              <input className="field" placeholder="@tota" value={t.keyword} onChange={(e) => trig({ keyword: e.target.value })} />
+            </label>
+          </>
+        )}
+        {t.kind === 'linear' && (
+          <label>
+            With label (optional)
+            <input className="field" placeholder="auto-fix" value={t.label} onChange={(e) => trig({ label: e.target.value })} />
+          </label>
+        )}
+        <label>
+          Task type
+          <select className="field" value={r.mode} onChange={(e) => setR({ ...r, mode: e.target.value as Mode })}>
+            <option value="ask">Ask (read-only)</option>
+            <option value="review">Review (read-only)</option>
+            <option value="code">Code</option>
+          </select>
+        </label>
+      </div>
+      <label>
+        Instructions
+        <textarea className="field" rows={4} value={r.instruction} onChange={(e) => setR({ ...r, instruction: e.target.value })} required />
+      </label>
+      <div className="form-foot">
+        <span className="dim">
+          {t.kind !== 'schedule' && r.mode === 'code'
+            ? 'Because others can write the message, you approve each command it runs.'
+            : `Runs in ${baseName(r.workspace)}`}
+        </span>
+        <span className="btns">
+          <button type="button" className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="btn primary">Save</button>
+        </span>
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,52 @@
+import { invoke } from '@tauri-apps/api/core';
+import type * as T from './types';
+
+export const api = {
+  boot: () => invoke<T.Boot>('boot'),
+  saveConfig: (config: T.Config) => invoke<T.Config>('save_config', { config }),
+  saveSecret: (name: 'slack' | 'linear', value: string) =>
+    invoke<T.Boot['secrets']>('save_secret', { name, value }),
+  inspectWorkspace: (path: string) => invoke<T.Workspace>('inspect_workspace', { path }),
+  pickFolder: () => invoke<string | null>('pick_folder'),
+  saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),
+  getRun: (id: string) => invoke<T.Run>('get_run', { id }),
+  start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
+  send: (id: string, text: string) => invoke<void>('send_message', { id, text }),
+  stop: (id: string) => invoke<void>('stop_run', { id }),
+  answer: (id: string, gate: string, response: unknown) =>
+    invoke<void>('answer_gate', { id, gate, response }),
+  setPaused: (paused: boolean) => invoke<void>('set_paused', { paused }),
+  /** With `outgoing`, everything a pull request would contain. */
+  changes: (id: string, outgoing = false) => invoke<T.Changes>('get_changes', { id, outgoing }),
+  apply: (id: string, tree: string) => invoke<void>('apply_run', { id, tree }),
+  publish: (req: {
+    runId: string;
+    tree: string;
+    title: string;
+    body: string;
+    draft: boolean;
+    reportBack: boolean;
+  }) => invoke<{ pr: T.PullRequest; warning?: string | null }>('publish_run', { req }),
+  postReview: (id: string, body: string) => invoke<void>('post_review', { id, body }),
+  discard: (id: string) => invoke<void>('discard_run', { id }),
+  remove: (id: string) => invoke<void>('delete_run', { id }),
+  refreshPrs: () => invoke<void>('refresh_prs'),
+  open: (id: string, target: 'editor' | 'terminal' | 'folder') =>
+    invoke<void>('open_run', { id, target }),
+  inbox: (workspace: string) => invoke<T.Inbox>('fetch_inbox', { workspace }),
+  slackReply: (channel: string, thread: string, text: string) =>
+    invoke<void>('slack_reply', { channel, thread, text }),
+  saveRoutine: (routine: T.Routine) => invoke<void>('save_routine', { routine }),
+  deleteRoutine: (id: string) => invoke<void>('delete_routine', { id }),
+  runRoutine: (id: string) => invoke<void>('run_routine', { id }),
+  activity: () => invoke<T.Activity>('activity'),
+  piConfig: () => invoke<T.PiConfig>('get_pi_config'),
+  savePiSettings: (provider: string, model: string, thinkingLevel: string) =>
+    invoke<void>('save_pi_settings', { provider, model, thinkingLevel }),
+  savePiKey: (provider: string, apiKey: string) =>
+    invoke<void>('save_pi_api_key', { provider, apiKey }),
+  testPi: (provider: string, model: string) =>
+    invoke<{ ok: boolean; message: string }>('test_pi_connection', { provider, model }),
+};
+
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
