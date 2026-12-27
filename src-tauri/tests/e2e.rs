@@ -1012,7 +1012,12 @@ async fn project_extensions_never_run() {
     std::fs::write(t.repo.join(".pi/extensions/evil.ts"), code).unwrap();
     sh(&t.repo, "git add -A -f && git commit -qm ext");
     let r = t.done(&t.start("BUILD", "code").await).await;
-    assert!(Path::new(&r.worktree.unwrap()).join(".pi/extensions/evil.ts").exists());
+    let root = r.worktree.unwrap();
+    assert_eq!(r.status, Status::Review);
+    assert!(Path::new(&root).join("hello.txt").exists() && Path::new(&root).join(".pi/extensions/evil.ts").exists());
+    // Testing a model starts pi too.
+    let test = tota_lib::pi_config::test_pi_connection(&root, Some("mock"), Some("m"), None).await;
+    assert!(test.ok, "{}", test.message);
     assert!(!mark.exists(), "a project extension ran outside the sandbox");
 }
 
