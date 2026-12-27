@@ -16,7 +16,8 @@ export const api = {
   answer: (id: string, gate: string, response: unknown) =>
     invoke<void>('answer_gate', { id, gate, response }),
   setPaused: (paused: boolean) => invoke<void>('set_paused', { paused }),
-  changes: (id: string) => invoke<T.Changes>('get_changes', { id }),
+  /** With `outgoing`, everything a pull request would contain. */
+  changes: (id: string, outgoing = false) => invoke<T.Changes>('get_changes', { id, outgoing }),
   apply: (id: string, tree: string) => invoke<void>('apply_run', { id, tree }),
   publish: (req: {
     runId: string;

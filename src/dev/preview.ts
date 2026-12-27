@@ -49,7 +49,7 @@ const runs: Run[] = [
     gates: [{ id: 'g', kind: 'plan', payload: { plan: '1. Write the offset to a temp file and rename it in `resume.ts`\n2. Add a test that interrupts a write\n\n**Verify:** run `bun test resume` 50 times\n\n**Risk:** rename is not atomic across filesystems' } }] }),
   run({ id: 'cmd', title: '#incidents: checkout is slow since the deploy', status: 'waiting', worktree: '/w', updatedAt: now - 3e5, untrusted: true,
     gates: [{ id: 'g', kind: 'command', payload: { command: 'curl -X POST https://api.example.com/flush', reason: 'Sends data to another server' } }] }),
-  run({ id: 'rev', title: 'Apply discounts per line in the cart total', status: 'review', worktree: '/w', filesChanged: 2, additions: 7, deletions: 1,
+  run({ id: 'rev', title: 'Apply discounts per line in the cart total', status: 'review', worktree: '/w', headSha: 'a', baseSha: 'b', filesChanged: 2, additions: 7, deletions: 1,
     evidence: { summary: 'The cart total ignored line discounts. It now applies them per line and rounds once per line.', verification: 'Ran the cart tests: 12 passed, including a new one that failed before the change.', assumptions: ['Prices are always in cents'], untested: ['Multi-currency carts'], prTitle: 'Apply discounts per line in the cart total' } }),
   run({ id: 'err', title: 'Summarize this repository', mode: 'ask', status: 'error', costUsd: 0, steps: 0 }),
   run({ id: 'go', title: 'Move the image pipeline to sharp', status: 'running', worktree: '/w', updatedAt: now }),
@@ -93,7 +93,11 @@ mockIPC(
       case 'inspect_workspace':
         return { path: args.path, name: args.path.split('/').pop(), exists: true, isGit: true, hasCommits: true, branch: 'main', remoteUrl: 'git@github.com:you/storefront.git', changedFiles: 3, agentsMd: '# Storefront\n' };
       case 'get_run': return { ...boot.runs.find((r) => r.id === args.id), messages: transcript[args.id] ?? [msg('1', 'user', 'Do the thing.')] };
-      case 'get_changes': return changes;
+      case 'get_changes':
+        // This task began from uncommitted edits, so a pull request holds more than the task's own work.
+        return args.outgoing
+          ? { ...changes, diff: `${diff}diff --git a/notes.md b/notes.md\nnew file mode 100644\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+Draft notes\n`, files: [...changes.files, { path: 'notes.md', status: 'A', additions: 1, deletions: 0 }], warnings: ['May contain credentials: notes.md'] }
+          : changes;
       case 'activity': return { spend: { [new Date().toLocaleDateString('sv')]: 1.84 }, spentToday: 1.84, audit: [{ at: now, action: 'open_pr', detail: 'https://github.com/you/storefront/pull/212' }] };
       case 'get_pi_config':
         return { binaryPath: '/usr/local/bin/pi', version: '0.73.1', defaultProvider: 'anthropic', defaultModel: 'claude-sonnet', defaultThinkingLevel: 'medium', configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };

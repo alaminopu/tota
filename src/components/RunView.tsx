@@ -294,6 +294,9 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState(false);
+  const [outgoing, setOutgoing] = useState<Changes | null>(null);
+  // The task began from the user's uncommitted edits, which a pull request would include.
+  const mixed = !!run.headSha && run.headSha !== run.baseSha;
   const active = isActive(run.status);
 
   const load = useCallback(async () => {
@@ -327,11 +330,29 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
 
   const checks = messages.filter((m) => m.tool === 'bash' && m.ok !== undefined && CHECK.test(m.text));
   const ev = run.evidence;
-  const settled = run.status !== 'review' && (run.outcome === 'pr' || run.outcome === 'applied');
+  const applied = run.appliedTree === changes.tree;
+  const published = run.outcome === 'pr' && run.settledTree === changes.tree;
+  const settled = applied || published;
+  const shown = form && outgoing ? outgoing : changes;
+  const openForm = async () => {
+    if (mixed) {
+      setBusy('load');
+      const ok = await tota.attempt(async () => setOutgoing(await api.changes(run.id, true)));
+      setBusy(null);
+      if (!ok) return;
+    }
+    setForm(true);
+  };
 
   return (
     <div className="changes">
-      {changes.warnings.map((w) => (
+      {form && outgoing && (
+        <div className="warn">
+          <AlertTriangle size={14} />
+          This pull request also includes the uncommitted edits you started from. The full change is shown below.
+        </div>
+      )}
+      {shown.warnings.map((w) => (
         <div key={w} className="warn">
           <AlertTriangle size={14} />
           {w}
@@ -372,7 +393,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
         </div>
       )}
 
-      <Diff diff={changes.diff} files={changes.files} />
+      <Diff diff={shown.diff} files={shown.files} />
 
       {!active && (
         <div className="decide">
@@ -384,7 +405,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
               onCancel={() => setForm(false)}
               onSubmit={async (f) => {
                 const ok = await act('pr', async () => {
-                  const { warning } = await api.publish({ ...f, runId: run.id, tree: changes.tree });
+                  const { warning } = await api.publish({ ...f, runId: run.id, tree: shown.tree });
                   tota.say(warning ?? (run.pr ? 'Pull request updated' : 'Pull request opened'), !!warning);
                 });
                 if (ok) setForm(false);
@@ -398,13 +419,13 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
               <span className="btns">
                 <button
                   className="btn"
-                  disabled={!!busy || (settled && run.outcome === 'applied')}
+                  disabled={!!busy || applied}
                   title="Copy these changes into your working tree, uncommitted"
                   onClick={() => void act('apply', () => api.apply(run.id, changes.tree), 'Applied to your working tree')}
                 >
                   {busy === 'apply' ? 'Applying…' : 'Apply to my files'}
                 </button>
-                <button className="btn primary" disabled={!!busy || (settled && run.outcome === 'pr')} onClick={() => setForm(true)}>
+                <button className="btn primary" disabled={!!busy || published} onClick={() => void openForm()}>
                   <GitPullRequest size={14} />
                   {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
                 </button>

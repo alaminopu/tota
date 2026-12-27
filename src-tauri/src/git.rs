@@ -1,7 +1,7 @@
 //! Worktrees, diffs and publishing. Every coding run gets its own worktree, so
 //! the user's checkout is only touched when they choose "Apply".
 
-use crate::util::{run, run_env, truncate};
+use crate::util::{real_path, run, run_env, truncate};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -89,24 +89,49 @@ pub fn base_name(p: &Path) -> String {
 
 /// Snapshot the full state of a checkout (tracked, untracked, committed) as a
 /// tree object using a throwaway index. The real index is not touched.
-pub async fn snapshot_tree(cwd: &Path) -> Result<String, String> {
+/// `sandbox` is the macOS profile to use for a checkout an agent has edited:
+/// filters and nested repositories can make git run commands.
+pub async fn snapshot_tree(cwd: &Path, sandbox: Option<&Path>) -> Result<String, String> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let index = std::env::temp_dir().join(format!("tota-index-{}-{n}", std::process::id()));
     let index_s = index.display().to_string();
     let env = [("GIT_INDEX_FILE", index_s.as_str())];
+    let profile = sandbox.map(|p| p.display().to_string());
+    let git = async |args: &[&str]| match &profile {
+        Some(p) => {
+            let mut all = vec!["-f", p.as_str(), "git", "-c", "core.fsmonitor=false"];
+            all.extend(args);
+            run_env("/usr/bin/sandbox-exec", &all, cwd, &env, 120).await
+        }
+        None => run_env("git", args, cwd, &env, 120).await,
+    };
     let result = async {
-        run_env("git", &["read-tree", "HEAD"], cwd, &env, 60).await?;
-        run_env("git", &["add", "-A", "--", "."], cwd, &env, 120).await?;
-        run_env("git", &["write-tree"], cwd, &env, 60).await
+        git(&["read-tree", "HEAD"]).await?;
+        git(&["add", "-A", "--", "."]).await?;
+        git(&["write-tree"]).await
     }
     .await;
     let _ = std::fs::remove_file(&index);
     result.map(|s| s.trim().to_string())
 }
 
-pub async fn changes(cwd: &Path, base: &str, sensitive: &[String]) -> Result<Changes, String> {
-    let tree = snapshot_tree(cwd).await?;
+/// Refuse to run git in a worktree whose link to the repository was changed:
+/// a substitute git folder could carry settings that run commands.
+pub async fn verify_worktree(repo: &Path, worktree: &Path) -> Result<(), String> {
+    let common = git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
+    let ok = (|| {
+        let link = std::fs::read_to_string(worktree.join(".git")).ok()?;
+        let dir = real_path(Path::new(link.trim().strip_prefix("gitdir:")?.trim())).ok()?;
+        let common = real_path(Path::new(&common)).ok()?;
+        let back = real_path(&dir.join(std::fs::read_to_string(dir.join("commondir")).ok()?.trim())).ok()?;
+        (dir.parent()? == common.join("worktrees") && back == common).then_some(())
+    })();
+    ok.ok_or_else(|| "This task's link to your repository was changed, so Tota won't use its files. Discard the task and start again.".into())
+}
+
+/// Everything between `base` and `tree`, read from the user's own repository.
+pub async fn changes(cwd: &Path, base: &str, tree: String, sensitive: &[String]) -> Result<Changes, String> {
     let common = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"];
     let with = |extra: &[&'static str]| {
         let mut a = vec!["diff"];
@@ -240,6 +265,10 @@ pub fn glob_match(pattern: &str, path: &str) -> bool {
 }
 
 pub struct NewWorktree {
+    /// The user's last commit.
+    pub head_sha: String,
+    /// What the task's own changes are measured from. Differs from `head_sha`
+    /// when the user's uncommitted edits were included.
     pub base_sha: String,
     pub base_branch: String,
     pub branch: String,
@@ -261,7 +290,7 @@ pub async fn create_worktree(
         .unwrap_or_default();
     let mut base = head.clone();
     if include_uncommitted {
-        let tree = snapshot_tree(repo).await?;
+        let tree = snapshot_tree(repo, None).await?;
         if tree != git(repo, &["rev-parse", "HEAD^{tree}"]).await? {
             base = git(
                 repo,
@@ -276,6 +305,7 @@ pub async fn create_worktree(
     let dest_s = dest.display().to_string();
     git(repo, &["worktree", "add", "-b", branch, &dest_s, &base]).await?;
     Ok(NewWorktree {
+        head_sha: head,
         base_sha: base,
         base_branch,
         branch: branch.into(),
@@ -291,7 +321,12 @@ pub async fn restore_worktree(repo: &Path, dest: &Path, branch: &str) -> Result<
 
 pub async fn remove_worktree(repo: &Path, dest: &Path, branch: Option<&str>) -> Result<(), String> {
     if dest.exists() {
-        git(repo, &["worktree", "remove", "--force", &dest.display().to_string()]).await?;
+        if verify_worktree(repo, dest).await.is_ok() {
+            git(repo, &["worktree", "remove", "--force", &dest.display().to_string()]).await?;
+        } else {
+            // git won't touch a worktree whose link is broken.
+            std::fs::remove_dir_all(dest).map_err(|e| format!("Could not remove {}: {e}", dest.display()))?;
+        }
     }
     let _ = git(repo, &["worktree", "prune"]).await;
     if let Some(b) = branch.filter(|b| b.starts_with("tota/")) {
@@ -304,18 +339,11 @@ pub const STALE: &str =
     "The changes are different from the ones you reviewed. Look over the updated diff and approve again.";
 
 /// Apply the reviewed change to the user's checkout as uncommitted edits.
-pub async fn apply_to(repo: &Path, worktree: &Path, base: &str, tree: &str) -> Result<(), String> {
-    if snapshot_tree(worktree).await? != tree {
-        return Err(STALE.into());
-    }
+pub async fn apply_to(repo: &Path, base: &str, tree: &str) -> Result<(), String> {
     let patch = std::env::temp_dir().join(format!("tota-{}-{tree}.patch", std::process::id()));
     let patch_s = patch.display().to_string();
     let out = format!("--output={patch_s}");
-    git(
-        worktree,
-        &["diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", &out, base, tree],
-    )
-    .await?;
+    git(repo, &["diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", &out, base, tree]).await?;
     let res = git(repo, &["apply", "--whitespace=nowarn", &patch_s]).await;
     let _ = std::fs::remove_file(&patch);
     res.map(|_| ()).map_err(|e| {
@@ -323,29 +351,26 @@ pub async fn apply_to(repo: &Path, worktree: &Path, base: &str, tree: &str) -> R
     })
 }
 
-/// Commit exactly the reviewed tree on the run's branch.
-pub async fn commit(worktree: &Path, tree: &str, title: &str, body: &str) -> Result<(), String> {
-    if snapshot_tree(worktree).await? != tree {
-        return Err(STALE.into());
+/// One commit holding exactly the reviewed tree. Built from the tree rather
+/// than the worktree, so nothing the agent does meanwhile can get in, and no
+/// hook it may have edited runs.
+pub async fn commit(repo: &Path, tree: &str, parent: &str, title: &str, body: &str) -> Result<String, String> {
+    let mut args = vec!["commit-tree", tree, "-p", parent, "-m", title];
+    if !body.is_empty() {
+        args.extend(["-m", body]);
     }
-    if git(worktree, &["rev-parse", "HEAD^{tree}"]).await? != tree {
-        git(worktree, &["add", "-A"]).await?;
-        let mut args = vec!["commit", "-m", title];
-        if !body.trim().is_empty() {
-            args.extend(["-m", body]);
-        }
-        git(worktree, &args).await?;
-        if git(worktree, &["rev-parse", "HEAD^{tree}"]).await? != tree {
-            return Err(format!("A commit hook changed the files. {STALE}"));
-        }
+    if git(repo, &["config", "--type=bool", "commit.gpgsign"]).await.is_ok_and(|v| v == "true") {
+        args.push("-S");
     }
-    Ok(())
+    git(repo, &args).await
 }
 
-pub async fn push(worktree: &Path, branch: &str) -> Result<(), String> {
-    run_env("git", &["push", "-u", "origin", branch], worktree, &[], 180)
-        .await
-        .map(|_| ())
+/// Push that commit, by id, then move the task's local branch to it.
+pub async fn push(repo: &Path, commit: &str, branch: &str) -> Result<(), String> {
+    let spec = format!("{commit}:refs/heads/{branch}");
+    run_env("git", &["push", "origin", &spec], repo, &[], 180).await?;
+    let _ = git(repo, &["update-ref", &format!("refs/heads/{branch}"), commit]).await;
+    Ok(())
 }
 
 /// `git push` reports its destination; a PR needs that base to exist remotely.

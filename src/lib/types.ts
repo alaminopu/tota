@@ -52,6 +52,7 @@ export interface Run {
   createdAt: number;
   updatedAt: number;
   baseSha?: string;
+  headSha?: string;
   baseBranch?: string;
   branch?: string;
   worktree?: string;
@@ -62,6 +63,8 @@ export interface Run {
   source?: Source;
   evidence?: Evidence;
   pr?: PullRequest;
+  settledTree?: string;
+  appliedTree?: string;
   outcome?: 'applied' | 'discarded' | 'pr';
   costUsd: number;
   steps: number;

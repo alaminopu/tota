@@ -5,19 +5,22 @@
  * ctx.ui.input() with a "tota:" + JSON title, and the app answers with JSON.
  *
  * The command checks below catch mistakes and make outward actions visible.
- * They are not a security boundary. On macOS the sandbox that every shell
- * command runs in is: it limits writes and hides stored credentials.
+ * They are not a security boundary. On macOS the sandbox is: every command and
+ * file access the agent makes runs inside it, with limited writes and without
+ * stored credentials. Only pi itself is outside, because it needs model keys.
  */
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createBashTool } from "@mariozechner/pi-coding-agent";
+import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@mariozechner/pi-coding-agent";
 import { Type } from "typebox";
 
 interface Policy {
 	mode: "code" | "review" | "ask";
 	root: string;
+	/** The user's own checkout, which the agent cannot change. */
+	workspace: string;
 	sensitive: string[];
 	gateSensitive: boolean;
 	planFirst: boolean;
@@ -117,6 +120,7 @@ export default function (pi: any) {
 	let steps = 0;
 	let limit = policy.maxSteps;
 	let planApproved = !policy.planFirst;
+	let shellUsed = false;
 	const allowed = new Set<string>();
 
 	async function ask(ctx: any, payload: Record<string, unknown>): Promise<any> {
@@ -159,10 +163,15 @@ export default function (pi: any) {
 			return { block: true, reason: "The user wants to approve a plan first. Investigate with read, grep, find, ls and git_read, then call submit_plan." };
 		}
 
-		const target = input.path ?? (toolName === "grep" || toolName === "find" ? "." : undefined);
+		const target = input.path ?? (["grep", "find", "ls"].includes(toolName) ? "." : undefined);
 		if (toolName !== "bash" && typeof target === "string") {
 			const real = resolveReal(target);
 			const rel = path.relative(root, real).split(path.sep).join("/");
+			if (changes && (rel === ".git" || rel.startsWith(".git/"))) return { block: true, reason: "Git's own files are off limits." };
+			if (!changes && policy.sandbox && shellUsed && toolName !== "read") {
+				// pi runs these outside the sandbox, where a script could swap in a link mid-search.
+				return { block: true, reason: `Use bash for this from here on (${toolName === "grep" ? "rg or grep" : toolName}).` };
+			}
 			if (changes) {
 				if (!inside(real)) return { block: true, reason: `Only files inside ${root} can be changed.` };
 				if (policy.gateSensitive && sensitive.some((r) => r.test(rel))) {
@@ -177,6 +186,7 @@ export default function (pi: any) {
 		}
 
 		if (toolName === "bash") {
+			shellUsed = true;
 			const command = String(input.command ?? "");
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
 			const risk = RISKY.find(([re]) => re.test(command));
@@ -192,15 +202,33 @@ export default function (pi: any) {
 		return undefined;
 	});
 
-	// Runs every shell command in the sandbox, and without keys from the environment.
-	const bash = createBashTool(root, {
-		spawnHook: ({ command, cwd, env }: any) => ({
-			command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
-			cwd,
-			env: Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k))),
+	// pi's own tools, with everything they do on disk moved into the sandbox.
+	const use = (tool: any) =>
+		pi.registerTool({ ...tool, execute: (id: string, p: any, signal: any, onUpdate: any) => tool.execute(id, p, signal, onUpdate) });
+	use(
+		createBashTool(root, {
+			spawnHook: ({ command, cwd, env }: any) => ({
+				command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
+				cwd,
+				env: withoutSecrets(env),
+			}),
 		}),
-	});
-	pi.registerTool({ ...bash, execute: (id: string, p: any, signal: any, onUpdate: any) => bash.execute(id, p, signal, onUpdate) });
+	);
+	if (policy.sandbox) {
+		const must = async (args: string[], input?: string) => {
+			const r = await run(args[0], args.slice(1), { input });
+			if (r.code !== 0) throw new Error(r.err.trim() || `${args[0]} failed`);
+			return r.out;
+		};
+		const readFile = (p: string) => must(["/bin/cat", p]);
+		const writeFile = async (p: string, content: string) => void (await must(["/bin/sh", "-c", 'cat > "$1"', "sh", p], content));
+		const access = async (p: string) => void (await must(["/bin/test", "-r", p]).catch(() => Promise.reject(new Error(`Cannot read ${p}`))));
+		const detectImageMimeType = async (p: string) => imageType(await must(["/usr/bin/head", "-c", "12", p]));
+		const mkdir = async (p: string) => void (await must(["/bin/mkdir", "-p", p]));
+		use(createReadTool(root, { operations: { readFile, access, detectImageMimeType } }));
+		use(createWriteTool(root, { operations: { writeFile, mkdir } }));
+		use(createEditTool(root, { operations: { readFile, writeFile, access } }));
+	}
 
 	const text = (t: string) => ({ content: [{ type: "text", text: t }], details: {} });
 
@@ -237,7 +265,8 @@ export default function (pi: any) {
 				blame: ["blame", ...(p.ref ? [p.ref] : [])],
 			}[p.op as string]!;
 			if (p.path) args.push("--", p.path);
-			return text(await exec("git", args));
+			// Settings that would make git run a program, in case the repository carries them.
+			return text(await show("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], { env: { GIT_OPTIONAL_LOCKS: "0" } }));
 		},
 	});
 
@@ -252,7 +281,8 @@ export default function (pi: any) {
 		async execute(_id: string, p: any) {
 			const n = String(p.number);
 			const args = p.part === "diff" ? ["pr", "diff", n] : p.part === "checks" ? ["pr", "checks", n] : ["pr", "view", n, "--comments"];
-			return text(await exec("gh", args));
+			// gh needs its login, so it can't be sandboxed. It runs in the user's checkout instead.
+			return text(await show("gh", args, { cwd: policy.workspace, trusted: true }));
 		},
 	});
 
@@ -291,11 +321,50 @@ export default function (pi: any) {
 	}
 }
 
-function exec(bin: string, args: string[]): Promise<string> {
+function withoutSecrets(env: any) {
+	return Object.fromEntries(Object.entries(env).filter(([k]) => !SECRET_ENV.test(k)));
+}
+
+function imageType(head: Buffer): string | null {
+	const at = (s: string, i = 0) => head.subarray(i, i + s.length).toString("latin1") === s;
+	if (at("\x89PNG")) return "image/png";
+	if (at("\xff\xd8\xff")) return "image/jpeg";
+	if (at("GIF8")) return "image/gif";
+	return at("RIFF") && at("WEBP", 8) ? "image/webp" : null;
+}
+
+interface RunOptions {
+	input?: string;
+	cwd?: string;
+	env?: Record<string, string>;
+	/** Only for programs that never look at files the agent can change. */
+	trusted?: boolean;
+}
+
+/** Run a program for the agent, inside the sandbox when there is one. */
+function run(bin: string, args: string[], o: RunOptions = {}): Promise<{ code: number | null; out: Buffer; err: string }> {
+	const boxed = policy.sandbox && !o.trusted;
+	const env = { ...(o.trusted ? process.env : withoutSecrets(process.env)), ...o.env } as NodeJS.ProcessEnv;
 	return new Promise((resolve) => {
-		execFile(bin, args, { cwd: root, maxBuffer: 16 * 1024 * 1024, timeout: 60_000 }, (err, stdout, stderr) => {
-			const out = err && !stdout ? `Error: ${stderr || err.message}` : stdout || "(no output)";
-			resolve(out.length > 80_000 ? out.slice(0, 80_000) + "\n… (truncated; narrow it with path)" : out);
+		const child = spawn(boxed ? "/usr/bin/sandbox-exec" : bin, boxed ? ["-f", policy.sandbox!, bin, ...args] : args, { cwd: o.cwd ?? root, env, timeout: 60_000 });
+		const out: Buffer[] = [];
+		const err: Buffer[] = [];
+		let size = 0;
+		child.stdout.on("data", (d: Buffer) => {
+			size += d.length;
+			if (size > 64 * 1024 * 1024) child.kill();
+			else out.push(d);
 		});
+		child.stderr.on("data", (d: Buffer) => err.push(d));
+		child.stdin.on("error", () => {});
+		child.on("error", (e) => resolve({ code: -1, out: Buffer.alloc(0), err: e.message }));
+		child.on("close", (code) => resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString() }));
+		child.stdin.end(o.input);
 	});
+}
+
+async function show(bin: string, args: string[], o?: RunOptions): Promise<string> {
+	const r = await run(bin, args, o);
+	const out = r.code !== 0 && !r.out.length ? `Error: ${r.err || `${bin} failed`}` : r.out.toString() || "(no output)";
+	return out.length > 80_000 ? out.slice(0, 80_000) + "\n… (truncated; narrow it with path)" : out;
 }

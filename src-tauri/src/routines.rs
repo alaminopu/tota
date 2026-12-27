@@ -49,8 +49,12 @@ pub async fn tick(engine: &Arc<Engine>) {
 async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
     if r.trigger.kind == "schedule" {
         if schedule_due(r, Local::now()) {
+            check_daily_limit(engine)?;
             mark(engine, &r.id, None, true)?;
-            fire(engine, r, None).await?;
+            if let Err(e) = fire(engine, r, None).await {
+                unmark(engine, r, None)?;
+                return Err(e);
+            }
         }
         return Ok(());
     }
@@ -61,15 +65,36 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
     };
     let seen: HashSet<&String> = seen.iter().collect();
     for ev in events.into_iter().rev().filter(|e| !seen.contains(&e.key)) {
-        let cap = engine.config().max_routine_runs_per_day;
-        if started_today(engine) >= cap {
-            return Err(format!("Reached the limit of {cap} routine tasks for today."));
-        }
+        check_daily_limit(engine)?;
         // Record it first: a crash may skip an event but never repeat one.
         mark(engine, &r.id, Some(vec![ev.key.clone()]), true)?;
-        fire(engine, r, Some(ev)).await?;
+        let key = ev.key.clone();
+        if let Err(e) = fire(engine, r, Some(ev)).await {
+            // No task was created, so try this event again later.
+            unmark(engine, r, Some(&key))?;
+            return Err(e);
+        }
     }
     Ok(())
+}
+
+fn check_daily_limit(engine: &Engine) -> Result<(), String> {
+    let cap = engine.config().max_routine_runs_per_day;
+    if started_today(engine) >= cap {
+        return Err(format!("Reached the limit of {cap} routine tasks for today."));
+    }
+    Ok(())
+}
+
+fn unmark(engine: &Engine, before: &Routine, key: Option<&str>) -> Result<(), String> {
+    engine.update_routines(|all| {
+        if let Some(x) = all.iter_mut().find(|x| x.id == before.id) {
+            x.last_fired_at = before.last_fired_at;
+            if let Some(seen) = &mut x.seen {
+                seen.retain(|k| Some(k.as_str()) != key);
+            }
+        }
+    })
 }
 
 fn started_today(engine: &Engine) -> u32 {

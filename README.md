@@ -11,7 +11,7 @@ Tota is a desktop app for handing coding tasks to an agent and reviewing the res
 3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
 4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
-If the changes differ from the ones you reviewed, applying and publishing are refused until you look again.
+If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
 
 **Review** and **Ask** tasks are read-only. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
 
@@ -23,7 +23,7 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 ## Safety, and its limits
 
-- **Sandbox (macOS):** shell commands can write only to the task's worktree, temp folders and package caches. They cannot read the keychain, model keys, Tota's tokens or common credential folders. Network access stays open. `pi` itself, and any pi extensions you installed, run outside the sandbox.
+- **Sandbox (macOS):** shell commands, file reads and edits, and git run in a sandbox. They can write only to the task's worktree, temp folders and package caches. They cannot read the keychain, model keys, Tota's tokens or common credential folders. Network access stays open. `pi` itself, and any pi extensions you installed, run outside the sandbox.
 - **Linux and Windows:** there is no sandbox. Commands run with your permissions and can read your credentials, so only work with content you trust.
 - **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
 - **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.

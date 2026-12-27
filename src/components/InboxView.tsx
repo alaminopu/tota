@@ -23,7 +23,10 @@ export default function InboxView({
   const { inbox, workspace: ws, runs } = tota;
   const start = (req: Omit<StartRequest, 'workspace'>) =>
     void tota.attempt(async () => onStarted((await api.start({ ...req, workspace: ws!.path })).id));
-  const existing = (kind: string, id: string) => runs.find((r) => r.source?.kind === kind && r.source.id === id);
+  const existing = (kind: string, id: string) => runs.find(
+      // PR numbers repeat across repositories.
+      (r) => r.source?.kind === kind && r.source.id === id && (kind !== 'github' || r.workspace === ws?.path),
+    );
 
   return (
     <section>

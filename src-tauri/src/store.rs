@@ -191,6 +191,9 @@ pub struct Run {
     pub updated_at: u64,
     #[serde(default)]
     pub base_sha: Option<String>,
+    /// The user's last commit when the task started; the parent of what it publishes.
+    #[serde(default)]
+    pub head_sha: Option<String>,
     #[serde(default)]
     pub base_branch: Option<String>,
     #[serde(default)]
@@ -222,6 +225,14 @@ pub struct Run {
     /// Tree last applied or pushed. Work beyond it needs a new decision.
     #[serde(default)]
     pub settled_tree: Option<String>,
+    /// The tree last applied to the user's files, and the commit last pushed.
+    #[serde(default)]
+    pub applied_tree: Option<String>,
+    #[serde(default)]
+    pub published_sha: Option<String>,
+    /// Messages the agent has not been given yet.
+    #[serde(default)]
+    pub unsent: Vec<String>,
     #[serde(default)]
     pub cost_usd: f64,
     #[serde(default)]
@@ -350,18 +361,32 @@ pub fn read_audit(paths: &Paths, limit: usize) -> Vec<AuditEntry> {
 
 /// Version 1 kept everything, tokens and transcripts included, in one
 /// world-readable `state.json`. Split it up and keep the original privately.
+/// Until every part is saved the original stays in `state.v1.pending`, and the
+/// next launch tries again.
 pub fn migrate_v1(paths: &Paths) {
-    let Ok(raw) = std::fs::read_to_string(paths.config()) else {
-        return;
-    };
-    let Ok(old) = serde_json::from_str::<Value>(&raw) else {
-        return;
-    };
-    if old.get("version").is_some() {
+    let pending = paths.home.join("state.v1.pending");
+    let is_v1 = |raw: &String| serde_json::from_str::<Value>(raw).is_ok_and(|v| v.is_object() && v.get("version").is_none());
+    let current = std::fs::read_to_string(paths.config()).ok().filter(is_v1);
+    if let Some(raw) = &current
+        && let Err(e) = write_atomic(&pending, raw, true)
+    {
+        eprintln!("tota: could not start the upgrade: {e}");
         return;
     }
-    if write_atomic(&paths.home.join("state.v1.json"), &raw, true).is_err() {
-        return;
+    let Ok(raw) = std::fs::read_to_string(&pending) else { return };
+    match split_v1(paths, &raw, current.is_some()) {
+        Ok(()) => {
+            let _ = std::fs::rename(&pending, paths.home.join("state.v1.json"));
+        }
+        Err(e) => eprintln!("tota: the upgrade is incomplete and will be retried: {e}"),
+    }
+}
+
+fn split_v1(paths: &Paths, raw: &str, replace_config: bool) -> Result<(), String> {
+    let old: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    // On a retry, leave what was already saved (and perhaps edited since).
+    fn save_new<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+        if path.exists() { Ok(()) } else { save(path, value, true) }
     }
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
 
@@ -372,7 +397,7 @@ pub fn migrate_v1(paths: &Paths) {
         linear_api_key: s(&old, "linearApiKey"),
     };
     if !secrets.slack_token.is_empty() || !secrets.linear_api_key.is_empty() {
-        let _ = save(&paths.secrets(), &secrets, true);
+        save_new(&paths.secrets(), &secrets)?;
     }
 
     for r in old["runs"].as_array().into_iter().flatten() {
@@ -409,7 +434,7 @@ pub fn migrate_v1(paths: &Paths) {
             "status": if r["status"] == "error" { "error" } else { "stopped" },
             "createdAt": at, "updatedAt": at, "messages": messages,
         });
-        let _ = save(&paths.run(&id), &run, true);
+        save_new(&paths.run(&id), &run)?;
     }
 
     let mut cfg = Config {
@@ -462,8 +487,11 @@ pub fn migrate_v1(paths: &Paths) {
             ..Default::default()
         })
         .collect();
-    let _ = save(&paths.routines(), &routines, true);
-    let _ = save(&paths.config(), &cfg, true);
+    save_new(&paths.routines(), &routines)?;
+    if replace_config {
+        save(&paths.config(), &cfg, true)?;
+    }
+    Ok(())
 }
 
 /// Ids become file names, so keep them boring.

@@ -24,6 +24,7 @@ const EXTENSION: &str = include_str!("../resources/tota-extension.ts");
 const MAX_OUTPUT: usize = 16_000;
 /// pi can start a retry or compaction right after `agent_end`.
 const SETTLE: Duration = Duration::from_millis(700);
+const SLOT_POLL: Duration = Duration::from_millis(300);
 
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -74,13 +75,30 @@ pub struct Engine {
     routines: Mutex<Vec<Routine>>,
     secrets: Mutex<Secrets>,
     runs: Mutex<HashMap<String, Run>>,
-    live: Mutex<HashMap<String, mpsc::UnboundedSender<Cmd>>>,
+    /// Who owns each busy run. Every start, hand-over and result action goes
+    /// through this lock, so no two of them can overlap on one run.
+    live: Mutex<HashMap<String, Owner>>,
     pids: Mutex<HashMap<String, u32>>,
     spend: Mutex<BTreeMap<String, f64>>,
     paused: AtomicBool,
     seq: AtomicU64,
     io: Mutex<()>,
     pub slack_names: Mutex<HashMap<String, String>>,
+}
+
+enum Owner {
+    /// A worker, from queueing until its result is recorded.
+    Worker(mpsc::UnboundedSender<Cmd>),
+    /// Apply, publish, discard or delete.
+    Action,
+}
+
+/// Held while an action uses a run's files; releases the run when dropped.
+struct Reserved<'a>(&'a Engine, String);
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        self.0.live.lock().unwrap().remove(&self.1);
+    }
 }
 
 impl Engine {
@@ -177,8 +195,10 @@ impl Engine {
     pub fn set_paused(&self, on: bool) {
         self.paused.store(on, Ordering::SeqCst);
         if on {
-            for tx in self.live.lock().unwrap().values() {
-                let _ = tx.send(Cmd::Stop(Some("Paused with all other tasks.".into())));
+            for owner in self.live.lock().unwrap().values() {
+                if let Owner::Worker(tx) = owner {
+                    let _ = tx.send(Cmd::Stop(Some("Paused with all other tasks.".into())));
+                }
             }
         }
         self.audit(if on { "pause_all" } else { "resume_all" }, "", None);
@@ -231,6 +251,8 @@ impl Engine {
 
     /// Change a run, save it, and tell the UI. `None` if it was deleted.
     fn update<T>(&self, id: &str, f: impl FnOnce(&mut Run) -> T) -> Option<T> {
+        // Taken first so that saves reach the disk in the order they happened.
+        let io = self.io.lock().unwrap();
         let (out, summary, full) = {
             let mut runs = self.runs.lock().unwrap();
             let r = runs.get_mut(id)?;
@@ -238,12 +260,10 @@ impl Engine {
             r.updated_at = now_ms();
             (out, r.summary(), r.clone())
         };
-        {
-            let _g = self.io.lock().unwrap();
-            if let Err(e) = save(&self.paths.run(id), &full, true) {
-                eprintln!("tota: {e}");
-            }
+        if let Err(e) = save(&self.paths.run(id), &full, true) {
+            eprintln!("tota: {e}");
         }
+        drop(io);
         self.emit("tota:run", json!(summary));
         Some(out)
     }
@@ -306,6 +326,7 @@ impl Engine {
             routine_id: req.routine_id,
             source: req.source,
             base_sha: None,
+            head_sha: None,
             base_branch: ws.branch,
             branch: None,
             worktree: None,
@@ -314,6 +335,9 @@ impl Engine {
             pr: None,
             outcome: None,
             settled_tree: None,
+            applied_tree: None,
+            published_sha: None,
+            unsent: vec![prompt.clone()],
             cost_usd: 0.0,
             steps: 0,
             files_changed: 0,
@@ -323,10 +347,10 @@ impl Engine {
             messages: vec![],
             id: id.clone(),
         };
-        r.push("user", prompt.clone());
+        r.push("user", prompt);
         self.runs.lock().unwrap().insert(id.clone(), r);
         self.update(&id, |_| ());
-        self.spawn(id.clone(), prompt);
+        self.spawn(&mut self.live.lock().unwrap(), &id);
         self.get_run(&id)
     }
 
@@ -351,46 +375,58 @@ impl Engine {
         if run.outcome.as_deref() == Some("discarded") {
             return Err("This task's changes were discarded. Start a new task instead.".into());
         }
-        let live = self.live.lock().unwrap().get(id).cloned();
-        if let Some(tx) = live
-            && tx.send(Cmd::Steer(text.into())).is_ok() {
+        // Held throughout, so the worker can't finish between the check and the send.
+        let mut live = self.live.lock().unwrap();
+        match live.get(id) {
+            Some(Owner::Action) => return Err("Tota is still working with this task's changes. Try again in a moment.".into()),
+            Some(Owner::Worker(tx)) => {
                 self.say(id, "user", text);
+                let _ = tx.send(Cmd::Steer(text.into()));
                 return Ok(());
             }
+            None => {}
+        }
         self.check_can_run()?;
-        // Without a session (it failed before pi started), resend the task.
-        let prompt = if run.session_file.as_deref().is_some_and(|f| Path::new(f).exists()) {
-            text.to_string()
-        } else {
-            let first = run.messages.iter().find(|m| m.role == "user").map(|m| m.text.as_str());
-            match first {
-                Some(f) if f != text => format!("{f}\n\n{text}"),
-                _ => text.to_string(),
-            }
-        };
         self.say(id, "user", text);
-        self.update(id, |r| r.status = Status::Queued);
-        self.spawn(id.into(), prompt);
+        self.update(id, |r| {
+            r.unsent.push(text.into());
+            r.status = Status::Queued;
+        });
+        self.spawn(&mut live, id);
         Ok(())
     }
 
-    fn spawn(self: &Arc<Self>, id: String, prompt: String) {
+    fn spawn(self: &Arc<Self>, live: &mut HashMap<String, Owner>, id: &str) {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.live.lock().unwrap().insert(id.clone(), tx);
+        live.insert(id.into(), Owner::Worker(tx));
         let me = self.clone();
-        tokio::spawn(async move { me.drive(id, prompt, rx).await });
+        let id = id.to_string();
+        tokio::spawn(async move { me.drive(id, rx).await });
+    }
+
+    fn reserve(&self, id: &str) -> Result<Reserved<'_>, String> {
+        let mut live = self.live.lock().unwrap();
+        if live.contains_key(id) || self.get_run(id)?.active() {
+            return Err("Wait for the task to finish, or stop it first.".into());
+        }
+        live.insert(id.into(), Owner::Action);
+        Ok(Reserved(self, id.into()))
+    }
+
+    fn command(&self, id: &str, cmd: Cmd) -> bool {
+        matches!(self.live.lock().unwrap().get(id), Some(Owner::Worker(tx)) if tx.send(cmd).is_ok())
     }
 
     pub fn stop(&self, id: &str) {
-        if let Some(tx) = self.live.lock().unwrap().get(id) {
-            let _ = tx.send(Cmd::Stop(None));
-        }
+        self.command(id, Cmd::Stop(None));
     }
 
     pub fn answer(&self, id: &str, gate: &str, response: Value) -> Result<(), String> {
-        let tx = self.live.lock().unwrap().get(id).cloned();
-        tx.and_then(|tx| tx.send(Cmd::Answer { gate: gate.into(), response }).ok())
-            .ok_or_else(|| "This task is no longer waiting for an answer.".into())
+        if self.command(id, Cmd::Answer { gate: gate.into(), response }) {
+            Ok(())
+        } else {
+            Err("This task is no longer waiting for an answer.".into())
+        }
     }
 
     /// Last resort on quit: nothing may keep running without the app.
@@ -402,47 +438,78 @@ impl Engine {
 
     // ---- the worker ----------------------------------------------------------
 
-    async fn drive(self: Arc<Self>, id: String, prompt: String, mut rx: mpsc::UnboundedReceiver<Cmd>) {
-        let end = match self.wait_for_slot(&id, &mut rx).await {
-            Some(end) => end,
-            None => match self.prepare(&id, &mut rx).await {
-                Ok(Some(end)) => end,
-                Ok(None) => self.work(&id, prompt, &mut rx).await,
-                Err(e) => End::Failed(e),
-            },
-        };
-        // From here a new message starts a new worker instead of steering this one.
-        self.live.lock().unwrap().remove(&id);
-        self.finish(&id, end).await;
+    async fn drive(self: Arc<Self>, id: String, mut rx: mpsc::UnboundedReceiver<Cmd>) {
+        loop {
+            let end = match self.wait_for_slot(&id, &mut rx).await {
+                Some(end) => end,
+                None => match self.prepare(&id, &mut rx).await {
+                    Ok(Some(end)) => end,
+                    Ok(None) => self.work(&id, &mut rx).await,
+                    Err(e) => End::Failed(e),
+                },
+            };
+            self.finish(&id, end).await;
+
+            // Hand over in one step: either a message arrived while finishing
+            // and we carry on, or the run is free for others.
+            let mut live = self.live.lock().unwrap();
+            let mut more = false;
+            while let Ok(cmd) = rx.try_recv() {
+                match cmd {
+                    Cmd::Steer(text) => {
+                        self.keep_for_later(&id, text);
+                        more = true;
+                    }
+                    Cmd::Stop(_) => more = false,
+                    Cmd::Answer { .. } => {}
+                }
+            }
+            let blocked = self.check_can_run().err();
+            if more && blocked.is_none() {
+                self.update(&id, |r| r.status = Status::Queued);
+                continue;
+            }
+            live.remove(&id);
+            if let (true, Some(why)) = (more, blocked) {
+                self.say(&id, "error", format!("Your last message was not sent. {why}"));
+            }
+            return;
+        }
+    }
+
+    fn keep_for_later(&self, id: &str, text: String) {
+        self.update(id, |r| r.unsent.push(text));
+    }
+
+    /// Take one of the slots for running tasks, if any is free.
+    fn claim_slot(&self, id: &str) -> bool {
+        let max = self.config().max_concurrent;
+        {
+            let mut runs = self.runs.lock().unwrap();
+            if runs.values().filter(|r| r.status == Status::Running).count() >= max {
+                return false;
+            }
+            let Some(r) = runs.get_mut(id) else { return true };
+            r.status = Status::Running;
+        }
+        self.update(id, |_| ());
+        true
     }
 
     async fn wait_for_slot(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Option<End> {
-        loop {
-            let max = self.config().max_concurrent;
-            let claimed = {
-                let mut runs = self.runs.lock().unwrap();
-                let busy = runs.values().filter(|r| r.status == Status::Running).count();
-                if busy < max
-                    && let Some(r) = runs.get_mut(id) {
-                        r.status = Status::Running;
-                    }
-                busy < max
-            };
-            if claimed {
-                self.update(id, |r| {
-                    r.gates.clear();
-                });
-                return None;
-            }
+        self.update(id, |r| r.gates.clear());
+        while !self.claim_slot(id) {
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+                _ = tokio::time::sleep(SLOT_POLL) => {}
                 cmd = rx.recv() => match cmd {
                     Some(Cmd::Stop(why)) => return Some(End::Stopped(why)),
+                    Some(Cmd::Steer(text)) => self.keep_for_later(id, text),
+                    Some(Cmd::Answer { .. }) => {}
                     None => return Some(End::Stopped(None)),
-                    _ => {}
                 }
             }
         }
+        None
     }
 
     /// Make sure the run has a place to work.
@@ -456,6 +523,7 @@ impl Engine {
             if !Path::new(wt).exists() {
                 git::restore_worktree(&repo, Path::new(wt), branch).await?;
             }
+            git::verify_worktree(&repo, Path::new(wt)).await?;
             return Ok(None);
         }
         let short = id.trim_start_matches("run-");
@@ -467,6 +535,7 @@ impl Engine {
         self.update(id, |r| {
             r.worktree = Some(dest.display().to_string());
             r.base_sha = Some(wt.base_sha);
+            r.head_sha = Some(wt.head_sha);
             r.base_branch = Some(wt.base_branch);
             r.branch = Some(wt.branch);
         });
@@ -487,7 +556,7 @@ impl Engine {
         self.update(id, |r| r.messages.push(msg.clone()));
         self.emit_message(id, &msg);
         let shell = if cfg!(windows) { "cmd" } else { "sh" };
-        let mut cmd = match self.sandbox(id, &dest).await? {
+        let mut cmd = match self.sandbox(&r, &dest).await? {
             Some(profile) => {
                 let mut c = command("/usr/bin/sandbox-exec");
                 c.arg("-f").arg(profile).arg(shell);
@@ -509,11 +578,17 @@ impl Engine {
         let pid = child.id().unwrap_or(0);
         self.pids.lock().unwrap().insert(id.into(), pid);
         let mut wait = std::pin::pin!(child.wait_with_output());
+        let deadline = Instant::now() + Duration::from_secs(900);
         let result = loop {
             tokio::select! {
                 out = &mut wait => break Ok(out),
-                cmd = rx.recv() => if let Some(Cmd::Stop(why)) = cmd { break Err(why) },
-                _ = tokio::time::sleep(Duration::from_secs(900)) => break Err(Some("Setup command took over 15 minutes.".into())),
+                cmd = rx.recv() => match cmd {
+                    Some(Cmd::Stop(why)) => break Err(why),
+                    Some(Cmd::Steer(text)) => self.keep_for_later(id, text),
+                    Some(Cmd::Answer { .. }) => {}
+                    None => break Err(None),
+                },
+                _ = tokio::time::sleep_until(deadline) => break Err(Some("Setup command took over 15 minutes.".into())),
             }
         };
         self.pids.lock().unwrap().remove(id);
@@ -551,14 +626,14 @@ impl Engine {
     /// caches and temp folders, and stored credentials can't be read. pi itself
     /// runs outside it, because it needs the model keys; macOS can't nest
     /// sandboxes, so the extension wraps each command instead.
-    async fn sandbox(&self, id: &str, root: &Path) -> Result<Option<PathBuf>, String> {
+    async fn sandbox(&self, r: &Run, root: &Path) -> Result<Option<PathBuf>, String> {
         if !cfg!(target_os = "macos") || !self.config().sandbox {
             return Ok(None);
         }
         let git_dir = run("git", &["rev-parse", "--absolute-git-dir"], root).await.ok();
         let common = run("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], root).await.ok();
-        let profile = sandbox_profile(&self.paths, root, git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
-        let file = self.paths.worker().join(format!("{id}.sb"));
+        let profile = sandbox_profile(&self.paths, root, r.mode == "code", git_dir.as_deref().map(str::trim), common.as_deref().map(str::trim));
+        let file = self.paths.worker().join(format!("{}.sb", r.id));
         write_atomic(&file, &profile, true)?;
         Ok(Some(file))
     }
@@ -582,7 +657,8 @@ impl Engine {
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
                 "credentials": credentials(&self.paths),
-                "sandbox": self.sandbox(&r.id, &root).await?,
+                "sandbox": self.sandbox(r, &root).await?,
+                "workspace": r.workspace,
             }),
             true,
         )?;
@@ -624,7 +700,7 @@ impl Engine {
         })
     }
 
-    async fn work(&self, id: &str, prompt: String, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> End {
+    async fn work(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> End {
         let r = match self.get_run(id) {
             Ok(r) => r,
             Err(e) => return End::Failed(e),
@@ -653,11 +729,41 @@ impl Engine {
             settle: None,
             error: None,
         };
+        let prompt = {
+            // Locked so a message is either in this prompt or steered later, not both.
+            let _live = self.live.lock().unwrap();
+            let mut stop = None;
+            while let Ok(cmd) = rx.try_recv() {
+                match cmd {
+                    Cmd::Steer(text) => self.keep_for_later(id, text),
+                    Cmd::Stop(why) => stop = Some(why),
+                    Cmd::Answer { .. } => {}
+                }
+            }
+            if let Some(why) = stop {
+                kill_tree(pid);
+                self.pids.lock().unwrap().remove(id);
+                return End::Stopped(why);
+            }
+            let resuming = r.session_file.as_deref().is_some_and(|f| Path::new(f).exists());
+            self.update(id, |r| {
+                let unsent = std::mem::take(&mut r.unsent);
+                if resuming && !unsent.is_empty() {
+                    unsent.join("\n\n")
+                } else {
+                    // Nothing reached the agent before, so give it everything.
+                    r.messages.iter().filter(|m| m.role == "user").map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n")
+                }
+            })
+            .unwrap_or_default()
+        };
         let _ = send(&mut stdin, json!({ "id": "start", "type": "prompt", "message": prompt })).await;
         let _ = send(&mut stdin, json!({ "id": "state", "type": "get_state" })).await;
 
         let mut stopping: Option<Option<String>> = None;
         let mut deadline: Option<Instant> = None;
+        // Answers wait here until the task gets a slot again.
+        let mut held: Vec<Value> = vec![];
         let far = || Instant::now() + Duration::from_secs(86_400);
         let end = loop {
             let settle_at = w.settle.unwrap_or_else(far);
@@ -702,21 +808,34 @@ impl Engine {
                     }
                     Some(Cmd::Answer { gate, response }) => {
                         if let Some(reply) = self.resolve_gate(id, &gate, response) {
-                            let _ = send(&mut stdin, reply).await;
+                            held.push(reply);
+                            if self.resume(id) {
+                                for reply in held.drain(..) {
+                                    let _ = send(&mut stdin, reply).await;
+                                }
+                            }
                         }
                     }
                     Some(Cmd::Stop(why)) => {
                         // Release any pending question so pi can reach the abort.
                         let gates = self.get_run(id).map(|r| r.gates).unwrap_or_default();
                         let _ = send(&mut stdin, json!({ "type": "abort" })).await;
-                        for g in gates {
-                            let _ = send(&mut stdin, json!({ "type": "extension_ui_response", "id": g.id, "cancelled": true })).await;
+                        let waiting = gates.into_iter().map(|g| json!(g.id)).chain(held.drain(..).map(|h| h["id"].clone()));
+                        for gate in waiting {
+                            let _ = send(&mut stdin, json!({ "type": "extension_ui_response", "id": gate, "cancelled": true })).await;
                         }
                         stopping = Some(why);
                         deadline = Some(Instant::now() + Duration::from_secs(3));
                     }
                     None => break End::Stopped(None),
                 },
+                _ = tokio::time::sleep(SLOT_POLL), if !held.is_empty() => {
+                    if self.resume(id) {
+                        for reply in held.drain(..) {
+                            let _ = send(&mut stdin, reply).await;
+                        }
+                    }
+                }
                 _ = tokio::time::sleep_until(settle_at) => {
                     break match (stopping.take(), w.error.take()) {
                         (Some(why), _) => End::Stopped(why),
@@ -737,6 +856,11 @@ impl Engine {
         end
     }
 
+    /// Waiting gave the slot to others, so an answered task needs one again.
+    fn resume(&self, id: &str) -> bool {
+        self.get_run(id).is_ok_and(|r| r.status != Status::Queued) || self.claim_slot(id)
+    }
+
     fn resolve_gate(&self, id: &str, gate_id: &str, response: Value) -> Option<Value> {
         let gate = self.update(id, |r| {
             let i = r.gates.iter().position(|g| g.id == gate_id)?;
@@ -745,7 +869,7 @@ impl Engine {
                 r.plan_first = false;
             }
             if r.gates.is_empty() && r.status == Status::Waiting {
-                r.status = Status::Running;
+                r.status = Status::Queued;
             }
             Some(gate)
         })??;
@@ -774,10 +898,7 @@ impl Engine {
 
     async fn finish(&self, id: &str, end: End) {
         let Ok(r) = self.get_run(id) else { return };
-        let changes = match (&r.worktree, &r.base_sha) {
-            (Some(wt), Some(base)) if Path::new(wt).exists() => git::changes(Path::new(wt), base, &[]).await.ok(),
-            _ => None,
-        };
+        let changes = self.diff(&r, false).await.ok().flatten();
         let (status, note) = match end {
             End::Finished => (None, None),
             End::Stopped(why) => (Some(Status::Stopped), Some(("info", why.unwrap_or_else(|| "Stopped.".into())))),
@@ -816,39 +937,56 @@ impl Engine {
 
     // ---- results ---------------------------------------------------------------
 
-    fn idle_code_run(&self, id: &str) -> Result<(Run, PathBuf, String), String> {
-        let r = self.get_run(id)?;
-        if r.active() || self.live.lock().unwrap().contains_key(id) {
-            return Err("Wait for the task to finish, or stop it first.".into());
+    /// Snapshot a task's worktree and compare it with where the task began, or
+    /// with the user's last commit for what a pull request would contain.
+    async fn diff(&self, r: &Run, outgoing: bool) -> Result<Option<git::Changes>, String> {
+        let (Some(wt), Some(base)) = (&r.worktree, &r.base_sha) else { return Ok(None) };
+        let (repo, wt) = (Path::new(&r.workspace), Path::new(wt));
+        if !wt.exists() {
+            return Ok(None);
         }
-        match (r.worktree.clone(), r.base_sha.clone()) {
-            (Some(wt), Some(base)) if Path::new(&wt).exists() => Ok((r, PathBuf::from(wt), base)),
+        let tree = self.snapshot(r, repo, wt).await?;
+        let base = if outgoing { r.head_sha.as_ref().unwrap_or(base) } else { base };
+        git::changes(repo, base, tree, &self.config().sensitive_paths).await.map(Some)
+    }
+
+    async fn snapshot(&self, r: &Run, repo: &Path, wt: &Path) -> Result<String, String> {
+        git::verify_worktree(repo, wt).await?;
+        let profile = self.sandbox(r, wt).await?;
+        git::snapshot_tree(wt, profile.as_deref()).await
+    }
+
+    /// The run and its repository, once its files still match `tree`.
+    async fn reviewed(&self, id: &str, tree: &str) -> Result<(Run, PathBuf), String> {
+        let r = self.get_run(id)?;
+        let repo = PathBuf::from(&r.workspace);
+        match &r.worktree {
+            Some(wt) if Path::new(wt).exists() => {
+                if self.snapshot(&r, &repo, Path::new(wt)).await? != tree {
+                    return Err(git::STALE.into());
+                }
+                Ok((r, repo))
+            }
             _ => Err("This task has no changes to act on.".into()),
         }
     }
 
-    pub async fn changes(&self, id: &str) -> Result<git::Changes, String> {
+    pub async fn changes(&self, id: &str, outgoing: bool) -> Result<git::Changes, String> {
         let r = self.get_run(id)?;
-        match (&r.worktree, &r.base_sha) {
-            (Some(wt), Some(base)) if Path::new(wt).exists() => {
-                git::changes(Path::new(wt), base, &self.config().sensitive_paths).await
-            }
-            _ => Ok(git::Changes::default()),
-        }
+        Ok(self.diff(&r, outgoing).await?.unwrap_or_default())
     }
 
     pub async fn apply(&self, id: &str, tree: &str) -> Result<(), String> {
-        let (r, wt, base) = self.idle_code_run(id)?;
+        let _hold = self.reserve(id)?;
+        let (r, repo) = self.reviewed(id, tree).await?;
         // After an earlier apply only the newer edits are missing.
-        let from = match (&r.outcome, r.settled_tree) {
-            (Some(o), Some(t)) if o == "applied" => t,
-            _ => base,
-        };
+        let from = r.applied_tree.or(r.base_sha).ok_or("This task has no changes to act on.")?;
         if from == tree {
             return Err("These changes are already in your working tree.".into());
         }
-        git::apply_to(Path::new(&r.workspace), &wt, &from, tree).await?;
+        git::apply_to(&repo, &from, tree).await?;
         self.audit("apply", &format!("{} ({} files) to {}", r.title, r.files_changed, r.workspace), Some(id));
+        self.update(id, |r| r.applied_tree = Some(tree.into()));
         self.settle(id, "applied", tree);
         self.say(id, "info", "Applied to your working tree as uncommitted changes.");
         Ok(())
@@ -866,19 +1004,22 @@ impl Engine {
     /// the PR and anything that went wrong after it was opened.
     pub async fn publish(&self, req: PublishRequest) -> Result<(PullRequest, Option<String>), String> {
         let id = req.run_id.as_str();
-        let (r, wt, _) = self.idle_code_run(id)?;
+        let _hold = self.reserve(id)?;
         let title = req.title.trim();
         if title.is_empty() {
             return Err("Give the pull request a title.".into());
         }
+        let (r, repo) = self.reviewed(id, &req.tree).await?;
         let branch = r.branch.clone().ok_or("This task has no branch.")?;
-        let repo = PathBuf::from(&r.workspace);
         let base = r.base_branch.clone().unwrap_or_default();
         if r.pr.is_none() && !git::remote_has_branch(&repo, &base).await {
             return Err(format!("The base branch `{base}` is not on the `origin` remote, so a pull request can't target it. Push it first, or use Apply."));
         }
-        git::commit(&wt, &req.tree, title, req.body.trim()).await?;
-        git::push(&wt, &branch).await?;
+        // Tasks from before head_sha existed fall back to their own base.
+        let parent = r.published_sha.as_ref().or(r.head_sha.as_ref()).or(r.base_sha.as_ref()).ok_or("This task has no base commit.")?;
+        let commit = git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?;
+        git::push(&repo, &commit, &branch).await?;
+        self.update(id, |r| r.published_sha = Some(commit));
         self.audit("push", &format!("{branch} to origin"), Some(id));
 
         let url = match &r.pr {
@@ -888,11 +1029,11 @@ impl Engine {
                 if req.draft {
                     args.push("--draft");
                 }
-                let out = run("gh", &args, &wt).await.map_err(|e| format!("The branch was pushed, but GitHub refused the pull request: {e}"))?;
+                let out = run("gh", &args, &repo).await.map_err(|e| format!("The branch was pushed, but GitHub refused the pull request: {e}"))?;
                 out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or(out.trim()).trim().to_string()
             }
         };
-        let pr = integrations::pr_status(&url, &wt).await.unwrap_or(PullRequest {
+        let pr = integrations::pr_status(&url, &repo).await.unwrap_or(PullRequest {
             url: url.clone(),
             state: "OPEN".into(),
             is_draft: req.draft,
@@ -932,10 +1073,8 @@ impl Engine {
 
     /// Delete the run's worktree and local branch. A pushed branch stays.
     pub async fn discard(&self, id: &str) -> Result<(), String> {
+        let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
-        if r.active() || self.live.lock().unwrap().contains_key(id) {
-            return Err("Stop the task first.".into());
-        }
         self.remove_files(&r).await?;
         self.audit("discard", &r.title, Some(id));
         self.update(id, |r| {
@@ -961,10 +1100,8 @@ impl Engine {
     }
 
     pub async fn delete(&self, id: &str) -> Result<(), String> {
+        let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
-        if r.active() || self.live.lock().unwrap().contains_key(id) {
-            return Err("Stop the task first.".into());
-        }
         self.remove_files(&r).await?;
         self.runs.lock().unwrap().remove(id);
         let _g = self.io.lock().unwrap();
@@ -1348,7 +1485,7 @@ fn credentials(paths: &Paths) -> Vec<PathBuf> {
     .collect()
 }
 
-fn sandbox_profile(paths: &Paths, root: &Path, git_dir: Option<&str>, common: Option<&str>) -> String {
+fn sandbox_profile(paths: &Paths, root: &Path, writable: bool, git_dir: Option<&str>, common: Option<&str>) -> String {
     let home = home_dir();
     let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
     let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
@@ -1360,11 +1497,18 @@ fn sandbox_profile(paths: &Paths, root: &Path, git_dir: Option<&str>, common: Op
         allow.push(real(home.join(d)));
     }
     let mut deny_write = vec![real(home.join(".pi")), real(pi_agent_dir())];
-    if let (Some(g), Some(c)) = (git_dir, common) {
-        allow.push(real(g.into()));
+    // Changing which repository the worktree belongs to would let git, run
+    // later outside the sandbox, pick up settings that execute commands.
+    let mut locked = vec![root.join(".git")];
+    if let (true, Some(g), Some(c)) = (writable, git_dir, common) {
+        let g = real(g.into());
+        for f in ["commondir", "gitdir", "config.worktree"] {
+            locked.push(g.join(f));
+        }
+        allow.push(g);
         let c = real(c.into());
         // Enough to commit on the run's own branch, not to move others.
-        for d in ["objects", "refs/heads/tota", "logs/refs/heads/tota"] {
+        for d in ["objects", "lfs", "refs/heads/tota", "logs/refs/heads/tota"] {
             allow.push(c.join(d));
         }
         deny_write.push(c.join("hooks"));
@@ -1374,12 +1518,14 @@ fn sandbox_profile(paths: &Paths, root: &Path, git_dir: Option<&str>, common: Op
     // Later rules win. The worktree sits inside Tota's own folder, so it comes last.
     format!(
         "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n  {})\n(deny file-write*\n  {})\n(deny file-read* file-write*\n  {})\n\
-         (allow file-read-metadata)\n(allow file-read* file-write* (subpath {}))\n\
+         (allow file-read-metadata)\n({} (subpath {}))\n(deny file-write*\n  {})\n\
          (deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))\n",
         list(&allow),
         list(&deny_write),
         list(&credentials(paths)),
+        if writable { "allow file-read* file-write*" } else { "allow file-read*" },
         q(root),
+        list(&locked),
     )
 }
 

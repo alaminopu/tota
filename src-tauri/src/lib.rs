@@ -116,8 +116,8 @@ async fn set_paused(e: Eng<'_>, paused: bool) -> Res<()> {
 }
 
 #[tauri::command]
-async fn get_changes(e: Eng<'_>, id: String) -> Res<git::Changes> {
-    e.changes(&id).await
+async fn get_changes(e: Eng<'_>, id: String, outgoing: bool) -> Res<git::Changes> {
+    e.changes(&id, outgoing).await
 }
 
 #[tauri::command]

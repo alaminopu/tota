@@ -161,7 +161,10 @@ pub fn write_atomic(path: &Path, contents: &str, private: bool) -> Result<(), St
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(fail)?;
     }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    // Unique per write: several tasks may save the same file at once.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
     {
         use std::io::Write;
         let mut opts = std::fs::OpenOptions::new();
@@ -176,5 +179,27 @@ pub fn write_atomic(path: &Path, contents: &str, private: bool) -> Result<(), St
         let mut f = opts.open(&tmp).map_err(fail)?;
         f.write_all(contents.as_bytes()).map_err(fail)?;
     }
-    std::fs::rename(&tmp, path).map_err(fail)
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        fail(e)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_writes_stay_whole() {
+        let path = std::env::temp_dir().join(format!("tota-atomic-{}", std::process::id()));
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let path = &path;
+                s.spawn(move || (0..50).for_each(|_| write_atomic(path, &i.to_string().repeat(50_000), false).unwrap()));
+            }
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(text.len() == 50_000 && text.bytes().all(|b| b == text.as_bytes()[0]));
+    }
 }
