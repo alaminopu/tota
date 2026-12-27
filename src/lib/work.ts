@@ -6,7 +6,7 @@ import type { Tota } from './useTota';
 /** What there is to do, everywhere or in one project. */
 export function useWork(tota: Tota, project?: string) {
   const runs = project ? tota.runs.filter((r) => r.workspace === project) : tota.runs;
-  const desk = tota.desk && project ? { ...tota.desk, items: tota.desk.items.filter((i) => i.workspace === project) } : tota.desk;
+  const desk = tota.desk && project ? { ...tota.desk, items: tota.desk.items.filter((i) => i.workspace === project), open: tota.desk.open.filter((i) => i.workspace === project) } : tota.desk;
   // A failure keeps its place until you leave, so nothing jumps once you have seen it.
   const kept = useRef(new Set<string>()).current;
   runs.forEach((r) => r.status === 'error' && !r.seen && kept.add(r.id));

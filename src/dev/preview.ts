@@ -159,10 +159,14 @@ const integrations = [
 ];
 
 const at = (h: number, m = 0) => new Date().setHours(h, m, 0, 0);
-const task = (i: Partial<DeskItem>): DeskItem => ({ key: i.title!, kind: 'issue', title: '', detail: '', who: '', url: i.source?.kind === 'github' ? i.source.url! : 'https://example.com', source: { kind: 'linear', id: '', label: '' }, workspace: ws, at: now, checks: '', review: '', isDraft: false, priority: 0, state: '', additions: 0, deletions: 0, dismissed: false, ...i });
+const task = (i: Partial<DeskItem>): DeskItem => ({ key: i.title!, kind: 'issue', title: '', detail: '', who: '', url: i.source?.kind === 'github' ? i.source.url! : 'https://example.com', source: { kind: 'linear', id: '', label: '' }, workspace: ws, at: now, checks: '', review: '', isDraft: false, priority: 0, state: '', additions: 0, deletions: 0, dismissed: false, team: ['maya', 'raj'].includes(i.who ?? '') || i.kind === 'pr', ...i });
 const gh = (n: number) => ({ kind: 'github' as const, id: String(n), label: `#${n}`, url: `https://github.com/you/storefront/pull/${n}` });
-const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday: 0 } : {
-  checkedAt: now, startedToday: 3, errors: [],
+const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday: 0, open: [], teamNote: '' } : {
+  checkedAt: now, startedToday: 3, errors: [], teamNote: '',
+  open: [
+    task({ kind: 'open', title: 'Show stock levels on the product page', who: 'maya', source: gh(216), checks: 'pass', at: now - 2 * 36e5, team: true }),
+    task({ kind: 'open', title: 'Translate the checkout into Dutch', who: 'noor', source: gh(211), checks: 'pending', at: now - 50 * 36e5 }),
+  ],
   items: [
     task({ kind: 'review', title: 'Add saved carts', who: 'maya', source: gh(209), checks: 'pass', additions: 109, deletions: 1, at: now - 3 * 36e5, runId: 'rv' }),
     task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 1, deletions: 1, at: now - 26 * 36e5 }),
@@ -260,8 +264,8 @@ mockIPC(
             { id: 'i3', identifier: 'ENG-112', title: 'Search ignores accents in product names', description: '', url: 'https://linear.app', priority: 2, state: 'Todo', labels: ['bug'], assignee: '', updatedAt: ago(1) },
           ] },
           github: { configured: true, account: 'you', items: [
-            { number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com/you/storefront/pull/209', author: 'maya', isDraft: false, checks: 'pass', updatedAt: ago(3) },
-            { number: 214, title: 'Bump the image library', branch: 'bump-sharp', url: 'https://github.com/you/storefront/pull/214', author: 'raj', isDraft: false, checks: 'fail', updatedAt: ago(26) },
+            { number: 209, title: 'Add saved carts', branch: 'saved-carts', url: 'https://github.com/you/storefront/pull/209', author: 'maya', team: true, isDraft: false, checks: 'pass', updatedAt: ago(3) },
+            { number: 214, title: 'Bump the image library', branch: 'bump-sharp', url: 'https://github.com/you/storefront/pull/214', author: 'noor', team: false, isDraft: false, checks: 'fail', updatedAt: ago(26) },
           ] },
         };
       }

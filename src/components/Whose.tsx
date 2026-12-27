@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { User, Users } from 'lucide-react';
+import type { Whose } from '../lib/desk';
 import { radio, radioKeys, useMarker } from './ui';
 
-export type Whose = 'all' | 'mine' | 'team';
+/** Words with a command in `code` marks. */
+export const Rich = ({ text }: { text: string }) => <>{text.split('`').map((t, i) => (i % 2 ? <code key={i}>{t}</code> : t))}</>;
+
 const KEY = 'tota-whose';
 const CHOICES: { id: Whose; name: string; icon?: React.ReactNode }[] = [
   { id: 'all', name: 'All' },

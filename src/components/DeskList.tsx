@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, LoaderCircle, MessageSquareReply, SearchCheck, Telescope, User, Wrench, X } from 'lucide-react';
+import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, GitPullRequestArrow, LoaderCircle, MessageSquareReply, SearchCheck, Telescope, User, Wrench, X } from 'lucide-react';
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { deskGroups, KINDS, taskOf } from '../lib/desk';
+import { KINDS, listFor, taskOf } from '../lib/desk';
 import { agoShort, fullTime, isActive } from '../lib/format';
 import { reviewRequest } from '../lib/inbox';
 import { homeOf } from '../lib/projects';
@@ -11,14 +11,14 @@ import { ProjectPicker } from './Automation';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import { Act, Bit, Bits, Head, ItemMark, Lines, ProjectBit } from './marks';
-import { useWhose, WhosePicker } from './Whose';
+import { Rich, useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
-const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot, error: Bug };
-const TONES = { review: 'sage', mention: 'violet', pr: 'blue', issue: 'amber', error: 'coral' } as const;
+const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, GitPullRequestArrow, issue: CircleDot, error: Bug, open: GitPullRequestArrow };
+const TONES = { review: 'sage', mention: 'violet', pr: 'blue', issue: 'amber', error: 'coral', open: 'sage' } as const;
 /** What handing it over does. */
-const GO = { review: SearchCheck, mention: Telescope, pr: Wrench, issue: ClipboardList, error: Wrench };
+const GO = { review: SearchCheck, mention: Telescope, pr: Wrench, issue: ClipboardList, error: Wrench, open: SearchCheck };
 const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', sentry: 'Sentry', slack: 'Slack' };
 const FEW = 5;
 
@@ -27,20 +27,19 @@ type OnPr = (pr: PrPageOf) => void;
 /** The user's own work in every tool, across all projects. */
 export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; desk: Desk; onOpen: (id: string) => void; onPr: OnPr }) {
   const [all, setAll] = useState<string[]>([]);
-  const found = deskGroups(desk.items, tota.runs);
-  // What others wait for is the team's. The rest is the user's own.
   const [whose, setWhose] = useWhose('desk');
-  const groups = found.filter((g) => whose === 'all' || (g.kind === 'review') === (whose === 'team'));
-  const many = new Set(desk.items.map((i) => i.workspace)).size > 1;
+  const any = listFor('all', desk, tota.runs).length > 0;
+  const groups = listFor(whose, desk, tota.runs);
+  const many = new Set([...desk.items, ...desk.open].map((i) => i.workspace)).size > 1;
   return (
     <>
-      {found.length > 0 && (
+      {any && (
         <div className="desk-bar">
           <h2>To do</h2>
           <WhosePicker label="Whose work" value={whose} onChange={setWhose} />
         </div>
       )}
-      {found.length > 0 && groups.length === 0 && <div className="line dim">{whose === 'team' ? 'No teammate waits for your review.' : 'Nothing of your own to do.'}</div>}
+      {any && groups.length === 0 && <div className="line dim"><span>{whose === 'mine' ? 'Nothing of your own to do.' : <Rich text={desk.teamNote || 'Your team has no open pull requests.'} />}</span></div>}
       {groups.map((g) => {
         const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);
         return (
@@ -81,7 +80,7 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
 
   const start = async () => {
     setBusy(true);
-    await tota.attempt(() => api.startDeskItem(i.key), 'Started. You will find it under In progress');
+    await tota.attempt(() => (i.kind === 'open' ? api.start({ ...reviewRequest(i.source.id, i.title, i.url), workspace: i.workspace }) : api.startDeskItem(i.key)), 'Started. You will find it under In progress');
     setBusy(false);
   };
   return (
@@ -112,16 +111,16 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
       ) : homeless ? (
         <ProjectPicker tota={tota} home={homeOf(tota.config!.desk.projects, i.source.kind, i.source.label)} label={`Project for ${i.source.label}`} />
       ) : (i.kind !== 'pr' || i.checks === 'fail') && (
-        <Act icon={busy ? LoaderCircle : GO[i.kind]} spin={busy} name={busy ? 'Starting…' : KINDS.find((k) => k.kind === i.kind)!.action} tone={TONES[i.kind]} disabled={busy} onClick={() => void start()} />
+        <Act icon={busy ? LoaderCircle : GO[i.kind]} spin={busy} name={busy ? 'Starting…' : KINDS.find((k) => k.kind === i.kind)?.action ?? 'Review'} tone={TONES[i.kind]} disabled={busy} onClick={() => void start()} />
       )}
-      <button
+      {i.kind !== 'open' && <button
         className="desk-away"
         aria-label={`Put away ${i.title}`}
         title="Put away until something new happens"
         onClick={() => void leave([row.current!], () => tota.attempt(() => api.dismissDeskItem(i.key, true)))}
       >
         <X size={13} />
-      </button>
+      </button>}
     </div>
   );
 }

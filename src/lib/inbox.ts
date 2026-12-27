@@ -20,6 +20,8 @@ export interface Item {
   failed?: boolean;
   /** A pull request the user opened. */
   mine?: boolean;
+  /** A pull request from someone in the user's teams. */
+  team?: boolean;
   url?: string;
   action: string;
   request: Omit<StartRequest, 'workspace'>;
@@ -66,6 +68,7 @@ export function collect(inbox: Inbox): Item[] {
     details: facts([['id', `${kind === 'gitlab' ? '!' : '#'}${p.number}`], ['person', p.author], ['branch', p.branch], ['draft', p.isDraft && 'Draft']]),
     failed: p.checks === 'fail',
     mine: !!inbox[kind].account && p.author.toLowerCase() === inbox[kind].account.toLowerCase(),
+    team: p.team,
     url: p.url,
     action: 'Review',
     request: reviewRequest(String(p.number), p.title, p.url),

@@ -192,6 +192,22 @@ impl Repo {
         Ok(nodes(&self.graphql(&q).await?["all"]).iter().map(|m| pr(self, m)).collect())
     }
 
+    /// Every open one, a page at a time.
+    pub async fn all_open(&self) -> Result<Vec<Pr>, String> {
+        let (mut all, mut after) = (vec![], String::new());
+        for _ in 0..10 {
+            let q = format!("query($path: ID!) {{ project(fullPath: $path) {{ all: mergeRequests(state: opened, first: 100, sort: UPDATED_DESC{after}) {{ nodes {{ {ABOUT} }} pageInfo {{ hasNextPage endCursor }} }} }} }}");
+            let page = self.graphql(&q).await?["all"].clone();
+            all.extend(nodes(&page).iter().map(|m| pr(self, m)));
+            let next = page["pageInfo"]["endCursor"].as_str().filter(|_| page["pageInfo"]["hasNextPage"] == true);
+            let Some(next) = next else { break };
+            after = format!(", after: {}", json!(next));
+        }
+        // GitLab has no teams, so everyone else in the project is one.
+        all.iter_mut().for_each(|p| p.team = !p.author.eq_ignore_ascii_case(&self.login.user));
+        Ok(all)
+    }
+
     /// Those that wait for the user's review, and the user's own.
     pub async fn mine(&self) -> Result<Vec<MyPr>, String> {
         let q = format!(
@@ -273,6 +289,7 @@ fn pr(repo: &Repo, m: &Value) -> Pr {
         is_draft: m["draft"] == true,
         checks: checks(m["headPipeline"]["status"].as_str()),
         updated_at: text(&m["updatedAt"]),
+        team: false,
     }
 }
 
