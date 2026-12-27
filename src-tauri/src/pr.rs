@@ -2,9 +2,9 @@
 //! Read through the GitHub CLI, so nothing is fetched into the user's repository.
 
 use crate::git::FileChange;
-use crate::util::run_env;
-use serde::Serialize;
-use serde_json::Value;
+use crate::util::{run_env, run_input};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// More than this is not readable, and slows the window down.
@@ -29,6 +29,32 @@ pub struct PrView {
     pub files: Vec<FileChange>,
     /// Like git's own, with the files in the same order.
     pub diff: String,
+}
+
+/// Something the user wrote about a line.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineComment {
+    pub path: String,
+    pub line: u64,
+    /// RIGHT is the file after the change, LEFT is before it.
+    pub side: String,
+    pub body: String,
+}
+
+/// A review the user wrote, as one post.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReviewPost {
+    pub workspace: String,
+    pub url: String,
+    /// The commit whose changes the user was reading.
+    pub sha: String,
+    pub body: String,
+    pub comments: Vec<LineComment>,
+    /// The task that reviewed it, and the draft this post replaces.
+    pub run: Option<String>,
+    pub proposal: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -127,6 +153,33 @@ fn read_files(out: &mut PrView, raw: &str) -> Result<(), String> {
         out.files.push(FileChange { path, status: status.into(), additions, deletions });
     }
     Ok(())
+}
+
+/// Post a review with comments on lines. Always a comment: approving stays on GitHub.
+pub async fn post(req: &ReviewPost, cwd: &Path) -> Result<String, String> {
+    let at = place(&req.url)?;
+    if !is_sha(&req.sha) {
+        return Err("Refresh the changes first.".into());
+    }
+    if req.comments.iter().any(|c| c.body.trim().is_empty() || c.line == 0 || !matches!(c.side.as_str(), "LEFT" | "RIGHT")) {
+        return Err("One of the comments is empty.".into());
+    }
+    let comments: Vec<Value> = req.comments.iter().map(|c| json!({ "path": c.path, "line": c.line, "side": c.side, "body": c.body.trim() })).collect();
+    let review = json!({ "commit_id": req.sha, "event": "COMMENT", "body": req.body.trim(), "comments": comments }).to_string();
+    let path = format!("repos/{}/pulls/{}/reviews", at.repo, at.number);
+    let mut args = vec!["api", "--method", "POST", &path, "--input", "-"];
+    if at.host != "github.com" {
+        args.extend(["--hostname", &at.host]);
+    }
+    let raw = run_input("gh", &args, cwd, &[], 45, Some(&review)).await.map_err(|e| {
+        if e.contains("HTTP 422") {
+            "GitHub did not accept the review. A comment may be on a line that is no longer part of the change. Nothing was posted. Refresh and try again.".to_string()
+        } else {
+            e.trim_start_matches("gh: ").to_string()
+        }
+    })?;
+    let v: Value = serde_json::from_str(&raw).unwrap_or_default();
+    Ok(v["html_url"].as_str().filter(|u| u.starts_with("https://")).unwrap_or(&req.url).into())
 }
 
 /// A file as it is at one commit of the pull request.

@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ExternalLink, GitPullRequest, RefreshCw, SearchCheck } from 'lucide-react';
-import type { FileChange, Finding, PrView, Run } from '../lib/types';
+import type { FileChange, Finding, Proposal, PrView, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
-import { baseName, plural } from '../lib/format';
+import { canComment, useComments, type Draft } from '../lib/comments';
+import { baseName, isActive, plural } from '../lib/format';
 import { fileLink, findFile, isPr, reviewOf } from '../lib/pr';
 import CodeFile, { type OpenFile } from './CodeFile';
-import Diff, { type Focus, type Note } from './Diff';
-import { FindingNote } from './Report';
+import Diff, { parseDiff, type Focus, type Note, type Row } from './Diff';
+import LineComment, { ReviewBar } from './LineComment';
+import { asComment, FindingNote } from './Report';
 import { Empty, Md, openLink, Reveal } from './ui';
 
 /** A pull request from GitHub, read when it is first needed and again on request. */
@@ -35,13 +37,42 @@ export function usePr(url: string | null | undefined, workspace: string) {
     void load();
     return () => void turn.current++;
   }, [load]);
-  return { pr, error, loading, load };
+  const rowsOf = useMemo(() => {
+    const rows = pr ? parseDiff(pr.diff) : [];
+    const by = new Map(pr?.files.map((f, i) => [f.path, rows[i] ?? []]));
+    return (path: string): Row[] | undefined => by.get(path);
+  }, [pr]);
+  const comments = useComments(isPr(url) ? url : null, pr, rowsOf);
+  return { pr, error, loading, load, rowsOf, comments };
 }
 export type Pr = ReturnType<typeof usePr>;
 
+/** Posts your comments and `body` as one review. `draft` is the review `run` wrote, if `body` came from it, and `aside` if it did not. */
+export async function postReview(from: Pr, tota: Tota, workspace: string, body: string, run?: Run, draft?: string, aside?: string): Promise<boolean> {
+  const { pr, comments } = from;
+  if (!pr) {
+    tota.say(from.error || 'The pull request is still loading. Try again in a moment.', true);
+    return false;
+  }
+  const sent = comments.ready;
+  const ok = await tota.attempt(
+    () => api.postPrReview({ workspace, url: pr.url, sha: pr.head, body, comments: sent.map(({ path, line, side, body }) => ({ path, line, side, body })), run: run?.id, proposal: draft }),
+    'Review posted',
+  );
+  if (ok) comments.remove(sent.map((d) => d.id));
+  if (ok && run && aside) await tota.attempt(() => api.dismissProposal(run.id, aside));
+  return ok;
+}
+
+/** The review a task wrote and nobody has sent yet. */
+export const readyReview = (run?: Run): Proposal | undefined => (run && !isActive(run.status) ? run.proposals?.find((p) => p.kind === 'pr_review' && p.state === 'ready') : undefined);
+
 /** What a pull request changes, with findings next to the code they are about. */
-export function PrChanges({ from, workspace, findings = [], readAt, focus }: { from: Pr; workspace: string; findings?: Finding[]; readAt?: string | null; focus?: Focus | null }) {
-  const { pr, error, loading, load } = from;
+export function PrChanges({ from, tota, workspace, run, label, focus, onAsk }: { from: Pr; tota: Tota; workspace: string; run?: Run; label: string; focus?: Focus | null; onAsk?: (d: Draft) => Promise<boolean> }) {
+  const { pr, error, loading, load, rowsOf, comments } = from;
+  const report = run && !isActive(run.status) ? run.report : null;
+  const findings = report?.findings ?? NONE;
+  const readAt = report ? run!.reviewedSha : null;
   const [file, setFile] = useState<OpenFile | null>(null);
   const [jump, setJump] = useState<Focus | null>(null);
   // One download per file, however often it is asked for.
@@ -74,11 +105,13 @@ export function PrChanges({ from, workspace, findings = [], readAt, focus }: { f
     const elsewhere: Finding[] = [];
     for (const f of findings) {
       const at = pr && f.file ? findFile(pr.files, f.file) : undefined;
-      if (at) notes.push({ path: at.path, line: f.line, body: <FindingNote f={f} /> });
+      const row = at && f.line ? rowsOf(at.path)?.find((r) => r.newNo === f.line && canComment(r)) : undefined;
+      if (at) notes.push({ path: at.path, line: f.line, body: <FindingNote f={f} onUse={row && (() => comments.add(at.path, row, asComment(f)))} /> });
       else if (f.file) elsewhere.push(f);
     }
+    for (const d of comments.placed) notes.push({ key: d.id, path: d.path, line: d.line, side: d.side, body: <LineComment draft={d} comments={comments} onAsk={onAsk} /> });
     return { notes, elsewhere };
-  }, [pr, findings]);
+  }, [pr, findings, comments, onAsk]);
 
   if (!pr) {
     return error ? (
@@ -118,12 +151,34 @@ export function PrChanges({ from, workspace, findings = [], readAt, focus }: { f
           ))}
         </div>
       )}
-      {pr.files.length === 0 ? <Empty title="This pull request changes no files" /> : <Diff diff={pr.diff} files={pr.files} read={read} notes={notes} focus={jump} onOpen={(path) => setFile({ path })} />}
+      {comments.lost.length > 0 && (
+        <div className="elsewhere">
+          <h2>The code these comments were about is gone</h2>
+          {comments.lost.map((d) => (
+            <div key={d.id} className="note-card mine">
+              <div className="note-text">
+                <span className="mono dim">{d.path}</span>
+                <pre className="lost-code">{d.code}</pre>
+                <Md text={d.body} />
+                <div className="note-foot">
+                  <span className="dim">Won’t be posted</span>
+                  <button className="link-btn" onClick={() => comments.remove([d.id])}>
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {pr.files.length === 0 ? <Empty title="This pull request changes no files" /> : <Diff diff={pr.diff} files={pr.files} read={read} notes={notes} focus={jump} onOpen={(path) => setFile({ path })} onComment={(path, row) => comments.add(path, row)} />}
+      <ReviewBar comments={comments} proposal={readyReview(run)} label={label} onPost={(body, draft, aside) => postReview(from, tota, workspace, body, run, draft, aside)} onShow={(d) => go(d.path, d.side === 'LEFT' ? null : d.line)} />
       {file && <CodeFile file={file} read={read} link={fileLink(pr.url, pr.head)} onClose={() => setFile(null)} />}
     </div>
   );
 }
 
+const NONE: Finding[] = [];
 const FEW = 8;
 function FileList({ files, notes, onGo }: { files: FileChange[]; notes: Note[]; onGo: (path: string) => void }) {
   const [all, setAll] = useState(false);
@@ -222,7 +277,7 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
         )}
       </header>
       {pr?.body.trim() && <Description text={pr.body} />}
-      <PrChanges from={from} workspace={of.workspace} findings={run?.report?.findings} readAt={run?.report ? run.reviewedSha : null} />
+      <PrChanges from={from} tota={tota} workspace={of.workspace} run={run} label={of.label} />
     </section>
   );
 }

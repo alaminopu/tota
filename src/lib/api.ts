@@ -21,6 +21,8 @@ export const api = {
   runFile: (id: string, tree: string, path: string) => invoke<string>('get_run_file', { id, tree, path }),
   pr: (workspace: string, url: string) => invoke<T.PrView>('get_pr', { workspace, url }),
   prFile: (workspace: string, url: string, sha: string, path: string) => invoke<string>('get_pr_file', { workspace, url, sha, path }),
+  postPrReview: (req: { workspace: string; url: string; sha: string; body: string; comments: { path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string }[]; run?: string; proposal?: string }) =>
+    invoke<string>('post_pr_review', { req }),
   apply: (id: string, tree: string) => invoke<void>('apply_run', { id, tree }),
   publish: (req: {
     runId: string;

@@ -8,13 +8,15 @@ import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, canEdit, isActive, modeName, money, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
+import { quote } from '../lib/inbox';
 import { isPr } from '../lib/pr';
+import type { Draft } from '../lib/comments';
 import { Code } from './Code';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
 import ProposalCard from './ProposalCard';
-import { PrChanges, usePr } from './PullRequest';
+import { PrChanges, postReview, usePr } from './PullRequest';
 import ReportView from './Report';
 import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
@@ -93,7 +95,18 @@ export default function RunView({
     });
   }
 
-  const proposals = !active && run.proposals?.map((p) => <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} />);
+  // Comments on the code go out with the review they belong to.
+  const written = prUrl ? pr.comments.ready.length : 0;
+  const proposals =
+    !active &&
+    run.proposals?.map((p) => (
+      <ProposalCard key={`${p.id}:${p.body}`} run={run} proposal={p} tota={tota} comments={p.kind === 'pr_review' ? written : 0} onPost={p.kind === 'pr_review' && written > 0 ? (body) => postReview(pr, tota, run.workspace, body, run, p.id) : undefined} />
+    ));
+  const ask = async (d: Draft) => {
+    const ok = await tota.attempt(() => api.send(run.id, `${d.body.trim()}\n\nThis is about ${d.side === 'LEFT' ? 'removed line' : 'line'} ${d.line} of a file in the pull request.\n\n${quote('the pull request', `${d.path}\n${d.code}`)}`));
+    if (ok) setTab('chat');
+    return ok;
+  };
 
   const meta = [
     modeName[run.mode],
@@ -159,7 +172,7 @@ export default function RunView({
           {proposals}
         </>
       ) : tab === 'changes' && prUrl ? (
-        <PrChanges from={pr} workspace={run.workspace} findings={report?.findings} readAt={report ? run.reviewedSha : null} focus={focus} />
+        <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
       ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} />
       ) : (

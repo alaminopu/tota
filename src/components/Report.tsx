@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ChevronRight, CircleAlert, CircleDot, FileCode2, Info, MessageSquareText, TriangleAlert, Wrench } from 'lucide-react';
+import { CheckCircle2, ChevronRight, CircleAlert, CircleDot, FileCode2, Info, MessageSquarePlus, MessageSquareText, TriangleAlert, Wrench } from 'lucide-react';
 import type { Finding, Report } from '../lib/types';
 import { plural } from '../lib/format';
 import { Md, Reveal } from './ui';
@@ -160,7 +160,7 @@ function FindingRow({ f, open: first, onGo }: { f: Finding; open: boolean; onGo?
 }
 
 /** A finding next to the code it is about. */
-export function FindingNote({ f, onGo }: { f: Finding; onGo?: GoTo }) {
+export function FindingNote({ f, onGo, onUse }: { f: Finding; onGo?: GoTo; onUse?: () => void }) {
   return (
     <div className={`note-card ${SEVERITY[f.severity]?.tone ?? ''}`}>
       <Badge f={f} />
@@ -168,7 +168,18 @@ export function FindingNote({ f, onGo }: { f: Finding; onGo?: GoTo }) {
         <span className="setting-title">{f.title}</span>
         {onGo && <Place f={f} onGo={onGo} />}
         <Detail f={f} />
+        {onUse && (
+          <div className="note-foot">
+            <button className="link-btn" title="Start a comment on this line with these words" onClick={onUse}>
+              <MessageSquarePlus size={13} />
+              Use as my comment
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+/** A finding in the words of a comment. */
+export const asComment = (f: Finding) => [`**${f.title}**`, f.detail, f.fix && `**Fix:** ${f.fix}`].filter(Boolean).join('\n\n');

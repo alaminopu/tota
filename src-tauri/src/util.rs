@@ -173,15 +173,41 @@ pub async fn run_env(
     envs: &[(&str, &str)],
     timeout_secs: u64,
 ) -> Result<String, String> {
+    run_input(bin, args, cwd, envs, timeout_secs, None).await
+}
+
+/// The same, with something for the command to read. Windows limits how long arguments can be.
+pub async fn run_input(
+    bin: &str,
+    args: &[&str],
+    cwd: &Path,
+    envs: &[(&str, &str)],
+    timeout_secs: u64,
+    input: Option<&str>,
+) -> Result<String, String> {
     let mut cmd = command(bin);
     cmd.args(args)
         .current_dir(cwd)
         .envs(envs.iter().copied())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GH_PROMPT_DISABLED", "1")
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output())
+    let work = async {
+        let mut child = cmd.spawn()?;
+        let stdin = child.stdin.take();
+        let write = async {
+            if let (Some(mut pipe), Some(text)) = (stdin, input) {
+                use tokio::io::AsyncWriteExt;
+                // A command that stops early says why itself.
+                let _ = pipe.write_all(text.as_bytes()).await;
+            }
+        };
+        tokio::join!(child.wait_with_output(), write).0
+    };
+    let out = tokio::time::timeout(Duration::from_secs(timeout_secs), work)
         .await
         .map_err(|_| format!("`{bin}` timed out after {timeout_secs}s"))?
         .map_err(|e| format!("Could not run `{bin}`: {e}"))?;

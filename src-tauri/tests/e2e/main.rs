@@ -91,7 +91,7 @@ fn fake_gh(bin: &Path) {
         // A test can answer `gh pr list` with a file ../gh.d/pr-list (pr-list-review
         // for the ones that wait for the user's review), and so on, or
         // say what GitHub reports about PR 7 in ../gh.json, and read what was asked in ../gh.log.
-        let script = format!("#!/bin/sh\ncase \"$*\" in *review-requested*) set -- pr list-review \"$@\";; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
+        let script = format!("#!/bin/sh\ncase \"$*\" in *review-requested*) set -- pr list-review \"$@\";; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\ncase \"$*\" in *'--input -'*) cat >> ../gh.log; echo >> ../gh.log; [ -f ../gh.d/refuse ] && {{ cat ../gh.d/refuse >&2; exit 1; }};; esac\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
         std::fs::write(&gh, script).unwrap();
         assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
     }

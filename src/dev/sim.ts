@@ -156,6 +156,12 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       const r = find(id);
       show(r, { proposals: r.proposals!.map((p) => (p.id === proposal ? { ...p, body, state: 'sent', url: 'https://example.com' } : p)) });
     },
+    post_pr_review: async ({ req }) => {
+      await wait(700);
+      const r = req.proposal && find(req.run);
+      if (r) show(r, { proposals: r.proposals!.map((p: { id: string }) => (p.id === req.proposal ? { ...p, body: req.body, state: 'sent', url: req.url } : p)) });
+      return req.url;
+    },
     dismiss_proposal: ({ id, proposal }) => {
       const r = find(id);
       show(r, { proposals: r.proposals!.map((p) => (p.id === proposal ? { ...p, state: 'dismissed' } : p)) });

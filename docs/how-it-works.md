@@ -34,6 +34,8 @@ A review opens on its report: the verdict, the findings with a fix for each, and
 
 **Reading a pull request:** open any pull request from Today or the Inbox to read its description and changes, without starting a task. On a review, the **Changes** tab shows each finding under the line it is about, and says so when new commits were pushed since. You can unfold the lines between changes and open the whole file. This reads from GitHub and changes nothing in your copy of the project.
 
+**Commenting on lines:** click a line number in a pull request to write about that line, or turn one of the review's findings into your own comment. Comments stay on this computer until you choose **Post review**. Then they go out together, from your GitHub account, as one review with the written summary. It is always a comment: approving is something you do on GitHub. If new commits arrive first, each comment follows its line, and one whose line is gone is set aside instead of posted in the wrong place. On a review task you can also send a question about a line to the agent with **Ask Tota**.
+
 A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear issue, a new Linear or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
 
 ## Autopilot
