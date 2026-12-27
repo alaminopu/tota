@@ -26,8 +26,8 @@ interface Policy {
 	gateSensitive: boolean;
 	planFirst: boolean;
 	approveCommands: boolean;
-	/** Nobody is watching: refuse what would need approval instead of waiting. */
-	autopilot: boolean;
+	/** What the user already allowed for the whole task. */
+	allowed: string[];
 	maxSteps: number;
 	credentials: string[];
 	/** Names of the services the user connected. */
@@ -58,18 +58,23 @@ const PUBLISHING: [RegExp, string][] = [
 
 const SENDS = "Sends data to another server";
 const DELETES = "Deletes files recursively";
+const FETCHES = "Runs a script from the internet";
+const CREDENTIALS = "Reads stored credentials";
+/** The sandbox keeps what these do inside the task's copy, so someone who asked not to be asked is not. */
+const HELD = [DELETES, FETCHES];
+const OUTSIDE = "This task came from an outside message, so each command needs your OK";
 const RISKY: [RegExp, string][] = [
 	[/\bsudo\b/, "Runs with administrator rights"],
 	[/\brm\s+(-\w*[rR]\w*|--recursive)/, DELETES],
 	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|branch\s+-D|config|remote)\b/, "Rewrites git state"],
 	[/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry)\s+(publish|push)\b/, "Publishes a package"],
-	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, "Runs a script from the internet"],
+	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, FETCHES],
 	[/\b(curl|wget)\b.*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--?d(ata\S*)?\b|\s-F\b|\s-T\b|--upload)/i, SENDS],
 	[/\bgh\s+api\b/, "Calls the GitHub API"],
 	[/\bpi\s+(auth|mcp|install|remove|uninstall|update|config)\b/, "Uses or changes pi's own sign-ins and settings"],
 	[/\b(docker|podman|kubectl|helm|terraform|pulumi|aws|gcloud|az|fly|vercel|netlify|ssh|scp|rsync)\b/, "Reaches containers, cloud or other machines"],
 	[/\b(launchctl|crontab|osascript|systemctl)\b/, "Changes or automates this computer"],
-	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, "Reads stored credentials"],
+	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, CREDENTIALS],
 ];
 
 /** Trying out an app that runs on this computer. Anything that could lead elsewhere counts as elsewhere. */
@@ -150,7 +155,7 @@ export default function (pi: any) {
 	let limit = policy.maxSteps;
 	let planApproved = !policy.planFirst;
 	let shellUsed = false;
-	const allowed = new Set<string>();
+	const allowed = new Set<string>(policy.allowed);
 
 	async function ask(ctx: any, payload: Record<string, unknown>): Promise<any> {
 		const raw = await ctx.ui.input("tota:" + JSON.stringify(payload), "");
@@ -162,14 +167,19 @@ export default function (pi: any) {
 		}
 	}
 
-	async function approve(ctx: any, key: string | undefined, payload: Record<string, unknown>) {
-		if (key && allowed.has(key)) return undefined;
-		const r = await ask(ctx, payload);
+	/**
+	 * Tota answers at once what the user doesn't want to see, by the access the task has at that moment. That can
+	 * change while it runs, so nothing here may depend on it.
+	 * `kinds` are what the user can allow for the whole task. All of them have to be.
+	 */
+	async function approve(ctx: any, kinds: string[], payload: Record<string, unknown>) {
+		if (kinds.length > 0 && kinds.every((k) => allowed.has(k))) return undefined;
+		const r = await ask(ctx, { ...payload, kinds });
 		if (r.approved) {
-			if (r.remember && key) allowed.add(key);
+			if (r.remember) kinds.forEach((k) => allowed.add(k));
 			return undefined;
 		}
-		return { block: true, reason: r.feedback ? `The user declined: ${r.feedback}` : "The user declined this action. Take another approach or ask them." };
+		return { block: true, reason: r.refused ? r.refused : r.feedback ? `The user declined: ${r.feedback}` : "The user declined this action. Take another approach or ask them." };
 	}
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
@@ -184,8 +194,6 @@ export default function (pi: any) {
 				return { block: true, reason: "The user stopped the run at its step limit." };
 			}
 			limit = steps + policy.maxSteps;
-			// The user is here now, so questions and approvals go to them again.
-			policy.autopilot = false;
 		}
 
 		// Reading its output or stopping it runs nothing.
@@ -201,7 +209,7 @@ export default function (pi: any) {
 			// A page can be any app on this computer, and a script in it can send what the agent has read to anyone.
 			if (!policy.approveCommands || (!input.url && !input.script)) return undefined;
 			const what = [input.url && `Open ${input.url}`, input.script].filter(Boolean).join("\n");
-			return approve(ctx, `look:${what}`, { kind: "command", command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
+			return approve(ctx, [`look:${what}`], { kind: "command", auto: true, outside: true, command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
 		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";
@@ -223,9 +231,8 @@ export default function (pi: any) {
 			}
 			if (changes) {
 				if (!inside(real)) return { block: true, reason: `Only files inside ${root} can be changed.` };
-				// On Autopilot the edit stays in the copy, and Tota stops before publishing it.
-				if (policy.gateSensitive && !policy.autopilot && sensitive.some((r) => r.test(rel))) {
-					return approve(ctx, `path:${rel}`, { kind: "path", path: rel, tool: toolName, preview: String(input.content ?? JSON.stringify(input.edits ?? input.newText ?? "", null, 2)).slice(0, 4000) });
+				if (policy.gateSensitive && sensitive.some((r) => r.test(rel))) {
+					return approve(ctx, [`path:${rel}`], { kind: "path", auto: true, path: rel, tool: toolName, preview: String(input.content ?? JSON.stringify(input.edits ?? input.newText ?? "", null, 2)).slice(0, 4000) });
 				}
 			} else if (exposesCredentials(real, toolName !== "read" && toolName !== "ls")) {
 				return { block: true, reason: "Stored credentials are off limits." };
@@ -241,16 +248,26 @@ export default function (pi: any) {
 			const command = String(input.command ?? "");
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
-			const risk = RISKY.find(([re, why]) => re.test(command) && !harmless(why));
-			if (risk && (policy.autopilot || policy.tryout)) return { block: true, reason: `Not allowed while nobody is watching: ${risk[1].toLowerCase()}. Find another way, or leave it out and say so.` };
+			// One command can do several of these, and each of them counts.
+			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);
+			const held = (why: string) => HELD.includes(why) && !!policy.sandbox && !policy.approveCommands;
+			const risk = risks.find((why) => !held(why)) ?? risks[0];
+			if (risk && policy.tryout) return { block: true, reason: `Not allowed while nobody is watching: ${risk.toLowerCase()}. Find another way, or leave it out and say so.` };
 			// The user agreed to this for the whole project. The sandbox holds what it does.
 			if (policy.tryout) return undefined;
-			const file = policy.gateSensitive && !policy.autopilot ? sensitiveTarget(command) : undefined;
+			const file = policy.gateSensitive ? sensitiveTarget(command) : undefined;
 			if (risk || file || policy.approveCommands) {
-				return approve(ctx, `cmd:${command}`, {
+				const about = file ? `May change a sensitive file: ${file}` : OUTSIDE;
+				// Outside text could steer later commands, so a risky one is only ever allowed as it is.
+				const exact = risks.includes(CREDENTIALS) || (policy.approveCommands && risk);
+				const kinds = [...risks, ...(file || !risk ? [about] : [])];
+				return approve(ctx, exact ? [`cmd:${command}`] : kinds, {
 					kind: "command",
+					auto: risks.every(held),
+					risky: risks.length > 0,
+					outside: policy.approveCommands,
 					command,
-					reason: risk ? risk[1] : file ? `May change a sensitive file: ${file}` : "This task came from an outside message, so each command needs your OK",
+					reason: risk ?? about,
 				});
 			}
 		}
@@ -312,7 +329,6 @@ export default function (pi: any) {
 			options: Type.Optional(Type.Array(Type.String(), { description: "2-4 short answers" })),
 		}),
 		async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
-			if (policy.autopilot) return text("Nobody is watching. Use your best judgment and state the assumption.");
 			const r = await ask(ctx, { kind: "question", question: p.question, options: p.options ?? [] });
 			return text(r.answer ? `The user answered: ${r.answer}` : "The user did not answer. Use your best judgment and state the assumption.");
 		},
@@ -481,7 +497,7 @@ export default function (pi: any) {
 				if (!tool.readOnly || policy.approveCommands) {
 					// Outside messages could steer later calls, so those are never approved in advance.
 					const once = policy.approveCommands;
-					const no = await approve(ctx, once ? undefined : `mcp:${listed.server}:${p.tool}`, {
+					const no = await approve(ctx, once ? [] : [`mcp:${listed.server}:${p.tool}`], {
 						once,
 						kind: "tool",
 						server: listed.server,

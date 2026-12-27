@@ -179,17 +179,22 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       const r = find(id);
       show(r, { proposals: r.proposals!.map((p) => (p.id === proposal ? { ...p, state: 'dismissed' } : p)) });
     },
-    set_autopilot: ({ id, on }) => show(find(id), { autopilot: on }),
-    send_message: ({ id, text, allowEdits, autopilot }) => {
+    set_access: ({ id, autopilot, noAsk }) => {
       const r = find(id);
-      if (allowEdits) show(r, { allowEdits: true, autopilot: !!autopilot, worktree: '/w', branch: 'tota/ask' });
+      show(r, { autopilot, noAsk });
+      const gate = r.gates[0];
+      if (noAsk && gate?.payload.auto) commands.answer_gate({ id, gate: gate.id, response: { approved: true } });
+    },
+    send_message: ({ id, text, edits }) => {
+      const r = find(id);
+      if (edits) show(r, { allowEdits: true, autopilot: edits.autopilot, noAsk: edits.noAsk, worktree: '/w', branch: 'tota/ask' });
       say(r, { role: 'user', text });
       if (r.status === 'running') return;
       // A message to a task that is waiting for you is your answer to it.
       const gate = r.gates[0]?.id;
       if (answers.has(gate)) return commands.answer_gate({ id, gate, response: { approved: false, feedback: text } });
       show(r, { status: 'running', gates: [] });
-      if (allowEdits) return void code(r);
+      if (edits) return void code(r);
       void wait(1500).then(() => {
         if (!live(r)) return;
         say(r, { role: 'assistant', text: 'This demo has no real agent behind it. In the app, your message steers the same task and the changes update.' });

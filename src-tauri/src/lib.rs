@@ -165,17 +165,28 @@ async fn start_run(e: Eng<'_>, req: StartRequest) -> Res<Run> {
     e.start(req).await
 }
 
+/// What a read-only task may do from its next message on.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Edits {
+    plan_first: bool,
+    autopilot: bool,
+    no_ask: bool,
+    include_uncommitted: bool,
+}
+
 #[tauri::command]
-async fn send_message(e: Eng<'_>, id: String, text: String, allow_edits: Option<bool>, plan_first: Option<bool>, autopilot: Option<bool>, include_uncommitted: Option<bool>) -> Res<()> {
-    if allow_edits == Some(true) {
-        e.allow_edits(&id, plan_first == Some(true), autopilot == Some(true), include_uncommitted == Some(true)).await?;
+async fn send_message(e: Eng<'_>, id: String, text: String, edits: Option<Edits>) -> Res<()> {
+    if let Some(may) = edits {
+        e.allow_edits(&id, may.plan_first, may.autopilot, may.include_uncommitted).await?;
+        e.set_access(&id, may.autopilot, may.no_ask).await?;
     }
     e.send(&id, &text)
 }
 
 #[tauri::command]
-async fn set_autopilot(e: Eng<'_>, id: String, on: bool) -> Res<()> {
-    e.set_autopilot(&id, on).await
+async fn set_access(e: Eng<'_>, id: String, autopilot: bool, no_ask: bool) -> Res<()> {
+    e.set_access(&id, autopilot, no_ask).await
 }
 
 #[tauri::command]
@@ -551,7 +562,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, save_config, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
-            send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
+            send_message, set_access, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
             discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,

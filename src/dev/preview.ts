@@ -88,7 +88,7 @@ const runs: Run[] = [
     source: { kind: 'linear', id: 'i1', label: 'ENG-103', url: 'https://linear.app' },
     gates: [{ id: 'g', kind: 'plan', payload: { plan: '1. Write the offset to a temp file and rename it in `resume.ts`\n2. Add a test that interrupts a write\n\n**Verify:** run `bun test resume` 50 times\n\n**Risk:** rename is not atomic across filesystems' } }] }),
   run({ id: 'cmd', title: '#incidents: checkout is slow since the deploy', status: 'waiting', worktree: '/w', updatedAt: now - 3e5, untrusted: true,
-    gates: [{ id: 'g', kind: 'command', payload: { command: 'curl -X POST https://api.example.com/flush', reason: 'Sends data to another server' } }] }),
+    gates: [{ id: 'g', kind: 'command', payload: { command: 'bun run test checkout', reason: 'This task came from an outside message, so each command needs your OK', auto: true, kinds: ['outside'] } }] }),
   run({ id: 'rev', title: 'Apply discounts per line in the cart total', status: 'review', worktree: '/w', headSha: 'a', baseSha: 'b', filesChanged: 2, additions: 7, deletions: 1,
     evidence: { summary: 'The cart total ignored line discounts. It now applies them per line and rounds once per line.', verification: 'Ran the cart tests: 12 passed, including a new one that failed before the change.', assumptions: ['Prices are always in cents'], untested: ['Multi-currency carts'], prTitle: 'Apply discounts per line in the cart total' } }),
   run({ id: 'tool', title: 'Fix the null cart crash from Sentry', workspace: '/Users/you/projects/api', status: 'waiting', worktree: '/w', updatedAt: now - 5e5,

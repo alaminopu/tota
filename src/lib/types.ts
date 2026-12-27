@@ -1,6 +1,6 @@
 export type Mode = 'code' | 'review' | 'ask';
-/** What a task may do: only look, edit after you approve a plan, edit right away, or do everything up to the pull request. */
-export type Access = 'read' | 'plan' | 'edit' | 'auto';
+/** What a task may do: only look, edit after you approve a plan, edit right away, also run its commands without asking, or do everything up to the pull request. */
+export type Access = 'read' | 'plan' | 'edit' | 'free' | 'auto';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
 
 export interface Message {
@@ -160,6 +160,7 @@ export interface Run {
   /** Unset on tasks from older versions. */
   allowEdits?: boolean | null;
   autopilot?: boolean;
+  noAsk?: boolean;
   /** Attempts to fix failing checks since your last message. */
   autoRounds?: number;
   deskKey?: string | null;
@@ -440,6 +441,7 @@ export interface StartRequest {
   canEdit?: boolean;
   /** Work without approvals, then open and look after the pull request. */
   autopilot?: boolean;
+  noAsk?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
 }
