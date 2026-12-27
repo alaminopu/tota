@@ -175,6 +175,18 @@ export function Board({
         />
       )}
 
+      {project && ws?.isGit && ws.hasCommits && !setup && !tota.howto[project] && !runs.some((r) => r.setsUp && isActive(r.status)) && !(tota.config!.setUpProjects && tota.config!.workspaces[project]?.setUpDue) && (
+        <div className="notice">
+          <div>
+            <strong>{ws.name} isn’t set up yet</strong>
+            <div>Tota can install, check and start it in a separate copy, and remember how. Tasks then start right away.</div>
+          </div>
+          <button className="btn primary" onClick={() => void tota.attempt(() => api.setUpProject(project), `Setting up ${ws.name}`)}>
+            {runs.some((r) => r.setsUp) ? 'Try again' : 'Set up'}
+          </button>
+        </div>
+      )}
+
       {needs.length > 0 && (
         <div className="group">
           <h2>Needs you</h2>

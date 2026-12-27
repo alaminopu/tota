@@ -28,6 +28,8 @@ pub struct Config {
     pub sensitive_paths: Vec<String>,
     pub sandbox: bool,
     pub notifications: bool,
+    /// Find out how a project runs as soon as it is added.
+    pub set_up_projects: bool,
     /// What Tota does by itself with the user's work.
     pub desk: DeskConfig,
     /// Inbox items the user put away, and when. Newer activity brings them back.
@@ -56,6 +58,7 @@ impl Default for Config {
                 .to_vec(),
             sandbox: true,
             notifications: true,
+            set_up_projects: true,
             desk: DeskConfig::default(),
             inbox_dismissed: BTreeMap::new(),
         }
@@ -183,6 +186,8 @@ pub struct WorkspaceConfig {
     pub access: String,
     /// Reviews of pull requests from this repository run their code. See `tryout`.
     pub run_reviews: bool,
+    /// It was just added, and waits to be set up.
+    pub set_up_due: bool,
 }
 
 /// The branch of someone's pull request, and the commit to start from.
@@ -571,6 +576,9 @@ pub struct Run {
     /// The user has seen that this task failed.
     #[serde(default)]
     pub seen: bool,
+    /// Finds out how the project runs. Works alone in a copy that nothing is kept of. See `howto`.
+    #[serde(default)]
+    pub sets_up: bool,
     /// The user put this task out of sight. It comes back when it goes on.
     #[serde(default)]
     pub archived: bool,

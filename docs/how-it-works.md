@@ -27,6 +27,8 @@ A task that edits can also start the project's app in its own copy, on a free po
 
 If the change shows on a page, the task looks at it in a browser and fixes what looks wrong. You see the same pictures in the conversation and next to the changes. This needs Chrome, Chromium, Edge or, on a Mac or Linux, Brave. It uses a temporary profile, never yours, and only opens pages on this computer.
 
+**New projects set themselves up.** When you add a project on a Mac, a task installs, checks and starts it in a separate copy, without asking you anything. It keeps the commands that worked and throws the copy away. Every later task then starts installed and knows how to check its work. If something is missing that only you have, such as a key, it says so. You see and change what it found under the project's **Settings**, and turn this off in **Settings → Automation**. Without a sandbox, or for a project you added earlier, press **Set up** on its page.
+
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
 **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.

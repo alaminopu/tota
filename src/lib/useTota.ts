@@ -167,6 +167,7 @@ export function useTota() {
       await updateConfig((c) => ({
         activeWorkspace: w.path,
         recentWorkspaces: withProject(c.recentWorkspaces, path, w.path),
+        ...(!c.recentWorkspaces.includes(w.path) && c.setUpProjects && { workspaces: { ...c.workspaces, [w.path]: { ...(c.workspaces[w.path] ?? { setupCommand: '' }), setUpDue: true } } }),
       }));
       // Still the open project, even if a pick after it led nowhere.
       if (wsPath.current === w.path) void refreshInbox();
@@ -202,6 +203,21 @@ export function useTota() {
       }),
     [attempt, openWorkspace, routines, updateConfig],
   );
+
+  // A project that was just added is set up as soon as there is an agent to do it.
+  const settingUp = useRef(new Set<string>()).current;
+  const canWork = !!pi?.binaryPath && !pi.outdated && pi.configuredProviders.length > 0 && !paused;
+  useEffect(() => {
+    if (!config?.setUpProjects || !canWork) return;
+    for (const path of config.recentWorkspaces.filter((p) => config.workspaces[p]?.setUpDue && !settingUp.has(p))) {
+      settingUp.add(path);
+      void attempt(async () => {
+        // Noted first, so that it is never paid for twice.
+        const noted = await updateConfig((c) => ({ workspaces: { ...c.workspaces, [path]: { ...c.workspaces[path], setUpDue: false } } }));
+        if (noted && (await api.setUpProject(path, true))) say(`Setting up ${baseName(path)}, so that tasks can start right away`);
+      }).finally(() => settingUp.delete(path));
+    }
+  }, [attempt, canWork, config, say, settingUp, updateConfig]);
 
   const setPaused = useCallback(
     (on: boolean) =>

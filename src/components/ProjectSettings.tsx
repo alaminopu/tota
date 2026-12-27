@@ -127,7 +127,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             onChange={(model) => void set({ model })}
           />
         </Setting>
-        <Setting title="Setup command" help="Runs once in each task’s fresh copy of the project. $TOTA_WORKSPACE is your original folder.">
+        <Setting title="Setup command" help="Your own command for each task’s fresh copy, instead of the install command below. $TOTA_WORKSPACE is your original folder.">
           <SavedInput className="mono" aria-label="Setup command" placeholder="bun install" value={own.setupCommand} onSave={(setupCommand) => void set({ setupCommand })} />
         </Setting>
       </div>
@@ -158,20 +158,13 @@ const FIELDS: { key: 'setup' | 'check' | 'run' | 'url' | 'notes'; title: string;
   { key: 'notes', title: 'Good to know', hint: 'What a newcomer would trip over' },
 ];
 const NOTHING: HowTo = { setup: '', check: '', run: '', url: '', notes: '', at: 0 };
-const FIND_OUT = {
-  title: 'Find out how to run this project',
-  prompt: `Find out how this project is installed, checked and run, so that later tasks can do it right away.
-
-Read its documentation and scripts, then really do it here: install it, run the quickest check that means something, and if it has an app or server, start that with serve and see that it answers. Then call save_project_notes with the commands that worked, and note what a newcomer would trip over.
-
-Don't change any files of the project. If something can't work here, for example because it needs a password or a service, say what is missing.`,
-};
-
 /** What tasks know about running this project. */
 function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspace; setup: string; onSetup: (command: string) => void; onOpen: (run: string) => void }) {
   const h = tota.howto[ws.path] ?? NOTHING;
+  // The sandbox holds what it does, so nobody has to agree to it first.
+  const boxed = tota.boot?.platform === 'macos' && tota.config!.sandbox;
   const known = FIELDS.some((f) => h[f.key]);
-  const busy = tota.runs.find((r) => r.workspace === ws.path && r.title === FIND_OUT.title && isActive(r.status));
+  const busy = tota.runs.find((r) => r.workspace === ws.path && r.setsUp && isActive(r.status));
   const by = tota.runs.find((r) => r.id === h.runId);
   const save = (change: Partial<HowTo>) => void tota.attempt(() => api.saveHowto(ws.path, change));
   return (
@@ -180,7 +173,7 @@ function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspa
       <div className="panel how-to">
         <Setting
           title={known ? (h.runId ? 'Found out by Tota' : 'Written by you') : 'Not known yet'}
-          help={known ? 'Every task here starts with this, and corrects it when something changed.' : 'Tasks note what works as they go. Or let Tota install, check and start the project now, in a separate copy.'}
+          help={known ? 'Every task here starts with this, and corrects it when something changed.' : 'Tota can install, check and start the project now in a separate copy, and remember how.'}
         >
           <span className="btns">
             {by && !busy && (
@@ -190,22 +183,22 @@ function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspa
             )}
             {busy ? (
               <button className="btn" onClick={() => onOpen(busy.id)}>
-                Finding out…
+                Setting up…
               </button>
             ) : (
-              <button className={`btn ${known ? '' : 'primary'}`} disabled={!ws.isGit} onClick={() => void tota.attempt(async () => onOpen((await api.start({ ...FIND_OUT, mode: 'code', workspace: ws.path })).id))}>
+              <button className={`btn ${known ? '' : 'primary'}`} disabled={!ws.isGit} onClick={() => void tota.attempt(async () => onOpen((await api.setUpProject(ws.path))!.id))}>
                 <Search size={13} />
-                {known ? 'Check again' : 'Find out'}
+                {known ? 'Check again' : 'Set up'}
               </button>
             )}
           </span>
         </Setting>
         {FIELDS.map((f) => (
-          <Setting key={f.key} title={f.title} help={f.help}>
+          <Setting key={f.key} title={f.title} help={f.key === 'setup' && boxed && !setup ? 'Runs by itself in each task’s fresh copy.' : f.help}>
             <SavedInput long={f.key === 'notes'} className={f.key === 'notes' ? '' : 'mono'} aria-label={f.title} placeholder={known ? '' : f.hint} value={h[f.key]} onSave={(text) => save({ [f.key]: text })} />
           </Setting>
         ))}
-        {h.setup && h.setup !== setup && (
+        {!boxed && h.setup && h.setup !== setup && (
           <Setting title="Install in every new copy" help={setup ? `Replaces your setup command, ${setup}` : 'Tasks then start with everything installed, instead of doing it themselves.'}>
             <button className="btn" onClick={() => onSetup(h.setup)}>
               Use as setup command

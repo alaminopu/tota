@@ -97,18 +97,18 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     show(r, { status: 'done' });
   };
 
-  const start = (req: StartRequest) => {
+  const start = (req: StartRequest, play?: (r: Run) => Promise<void>) => {
     const now = Date.now();
     const edits = req.canEdit ?? req.mode === 'code';
     const r: Run = {
       id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, autopilot: !!req.autopilot, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
       untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: edits ? 'tota/cart-discounts' : undefined,
-      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined,
+      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, setsUp: !!play,
     };
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt });
     show(r);
-    void (edits ? code(r) : read(r));
+    void (play ?? (edits ? code : read))(r);
     return structuredClone(r);
   };
 
@@ -133,7 +133,20 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     void emit('tota:routines', structuredClone(list));
   };
 
+  const setUp = async (r: Run) => {
+    await wait(700);
+    await tool(r, 'read', 'package.json', 900);
+    await tool(r, 'bash', 'bun install --frozen-lockfile', 2200, true, '214 packages installed');
+    await tool(r, 'bash', 'bun run test', 1800, true, '48 pass\n0 fail');
+    if (!live(r)) return;
+    boot.howto = { ...boot.howto, [r.workspace]: { setup: 'bun install --frozen-lockfile', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: '', at: Date.now(), runId: r.id } };
+    void emit('tota:howto', structuredClone(boot.howto));
+    say(r, { role: 'assistant', text: 'The project installs, its 48 tests pass, and the shop starts. Paying needs a `STRIPE_KEY`, which only you can add.' });
+    show(r, { status: 'done', worktree: undefined, branch: undefined });
+  };
+
   const commands: Record<string, (args: any) => unknown> = {
+    set_up_project: ({ workspace }) => start({ prompt: 'Set this project up, so that later tasks can start right away.', title: `Set up ${workspace.split('/').pop()}`, mode: 'code', workspace }, setUp),
     start_run: ({ req }) => start(req),
     start_desk_item: ({ key }) => {
       const i = desk.items.find((x) => x.key === key)!;

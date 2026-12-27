@@ -72,6 +72,8 @@ pub struct StartRequest {
     pub onto: Option<Onto>,
     #[serde(skip)]
     pub tries: Option<String>,
+    #[serde(skip)]
+    pub sets_up: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -416,6 +418,7 @@ impl Engine {
             seen: false,
             published_sha: None,
             archived: false,
+            sets_up: req.sets_up,
             unsent: vec![prompt.clone()],
             cost_usd: 0.0,
             steps: 0,
@@ -499,7 +502,7 @@ impl Engine {
             Some(Owner::Worker(tx)) => {
                 self.say(id, "user", text);
                 // The user is here now, so what it prepares waits for them.
-                self.update(id, |r| r.auto_send = false);
+                self.update(id, |r| (r.auto_send, r.sets_up) = (false, false));
                 let _ = tx.send(Cmd::Steer(text.into()));
                 return Ok(());
             }
@@ -511,6 +514,8 @@ impl Engine {
             r.auto_rounds = 0;
             r.auto_sha = None;
             r.auto_send = false;
+            // From here on it is a task like any other, whose changes are kept.
+            r.sets_up = false;
             r.unsent.push(text.into());
             r.status = Status::Queued;
         });
@@ -752,8 +757,13 @@ impl Engine {
     async fn set_up(&self, r: &Run, dest: &Path, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> Result<(bool, Option<End>), String> {
         let id = r.id.as_str();
         let cfg = self.config();
-        let setup = cfg.workspaces.get(&r.workspace).map(|w| w.setup_command.trim().to_string()).unwrap_or_default();
-        if setup.is_empty() {
+        let sandbox = self.sandbox(r, dest).await?;
+        let chosen = cfg.workspaces.get(&r.workspace).map(|w| w.setup_command.trim().to_string()).unwrap_or_default();
+        // What a task found out runs by itself only where the sandbox holds it, as it did for that task.
+        let found = if sandbox.is_some() { crate::howto::of(self, &r.workspace).setup } else { String::new() };
+        let own = !chosen.is_empty();
+        let setup = if own { chosen } else { found };
+        if setup.is_empty() || r.sets_up {
             return Ok((true, None));
         }
         let msg = Message {
@@ -767,7 +777,7 @@ impl Engine {
         self.update(id, |r| r.messages.push(msg.clone()));
         self.emit_message(id, &msg);
         let shell = if cfg!(windows) { "cmd" } else { "sh" };
-        let mut cmd = match self.sandbox(r, dest).await? {
+        let mut cmd = match sandbox {
             Some(profile) => {
                 let mut c = command("/usr/bin/sandbox-exec");
                 c.arg("-f").arg(profile).arg(shell);
@@ -824,6 +834,10 @@ impl Engine {
         #[cfg(windows)]
         crate::job::release(pid);
         self.finish_tool(id, &msg.id, ok, output);
+        if !ok && !own && end.is_none() {
+            self.say(id, "info", "The install command from earlier tasks failed. This one goes on without it.");
+            return Ok((true, None));
+        }
         Ok((ok, end))
     }
 
@@ -895,7 +909,7 @@ impl Engine {
                 "sensitive": cfg.sensitive_paths,
                 "gateSensitive": cfg.plan_gate_sensitive,
                 "planFirst": r.plan_first,
-                "autopilot": r.autopilot,
+                "autopilot": r.autopilot || r.sets_up,
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
                 "credentials": credentials(&self.paths),
@@ -1223,8 +1237,18 @@ impl Engine {
 
     async fn finish(&self, id: &str, end: End) {
         let Ok(r) = self.get_run(id) else { return };
-        let changes = self.diff(&r, false).await.ok().flatten();
+        let changes = if r.sets_up { None } else { self.diff(&r, false).await.ok().flatten() };
+        if r.sets_up {
+            // What it installed was only to try it out.
+            match self.remove_files(&r).await {
+                Ok(()) => drop(self.update(id, |r| (r.worktree, r.branch) = (None, None))),
+                Err(why) => self.say(id, "info", format!("Its copy of the project could not be removed: {why}")),
+            }
+        }
+        // The user may have edited the notes since, so they don't say who wrote them.
+        let learned = r.messages.iter().any(|m| m.tool.as_deref() == Some("save_project_notes") && m.ok == Some(true));
         let (status, note) = match end {
+            End::Finished if r.sets_up && !learned => (Some(Status::Error), Some(("error", "It could not find out how this project runs. Its last message says why. Try again once that is solved, or write the commands down in the project's settings.".to_string()))),
             End::Finished => (None, None),
             End::Stopped(why) => (Some(Status::Stopped), Some(("info", why.unwrap_or_else(|| "Stopped.".into())))),
             End::Failed(e) => (Some(Status::Error), Some(("error", e))),
@@ -1256,6 +1280,8 @@ impl Engine {
             // Autopilot carries on from here and says how it went.
             (Ok(Status::Review | Status::Done), None) if r.autopilot && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
             (Ok(Status::Review), _) => self.notify(id, "Ready for your review"),
+            // Nobody has to do anything about that.
+            (Ok(Status::Done), None) if r.sets_up => {}
             // Sending comes next, and says how it went.
             (Ok(Status::Done), None) if proposals::sends_itself(&r) => {}
             (Ok(Status::Done), _) => self.notify(id, proposals::attention(&r).unwrap_or("Finished")),
@@ -1843,6 +1869,10 @@ impl Worker<'_> {
         };
         if gate.id.is_empty() {
             return Flow::Reply(json!({ "type": "extension_ui_response", "id": v["id"], "cancelled": true }));
+        }
+        if self.engine.get_run(self.id).is_ok_and(|r| r.sets_up) {
+            let no = json!({ "approved": false, "feedback": "Nobody is watching. Find another way, or leave it out and say so." });
+            return Flow::Reply(json!({ "type": "extension_ui_response", "id": gate.id, "value": no.to_string() }));
         }
         let title = match gate.kind.as_str() {
             "plan" => "Plan ready for approval",
