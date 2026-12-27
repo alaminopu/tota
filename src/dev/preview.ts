@@ -92,7 +92,7 @@ const boot: Boot = {
   runs, paused: false, spentToday: 1.84, secrets: { slack: false, linear: true }, platform: 'macos', home: '~/.tota',
 };
 
-if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`);
+if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
 const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
@@ -124,7 +124,7 @@ mockIPC(
       case 'inspect_workspace': {
         // Like the engine: a folder inside a repository opens the repository.
         const path = args.path.replace(/(\/projects\/[^/]+)\/.*/, '$1');
-        return { path, name: path.split('/').pop(), exists: true, isGit: true, hasCommits: true, branch: 'main', remoteUrl: 'git@github.com:you/storefront.git', changedFiles: 3, agentsMd: '# Storefront\n' };
+        return { path, name: path.split('/').pop(), exists: !path.includes('missing'), isGit: true, hasCommits: true, branch: 'main', remoteUrl: 'git@github.com:you/storefront.git', changedFiles: 3, agentsMd: '# Storefront\n' };
       }
       case 'get_run': return { ...boot.runs.find((r) => r.id === args.id), messages: transcript[args.id] ?? [msg('1', 'user', 'Do the thing.')] };
       case 'get_changes':
