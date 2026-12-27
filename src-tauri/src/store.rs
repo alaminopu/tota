@@ -497,6 +497,63 @@ pub fn read_audit(paths: &Paths, limit: usize) -> Vec<AuditEntry> {
         .collect()
 }
 
+/// Entries from `from` up to `to`, oldest first. The log only grows, so this
+/// finds the place by halving instead of reading all of it.
+pub fn read_audit_between(paths: &Paths, from: u64, to: u64) -> Vec<AuditEntry> {
+    audit_between(&paths.audit(), from, to).unwrap_or_default()
+}
+
+/// The computer's clock can be set back a little, which puts entries out of order.
+const CLOCK_SLACK: u64 = 60 * 60_000;
+
+fn audit_between(path: &Path, from: u64, to: u64) -> std::io::Result<Vec<AuditEntry>> {
+    use std::io::{BufRead, BufReader, Seek, SeekFrom};
+    let parse = |line: &[u8]| serde_json::from_slice::<AuditEntry>(line).ok();
+    let mut f = BufReader::new(std::fs::File::open(path)?);
+    let mut line = vec![];
+    // Everything that ends before `low` is older. The first entry after `high` is not.
+    let (mut low, mut high) = (0, f.get_ref().metadata()?.len());
+    while high - low > 64 * 1024 {
+        let middle = low + (high - low) / 2;
+        f.seek(SeekFrom::Start(middle))?;
+        f.read_until(b'\n', &mut vec![])?;
+        let next = loop {
+            line.clear();
+            if f.read_until(b'\n', &mut line)? == 0 {
+                break None;
+            }
+            if let Some(entry) = parse(&line) {
+                break Some(entry.at);
+            }
+        };
+        if next.is_some_and(|at| at < from.saturating_sub(CLOCK_SLACK)) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    f.seek(SeekFrom::Start(low))?;
+    if low > 0 {
+        f.read_until(b'\n', &mut vec![])?;
+    }
+    let mut out = vec![];
+    loop {
+        line.clear();
+        if f.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let Some(entry) = parse(&line) else { continue };
+        if entry.at >= to.saturating_add(CLOCK_SLACK) {
+            break;
+        }
+        if (from..to).contains(&entry.at) {
+            out.push(entry);
+        }
+    }
+    out.sort_by_key(|a| a.at);
+    Ok(out)
+}
+
 /// Version 1 kept everything, tokens and transcripts included, in one
 /// world-readable `state.json`. Split it up and keep the original privately.
 /// Until every part is saved the original stays in `state.v1.pending`, and the
