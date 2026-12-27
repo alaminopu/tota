@@ -562,14 +562,21 @@ pub async fn github_team(cache: &TeamCache, cwd: &Path) -> Team {
         Err(why) => Team {
             members: cache.as_ref().map(|(_, t)| t.members.clone()).unwrap_or_default(),
             failed: true,
-            note: if !github_connected(&why) {
-                "You are not signed in to GitHub. Run `gh auth login` in a terminal.".into()
-            } else if ["scope", "403", "404"].iter().any(|w| why.contains(w)) {
-                "GitHub did not let Tota read your teams. Run `gh auth refresh -s read:org` in a terminal.".into()
-            } else {
-                "Your GitHub teams could not be read just now.".into()
-            },
+            note: no_team(&why).into(),
         },
+    }
+}
+
+/// Why the teams could not be read, with advice that works in that situation.
+fn no_team(why: &str) -> &'static str {
+    if why.starts_with("Could not run") {
+        "Tota needs the GitHub CLI to read your teams. Install it from cli.github.com, then run `gh auth login` in a terminal."
+    } else if !github_connected(why) {
+        "You are not signed in to GitHub. Run `gh auth login` in a terminal."
+    } else if ["scope", "403", "404"].iter().any(|w| why.contains(w)) {
+        "GitHub did not let Tota read your teams. Run `gh auth refresh -s read:org` in a terminal."
+    } else {
+        "Your GitHub teams could not be read just now."
     }
 }
 
@@ -988,6 +995,20 @@ pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_advice_fits_the_problem() {
+        for (why, advice) in [
+            ("Could not run `gh`: No such file or directory (os error 2)", "cli.github.com"),
+            ("To get started with GitHub CLI, please run:  gh auth login", "Run `gh auth login`"),
+            ("gh: Bad credentials (HTTP 401)", "Run `gh auth login`"),
+            ("gh: Resource not accessible by personal access token (HTTP 403)", "read:org"),
+            ("gh: Not Found (HTTP 404)\nThis API operation needs the \"read:org\" scope.", "read:org"),
+            ("error connecting to api.github.com", "just now"),
+        ] {
+            assert!(no_team(why).contains(advice), "{why}: {}", no_team(why));
+        }
+    }
 
     #[test]
     fn check_rollups() {
