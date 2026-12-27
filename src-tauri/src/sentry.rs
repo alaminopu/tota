@@ -96,7 +96,8 @@ pub async fn urgent(e: &Engine) -> Result<Vec<Issue>, String> {
 
 /// Every open error, for the inbox and routines. Those of the user's projects come first,
 /// so that a busy project elsewhere can't crowd them out.
-pub async fn issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
+/// `whole` asks for all or an error: a routine would take what was missing for new the next time.
+pub async fn issues(e: &Engine, whole: bool) -> Result<(String, Vec<Issue>), String> {
     let l = login(e)?;
     let own = e.config().sentry_projects().unwrap_or_default();
     let any = search(&l, "is:unresolved", &[], 100);
@@ -107,8 +108,8 @@ pub async fn issues(e: &Engine) -> Result<(String, Vec<Issue>), String> {
     let (own, any) = tokio::join!(search(&l, "is:unresolved", &own, 100), any);
     let mut all = own?;
     let known: std::collections::HashSet<String> = all.iter().map(|i| i.id.clone()).collect();
-    // Those of the user's projects are what matters, so they don't wait for the rest.
-    all.extend(any.unwrap_or_default().into_iter().filter(|i| !known.contains(&i.id)));
+    let any = if whole { any? } else { any.unwrap_or_default() };
+    all.extend(any.into_iter().filter(|i| !known.contains(&i.id)));
     Ok((l.org, all))
 }
 

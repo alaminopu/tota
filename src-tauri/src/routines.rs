@@ -168,7 +168,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
             let label = t.label.trim().to_lowercase();
             let (name, (_, issues)) = match kind {
                 "jira" => ("Jira", crate::jira::issues(engine).await?),
-                "sentry" => ("Sentry", crate::sentry::issues(engine).await?),
+                "sentry" => ("Sentry", crate::sentry::issues(engine, true).await?),
                 _ => ("Linear", api::linear_issues(engine).await?),
             };
             let cfg = engine.config();

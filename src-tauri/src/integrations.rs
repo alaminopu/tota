@@ -773,7 +773,7 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
         if !crate::sentry::connected(e) {
             return Feed::off();
         }
-        Feed::from(crate::sentry::issues(e).await)
+        Feed::from(crate::sentry::issues(e, false).await)
     };
     let (slack, linear, jira, github, gitlab, sentry) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed, gitlab_feed, sentry_feed);
     Inbox { slack, linear, jira, github, gitlab, sentry }

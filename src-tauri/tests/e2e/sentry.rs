@@ -100,7 +100,7 @@ async fn sentry_errors_become_work_that_never_merges_itself() {
     // An error nobody can look at is not started without its details.
     let other = &all.iter().find(|i| i.source.id == "42").unwrap().key;
     assert!(desk::start(e, other).await.unwrap_err().contains("details could not be read"));
-    let inbox: Vec<_> = sentry::issues(e).await.unwrap().1.into_iter().map(|i| i.identifier).collect();
+    let inbox: Vec<_> = sentry::issues(e, false).await.unwrap().1.into_iter().map(|i| i.identifier).collect();
     assert_eq!(inbox, ["PUMP-STATION-1", "OTHER-9"], "those no project has claimed are there too");
 
     // A routine gets the stack trace as well.
@@ -116,5 +116,6 @@ async fn sentry_errors_become_work_that_never_merges_itself() {
     desk::refresh(e).await;
     let d = desk::current(e);
     assert_eq!((d.items.iter().filter(|i| i.source.kind == "sentry").count(), d.errors.len()), (2, 1), "{d:#?}");
-    assert_eq!(sentry::issues(e).await.unwrap().1.len(), 1);
+    assert_eq!(sentry::issues(e, false).await.unwrap().1.len(), 1);
+    assert!(sentry::issues(e, true).await.is_err());
 }
