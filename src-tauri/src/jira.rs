@@ -49,7 +49,8 @@ pub async fn check(raw_site: &str, email: &str, token: &str) -> Result<JiraLogin
     if !l.email.contains('@') || l.token.is_empty() {
         return Err("Enter the email address of your Atlassian account and an API token.".into());
     }
-    match search(&l, MINE).await {
+    // One page is enough to know that the login works.
+    match page(&l, MINE, None).await {
         Ok(_) => return Ok(l),
         Err(why) if why != REJECTED => return Err(why),
         Err(_) => {}
@@ -61,7 +62,7 @@ pub async fn check(raw_site: &str, email: &str, token: &str) -> Result<JiraLogin
     if l.cloud_id.is_empty() || !l.cloud_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(REJECTED.into());
     }
-    search(&l, MINE).await.map(|_| l)
+    page(&l, MINE, None).await.map(|_| l)
 }
 
 async fn call(l: &JiraLogin, req: reqwest::RequestBuilder) -> Result<Value, String> {
@@ -131,18 +132,29 @@ fn is_key(k: &str) -> bool {
 const MAX_PAGES: usize = 10;
 
 async fn search(l: &JiraLogin, jql: &str) -> Result<Vec<Issue>, String> {
-    let fields = ["summary", "description", "priority", "status", "labels", "assignee", "creator", "updated"];
     let mut out = vec![];
-    let mut ask = json!({ "jql": jql, "maxResults": 100, "fields": fields });
+    let mut next = None;
     for _ in 0..MAX_PAGES {
-        let v = post(l, "search/jql", ask.clone()).await?;
-        out.extend(v["issues"].as_array().ok_or("There is no Jira at that address.")?.iter().map(|i| issue(l, i)));
-        match v["nextPageToken"].as_str() {
-            Some(next) => ask["nextPageToken"] = json!(next),
-            None => break,
+        let (found, more) = page(l, jql, next.as_deref()).await?;
+        out.extend(found);
+        if more.is_none() {
+            break;
         }
+        next = more;
     }
     Ok(out)
+}
+
+/// Up to a hundred issues, and where the next ones are.
+async fn page(l: &JiraLogin, jql: &str, from: Option<&str>) -> Result<(Vec<Issue>, Option<String>), String> {
+    let fields = ["summary", "description", "priority", "status", "labels", "assignee", "creator", "updated"];
+    let mut ask = json!({ "jql": jql, "maxResults": 100, "fields": fields });
+    if let Some(from) = from {
+        ask["nextPageToken"] = json!(from);
+    }
+    let v = post(l, "search/jql", ask).await?;
+    let found = v["issues"].as_array().ok_or("There is no Jira at that address.")?.iter().map(|i| issue(l, i)).collect();
+    Ok((found, v["nextPageToken"].as_str().map(String::from)))
 }
 
 fn issue(l: &JiraLogin, i: &Value) -> Issue {
