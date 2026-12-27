@@ -148,7 +148,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
               <button className="link" onClick={() => openLink('https://code.claude.com/docs/en/legal-and-compliance')}>
                 doesn’t let other apps
               </button>{' '}
-              sign in with a Pro or Max plan. Use an Anthropic API key below.
+              sign in with a Pro, Max or Ultra plan. Use an Anthropic API key below.
             </>
           }
         >
