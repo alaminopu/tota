@@ -1,23 +1,26 @@
 import React from 'react';
-import type { Day } from '../lib/types';
+import type { Day, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { clock } from '../lib/desk';
 import { ACTIONS, money, plural } from '../lib/format';
 import { RunRow } from './Today';
 import { Empty } from './ui';
 
-export function pastBrief(day: Day | null) {
+/** The day's tasks as they are now. One that was deleted since is gone here too. */
+const runsOf = (day: Day, all: Run[]) => day.runs.flatMap((r) => all.find((x) => x.id === r.id) ?? []);
+
+export function pastBrief(day: Day | null, all: Run[]) {
   if (!day) return '\u00a0';
-  if (day.runs.length === 0) return 'Nothing was worked on.';
+  const runs = runsOf(day, all);
+  if (runs.length === 0) return 'Nothing was worked on.';
   const prs = day.moments.filter((m) => m.action === 'open_pr').length;
-  return `${[plural(day.runs.length, 'task'), prs > 0 && `${plural(prs, 'pull request')} opened`, day.spentUsd > 0 && `${money(day.spentUsd)} spent`].filter(Boolean).join(', ')}.`;
+  return `${[plural(runs.length, 'task'), prs > 0 && `${plural(prs, 'pull request')} opened`, day.spentUsd > 0 && `${money(day.spentUsd)} spent`].filter(Boolean).join(', ')}.`;
 }
 
 /** What a day looked like: its tasks, and the decisions and messages in the order they happened. */
 export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: Day | null; past: boolean; onOpen: (id: string) => void }) {
   if (!day) return null;
-  // As they are now. One that was deleted since is gone here too.
-  const runs = day.runs.flatMap((r) => tota.runs.find((x) => x.id === r.id) ?? []);
+  const runs = runsOf(day, tota.runs);
   if (!runs.length && !day.moments.length) return <Empty title={past ? 'A quiet day' : 'Nothing here yet'}>{past ? 'No task ran on this day.' : 'Your work will show up here on the day itself.'}</Empty>;
   return (
     <>

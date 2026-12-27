@@ -107,7 +107,7 @@ export default function Today({
           <p>
             {day === today
               ? brief(work.needs, work.working.length, todoCount(work.desk), meetings)
-              : day < today ? pastBrief(data.day) : 'Not here yet.'}
+              : day < today ? pastBrief(data.day, tota.runs) : 'Not here yet.'}
           </p>
         </div>
         <DayStrip day={day} today={today} runs={tota.runs} onDay={onDay} />
