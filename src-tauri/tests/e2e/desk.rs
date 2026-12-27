@@ -942,4 +942,15 @@ async fn lists_every_open_pull_request_and_knows_the_team() {
     // A project that can't be read keeps what it had.
     std::fs::write(d.t.repo.join("../gh.d/pr-list-open"), "oops").unwrap();
     assert_eq!(json!(d.refresh().await.open), json!(all.open));
+    // Signed out, nothing says it is still theirs to see.
+    say("pr-list-open.fail", "To get started with GitHub CLI, please run:  gh auth login");
+    assert!(d.refresh().await.open.is_empty());
+
+    // When the teams can't be read any more, the last ones count, but it says they may be old.
+    let long_ago = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(601)).unwrap();
+    let old = tota_lib::integrations::Team { members: vec!["lena".into()], ..Default::default() };
+    let cache = tokio::sync::Mutex::new(Some((long_ago, old)));
+    say("api-user/teams?per_page=100.fail", "HTTP 403: Resource not accessible");
+    let team = tota_lib::integrations::github_team(&cache, &d.t.repo).await;
+    assert!(team.has("Lena") && team.note.contains("read:org"), "{team:?}");
 }

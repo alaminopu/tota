@@ -119,6 +119,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
               )}
               </span>
             </div>
+            {prs && whose === 'team' && todo.length > 0 && inbox[from!].teamNote && <div className="line dim"><span><Rich text={inbox[from!].teamNote!} /></span></div>}
             {todo.length === 0 ? (
               <div className="line dim">
                 <span>

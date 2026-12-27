@@ -52,7 +52,7 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
             "detailedMergeStatus": "NOT_APPROVED", "approvedBy": { "nodes": [] }, "reviewers": { "nodes": [{ "username": "me", "mergeRequestInteraction": { "reviewState": state } }] },
             "discussions": { "nodes": [{ "resolvable": true, "resolved": false, "notes": { "nodes": [{ "id": "n1", "body": "Rename it", "createdAt": "2026-01-02T09:00:00Z", "system": false, "author": { "username": "lena", "bot": false }, "maxAccessLevelOfAuthor": "Maintainer", "position": { "filePath": "a.txt", "newLine": 2, "oldLine": null } }] } }] } });
         return ok(json!({ "data": { "project": {
-            "all": { "nodes": [list("5", "lena", "")] },
+            "all": { "nodes": [list("5", "lena", ""), list("8", "me", ""), list("7", "lena", "")] },
             "asked": { "nodes": [list("5", "lena", "UNREVIEWED"), list("6", "lena", "APPROVED")] },
             "own": { "nodes": [list("9", "me", "UNREVIEWED")] },
         } } }));
@@ -157,7 +157,9 @@ async fn merge_requests_work_like_pull_requests() {
     assert_eq!(seen.len(), 2, "{d:#?}");
     assert!(seen.contains(&("review", "gitlab", "MR !5", 0, url)) && seen.contains(&("pr", "gitlab", "MR !9", 1, "https://gitlab.com/acme/web/shop/-/merge_requests/9")), "{seen:?}");
     let feed = integrations::inbox(e, &ws).await.gitlab;
-    assert_eq!((feed.account.as_str(), feed.items.len()), ("me", 1));
+    assert_eq!((feed.account.as_str(), feed.items.len()), ("me", 3));
+    // Everyone else is the team, also in what is only there to look at.
+    assert_eq!(d.open.iter().map(|i| (i.source.id.as_str(), i.team)).collect::<std::collections::BTreeSet<_>>(), [("7", true), ("8", false)].into());
 
     // Reading it: every page of files, and one file.
     let v = pr::view(e, url, cwd).await.unwrap();

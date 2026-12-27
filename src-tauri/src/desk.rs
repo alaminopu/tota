@@ -189,11 +189,11 @@ pub fn current(e: &Engine) -> Desk {
     Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, team_note: s.team.note }
 }
 
-/// GitLab has no teams, so there everyone else is one.
+/// GitLab has no teams, so there everyone else is one. It already said so of those only to look at.
 fn of_team(team: &api::Team, i: &DeskItem) -> bool {
     match i.source.kind.as_str() {
         "github" => team.has(&i.who),
-        "gitlab" => i.kind != "pr",
+        "gitlab" => if i.kind == "open" { i.team } else { i.kind != "pr" },
         _ => false,
     }
 }
@@ -402,8 +402,10 @@ pub async fn refresh(e: &Arc<Engine>) {
         s.take(batches, &runs);
         // Where they could not be read, the last ones stay.
         s.open = open.into_iter().filter_map(|(place, all)| Some((place.clone(), all.or_else(|| s.open.remove(&place))?))).collect();
-        if !team.failed || s.team.members.is_empty() {
-            s.team = team;
+        let known = std::mem::take(&mut s.team.members);
+        s.team = team;
+        if s.team.failed && s.team.members.is_empty() {
+            s.team.members = known;
         }
     }) {
         eprintln!("tota: {why}");
@@ -504,16 +506,22 @@ async fn open_pulls(e: &Engine) -> (Vec<(String, Option<Vec<DeskItem>>)>, api::T
         if !gitlab && team == api::Team::default() {
             team = api::github_team(e.desk.team(), cwd).await;
         }
-        let found = api::all_open(e, &w).await.ok();
+        let found = match api::all_open(e, &w).await {
+            // Signed out: what it showed may be private, and can't be checked any more.
+            Err(m) if !gitlab && !api::github_connected(&m) => Some(vec![]),
+            other => other.ok(),
+        };
         out.push((w.clone(), found.map(|all| all.into_iter().map(|p| from_open(p, &w)).collect())));
     }
     (out, team)
 }
 
 fn from_open(pr: api::Pr, workspace: &str) -> DeskItem {
+    let team = pr.team;
     let mut item = from_pr(api::MyPr { pr, ..Default::default() }, workspace).item;
     item.key = format!("open:{}", item.url);
     item.kind = "open".into();
+    item.team = team;
     item
 }
 
