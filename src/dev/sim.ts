@@ -213,6 +213,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     },
     apply_run: ({ id, tree }) => show(find(id), { status: 'done', outcome: 'applied', appliedTree: tree, settledTree: tree }),
     discard_run: ({ id }) => show(find(id), { status: 'done', outcome: 'discarded', filesChanged: 0, additions: 0, deletions: 0 }),
+    archive_runs: ({ ids, on }) => boot.runs.filter((r) => ids.includes(r.id)).forEach((r) => show(r, { archived: on })),
     delete_run: ({ id }) => {
       boot.runs.splice(boot.runs.indexOf(find(id)), 1);
       void emit('tota:run-deleted', { id });

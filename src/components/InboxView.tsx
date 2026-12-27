@@ -7,6 +7,7 @@ import { plural, timeAgo } from '../lib/format';
 import { dismissItems, findTask, inboxOf, restoreItem, type Item } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
+import { useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
@@ -28,7 +29,12 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
   const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });
-  const { todo, handed, dismissed: put } = sorted(filter);
+  // Only pull requests say whose they are, so this comes with GitHub's own list.
+  const [whose, setWhose] = useWhose('inbox');
+  const prs = (filter ?? (connected.length === 1 ? connected[0] : null)) === 'github' && !!inbox?.github.account;
+  const fits = (i: Item) => !prs || whose === 'all' || !!i.mine === (whose === 'mine');
+  const shown = sorted(filter);
+  const [todo, handed, put] = [shown.todo.filter(fits), shown.handed.filter(fits), shown.dismissed.filter(fits)];
   const open = sorted(null).todo;
 
   const start = (i: Item) => void tota.attempt(async () => onStarted((await api.start({ ...i.request, workspace: ws!.path })).id));
@@ -95,16 +101,19 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
           <div className="group" ref={list}>
             <div className="group-head">
               <h2>To do</h2>
+              <span className="head-tools">
+              {prs && <WhosePicker label="Whose pull requests" value={whose} onChange={setWhose} />}
               {todo.length > 1 && (
                 <button className="link-btn" onClick={() => dismiss(todo, [...(list.current?.querySelectorAll<HTMLElement>('.feed-item') ?? [])])}>
                   Dismiss all
                 </button>
               )}
+              </span>
             </div>
             {todo.length === 0 ? (
               <div className="line dim">
                 <span>
-                  <Check size={14} /> Nothing new{filter ? ` from ${NAMES[filter]}` : ''}.
+                  <Check size={14} /> Nothing new{filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.
                 </span>
               </div>
             ) : (

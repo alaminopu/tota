@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Sparkles } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronRight, Sparkles, Trash2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { baseName, modeName, money, plural, timeAgo } from '../lib/format';
+import { baseName, isActive, modeName, money, plural, timeAgo } from '../lib/format';
 import { brief, dayKey, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
@@ -16,11 +16,11 @@ import type { PrPageOf } from './PullRequest';
 import ProposalCard from './ProposalCard';
 import { ReportSummary } from './Report';
 import Schedule, { useNow } from './Schedule';
-import { Empty, ModeIcon, Reveal, StatusTag } from './ui';
+import { Empty, Menu, ModeIcon, Reveal, StatusTag, type MenuItem } from './ui';
 
 const LATER = 'tota-automation-later';
 
-export function RunRow({ run, onOpen, showRepo, open }: { run: Run; onOpen: (id: string) => void; showRepo?: boolean; open?: boolean }) {
+export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; /** Without it the row can only be opened. */ tota?: Tota; onOpen: (id: string) => void; showRepo?: boolean; open?: boolean }) {
   const last = [
     modeName[run.mode],
     showRepo && baseName(run.workspace),
@@ -29,17 +29,48 @@ export function RunRow({ run, onOpen, showRepo, open }: { run: Run; onOpen: (id:
     run.costUsd > 0 && money(run.costUsd),
   ].filter(Boolean);
   return (
-    <button className="run-row" aria-expanded={open} onClick={() => onOpen(run.id)}>
-      <ModeIcon mode={run.mode} />
-      <span className="run-main">
-        <span className="run-title">{run.title}</span>
-        <span className="run-meta">{last.join(' · ')}</span>
-      </span>
-      <StatusTag run={run} />
-      <span className="run-time">{timeAgo(run.updatedAt)}</span>
-      <ChevronRight size={15} className={`run-chev ${open === undefined ? '' : open ? 'fold open' : 'fold'}`} />
-    </button>
+    <div className={`run-line ${tota ? 'room' : ''}`}>
+      <button className="run-row" aria-expanded={open} onClick={() => onOpen(run.id)}>
+        <ModeIcon mode={run.mode} />
+        <span className="run-main">
+          <span className="run-title">{run.title}</span>
+          <span className="run-meta">{last.join(' · ')}</span>
+        </span>
+        <StatusTag run={run} />
+        <span className="run-time">{timeAgo(run.updatedAt)}</span>
+        <ChevronRight size={15} className={`run-chev ${open === undefined ? '' : open ? 'fold open' : 'fold'}`} />
+      </button>
+      {tota && !isActive(run.status) && <Menu label={`More for ${run.title}`} items={putAway(run, tota)} />}
+    </div>
   );
+}
+
+/** What can be done with a task that is not running. */
+export function putAway(run: Run, tota: Tota, then?: () => void): MenuItem[] {
+  return [
+    run.archived
+      ? { label: 'Put back', icon: <ArchiveRestore size={14} />, run: () => void tota.attempt(() => api.archive([run.id], false), 'Put back') }
+      : {
+          label: 'Archive',
+          icon: <Archive size={14} />,
+          run: () =>
+            void tota.attempt(async () => {
+              await api.archive([run.id], true);
+              then?.();
+            }, 'Archived. You find it under Activity'),
+        },
+    {
+      label: 'Delete task',
+      icon: <Trash2 size={14} />,
+      danger: true,
+      confirm: run.status === 'review' ? 'Delete task and its changes?' : 'Delete for good?',
+      run: () =>
+        void tota.attempt(async () => {
+          await api.remove(run.id);
+          then?.();
+        }),
+    },
+  ];
 }
 
 export default function Today({
@@ -153,7 +184,7 @@ export function Board({
         <div className="group">
           <h2>In progress</h2>
           {working.map((r) => (
-            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo={many} />
+            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}
@@ -171,7 +202,7 @@ export function Board({
             )}
           </div>
           {done.map((r) => (
-            <RunRow key={r.id} run={r} onOpen={onOpen} showRepo={many} />
+            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}
@@ -231,7 +262,7 @@ function NeedRow({ run: r, first, tota, onOpen, showRepo }: { run: Run; first: b
   const open = folds && (chosen ?? first);
   return (
     <div className={`need ${open ? 'open' : ''}`}>
-      <RunRow run={r} onOpen={folds ? () => setChosen(!open) : onOpen} showRepo={showRepo} open={folds ? open : undefined} />
+      <RunRow run={r} tota={tota} onOpen={folds ? () => setChosen(!open) : onOpen} showRepo={showRepo} open={folds ? open : undefined} />
       {r.status === 'error' && !r.seen && <SeenHere id={r.id} />}
       <Reveal open={open}>
         <div className="need-body">

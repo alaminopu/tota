@@ -37,6 +37,7 @@ export const api = {
   postReview: (id: string, body: string) => invoke<void>('post_review', { id, body }),
   discard: (id: string) => invoke<void>('discard_run', { id }),
   markSeen: (ids: string[]) => invoke<void>('mark_seen', { ids }),
+  archive: (ids: string[], on: boolean) => invoke<void>('archive_runs', { ids, on }),
   remove: (id: string) => invoke<void>('delete_run', { id }),
   setAutopilot: (id: string, on: boolean) => invoke<void>('set_autopilot', { id, on }),
   refreshPrs: () => invoke<void>('refresh_prs'),
