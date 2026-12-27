@@ -24,7 +24,9 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
   const [showDismissed, setShowDismissed] = useState(false);
 
   const connected = SOURCES.filter((s) => inbox?.[s].configured);
-  const missing = SOURCES.filter((s) => inbox && !inbox[s].configured);
+  // A project's code is in one place, so only that one is worth connecting.
+  const other: InboxSource = ws?.remoteUrl?.includes('gitlab') ? 'github' : 'gitlab';
+  const missing = SOURCES.filter((s) => inbox && !inbox[s].configured && s !== other);
   const filter = only && connected.includes(only) ? only : null;
   const taskFor = (i: Item) => findTask(i, runs, ws?.path);
   const sorted = (of: InboxSource | null) => (inbox ? inboxOf(inbox, tota.config!.desk.projects, ws!.path, runs, dismissed, of) : { todo: [], handed: [], dismissed: [] });
@@ -58,7 +60,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
         <Empty icon={<Inbox size={20} className="nav-inbox" />} title="Bring your work here">
           <p>Connect a tool, and its issues, pull requests and messages show up here, ready to hand to an agent.</p>
           <div className="btns center">
-            {SOURCES.map((s) => (
+            {missing.map((s) => (
               <ConnectButton key={s} source={s} onClick={() => onSettings(s)} />
             ))}
           </div>
