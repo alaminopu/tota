@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ChevronRight, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronRight, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { Integration } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -7,7 +7,7 @@ import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
 import { GithubSource, ServiceSource } from './InboxSources';
 import Logo from './Logo';
-import { Menu, openLink, Toggle } from './ui';
+import { Menu, openLink, Reveal, Toggle } from './ui';
 
 export type InboxSource = 'slack' | 'linear' | 'github';
 type Draft = { preset?: Preset; edit?: Integration };
@@ -15,6 +15,12 @@ type Draft = { preset?: Preset; edit?: Integration };
 export default function IntegrationsView({ tota, source, onSource }: { tota: Tota; source: InboxSource | null; onSource: (s: InboxSource | null) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [signing, setSigning] = useState<string[]>([]);
+  // Coming here for one inbox source: show it, since it sits below everything else.
+  const wanted = useRef(source);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => wanted.current && document.getElementById(`source-${wanted.current}`)?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const all = tota.integrations;
   const left = CATALOG.filter((p) => !all.some((s) => s.preset === p.id));
 
@@ -40,10 +46,12 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
           <h1>Integrations</h1>
           <p>Connect the services your tasks need to look things up and act on them.</p>
         </div>
-        <button className="btn" onClick={() => setDraft({})}>
-          <Plus size={14} />
-          Add your own
-        </button>
+        {!(draft && !draft.edit && !draft.preset) && (
+          <button className="btn" onClick={() => setDraft({})}>
+            <Plus size={14} />
+            Add your own
+          </button>
+        )}
       </header>
 
       {draft && !draft.edit && <Form key={draft.preset?.id ?? 'own'} draft={draft} tota={tota} onClose={() => setDraft(null)} />}
@@ -91,7 +99,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
           const feed = tota.inbox?.[id];
           const open = source === id;
           return (
-            <div key={id} className="source">
+            <div key={id} id={`source-${id}`} className="source">
               <button className="source-head" aria-expanded={open} onClick={() => onSource(open ? null : id)}>
                 <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
                 <Logo id={id} name={id} size={24} />
@@ -100,7 +108,9 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
                   {feed?.error ? 'Problem' : feed?.configured ? 'Connected' : tota.inboxLoading ? 'Checking…' : 'Not connected'}
                 </span>
               </button>
-              {open && <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : <ServiceSource tota={tota} kind={id} />}</div>}
+              <Reveal open={open}>
+                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : <ServiceSource tota={tota} kind={id} />}</div>
+              </Reveal>
             </div>
           );
         })}
@@ -174,14 +184,14 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
               items={[
                 { label: 'Reconnect', icon: <RefreshCw size={14} />, run: connect },
                 ...(usesSignIn ? [{ label: 'Sign in again', icon: <KeyRound size={14} />, run: onSignIn }] : []),
-                { label: 'Edit', icon: <KeyRound size={14} />, run: onEdit },
+                { label: 'Edit', icon: <Pencil size={14} />, run: onEdit },
                 { label: 'Remove', icon: <Trash2 size={14} />, danger: true, confirm: 'Remove and forget sign-in?', run: () => void tota.attempt(() => api.removeIntegration(id), `${name} removed`) },
               ]}
             />
           </>
         )}
       </div>
-      {open && s.status === 'connected' && (
+      <Reveal open={open && s.status === 'connected'}>
         <ul className="tool-list">
           {s.tools.map((t) => (
             <li key={t.name} title={t.description}>
@@ -191,7 +201,7 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
             </li>
           ))}
         </ul>
-      )}
+      </Reveal>
     </div>
   );
 }
@@ -206,6 +216,9 @@ function Form({ draft, tota, onClose }: { draft: Draft; tota: Tota; onClose: () 
   const [env, setEnv] = useState<Record<string, string>>({});
   const [envText, setEnvText] = useState('');
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLFormElement>(null);
+  // The card that opened this may be far below it.
+  useEffect(() => box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
   const local = !!where.trim() && !/^https?:\/\//i.test(where.trim());
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -240,6 +253,7 @@ function Form({ draft, tota, onClose }: { draft: Draft; tota: Tota; onClose: () 
 
   return (
     <form
+      ref={box}
       className="form"
       onSubmit={(e) => {
         e.preventDefault();

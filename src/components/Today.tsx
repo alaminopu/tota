@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Sparkles } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -141,7 +141,7 @@ export default function Today({
       )}
 
       {runs.length === 0 && ws?.exists && (
-        <Empty title="Hand off your first task">
+        <Empty icon={<Sparkles size={20} className="nav-today" />} title="Hand off your first task">
           <p>
             Describe a change below. Tota works on its own branch in a separate copy of the project, then shows you the
             diff. Your files stay as they are until you apply it.

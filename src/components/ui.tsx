@@ -51,7 +51,7 @@ export function StatusTag({ run }: { run: Run }) {
   return (
     <span className={`tag ${statusTone(run)}`}>
       {(run.status === 'running' || run.status === 'queued') && <span className="spinner" />}
-      {statusText(run)}
+      <span key={statusText(run)}>{statusText(run)}</span>
     </span>
   );
 }
@@ -184,23 +184,79 @@ export function Menu({ items, label = 'More actions' }: { items: MenuItem[]; lab
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: React.ReactNode }) {
+export function Empty({ icon, title, children }: { icon?: React.ReactNode; title: string; children?: React.ReactNode }) {
   return (
     <div className="empty">
+      {icon && <div className="empty-icon">{icon}</div>}
       <div className="empty-title">{title}</div>
       {children}
     </div>
   );
 }
 
-/** Moves one marker between the selected items of a tab bar or segmented control. */
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Folds its content open and closed. The content stays until the fold has finished. */
+export function Reveal({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const [state, setState] = useState<'open' | 'opening' | 'closing' | 'closed'>(open ? 'open' : 'closed');
+  const was = useRef(open);
+  const last = useRef(children);
+  if (open) last.current = children;
+  if (was.current !== open) {
+    was.current = open;
+    setState(still() ? (open ? 'open' : 'closed') : open ? 'opening' : 'closing');
+  }
+  if (state === 'closed' && !open) return null;
+  return (
+    <div
+      className={`reveal ${state}`}
+      inert={!open}
+      onAnimationEnd={(e) => e.target === e.currentTarget && setState(open ? 'open' : 'closed')}
+    >
+      <div>{last.current}</div>
+    </div>
+  );
+}
+
+/** Plays an exit, then runs `then`. Puts the elements back if they are still there afterwards. */
+export async function leave(els: HTMLElement[], then: () => unknown) {
+  const moves = still()
+    ? []
+    : els.map((el, i) => {
+        el.classList.add('leaving');
+        el.style.overflow = 'hidden';
+        const height = `${el.offsetHeight}px`;
+        return el.animate(
+          [
+            { height, opacity: 1 },
+            { height, opacity: 0, transform: 'translateX(14px)', offset: 0.55 },
+            { height: '0px', opacity: 0, transform: 'translateX(14px)' },
+          ],
+          { duration: 320, delay: 90 + Math.min(i, 8) * 35, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
+        );
+      });
+  // A hidden window pauses animations, which must not hold up the change itself.
+  await Promise.race([Promise.allSettled(moves.map((m) => m.finished)), new Promise((r) => setTimeout(r, 900))]);
+  await then();
+  // Let the list redraw without them first.
+  await new Promise((r) => setTimeout(r, 60));
+  moves.forEach((m) => m.cancel());
+  els.forEach((el) => {
+    el.classList.remove('leaving');
+    el.style.overflow = '';
+  });
+}
+
+/** Moves one marker between the selected items of a tab bar, menu or segmented control. */
 export function useMarker<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const place = () => {
     const box = ref.current;
-    const on = box?.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"]');
+    const on = box?.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"], [aria-current="page"]');
+    box?.style.setProperty('--on', on ? '1' : '0');
     if (!box || !on) return;
     box.style.setProperty('--x', `${on.offsetLeft}px`);
+    box.style.setProperty('--y', `${on.offsetTop}px`);
     box.style.setProperty('--w', `${on.offsetWidth}px`);
   };
   useLayoutEffect(place);

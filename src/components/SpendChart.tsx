@@ -61,7 +61,7 @@ export default function SpendChart({ spend }: { spend: Record<string, number> })
               <span className="chart-max">{money(max)}</span>
               {days.map((d, i) => (
                 <div key={d.label} className="chart-day" onMouseEnter={() => setAt(i)}>
-                  {d.usd > 0 && <div className="chart-bar" style={{ height: `max(3px, ${(d.usd / max) * 100}%)` }} />}
+                  {d.usd > 0 && <div className="chart-bar" style={{ height: `max(3px, ${(d.usd / max) * 100}%)`, animationDelay: `${i * 12}ms` }} />}
                 </div>
               ))}
               {on && (

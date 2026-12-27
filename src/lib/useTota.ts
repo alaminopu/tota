@@ -9,7 +9,13 @@ import type { Boot, Config, Inbox, Integration, Message, PiConfig, Routine, Run,
 export function useTota() {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [config, setConfig] = useState<Config | null>(null);
+  const [config, showConfig] = useState<Config | null>(null);
+  const latest = useRef<Config | null>(null);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const setConfig = useCallback((c: Config) => {
+    latest.current = c;
+    showConfig(c);
+  }, []);
   const [runs, setRuns] = useState<Run[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [paused, setPausedState] = useState(false);
@@ -122,21 +128,27 @@ export function useTota() {
       .catch(() => {});
   }, [waiting]);
 
+  // One save at a time, each from the newest settings, so two quick changes both stay.
   const updateConfig = useCallback(
-    async (change: Partial<Config>) => {
-      if (!config) return false;
-      const next = { ...config, ...change };
-      setConfig(next);
-      try {
-        setConfig(await api.saveConfig(next));
-        return true;
-      } catch (e) {
-        setConfig(config);
-        say(errorText(e), true);
-        return false;
-      }
+    (change: Partial<Config> | ((c: Config) => Partial<Config>)) => {
+      const save = saving.current.then(async () => {
+        const before = latest.current;
+        if (!before) return false;
+        const next = { ...before, ...(typeof change === 'function' ? change(before) : change) };
+        setConfig(next);
+        try {
+          setConfig(await api.saveConfig(next));
+          return true;
+        } catch (e) {
+          setConfig(before);
+          say(errorText(e), true);
+          return false;
+        }
+      });
+      saving.current = save;
+      return save;
     },
-    [config, say],
+    [say, setConfig],
   );
 
   const openWorkspace = useCallback(
@@ -149,13 +161,13 @@ export function useTota() {
       wsPath.current = w.path;
       setWorkspace(w);
       setInbox(null);
-      await updateConfig({
+      await updateConfig((c) => ({
         activeWorkspace: w.path,
-        recentWorkspaces: [w.path, ...(config?.recentWorkspaces ?? []).filter((p) => p !== w.path)].slice(0, 8),
-      });
+        recentWorkspaces: [w.path, ...c.recentWorkspaces.filter((p) => p !== w.path)].slice(0, 8),
+      }));
       void refreshInbox();
     },
-    [config, refreshInbox, say, updateConfig],
+    [refreshInbox, say, updateConfig],
   );
 
   const setPaused = useCallback(
