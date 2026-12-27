@@ -416,6 +416,10 @@ impl Engine {
         self.update(id, |r| {
             r.autopilot = on;
             r.auto_rounds = 0;
+            r.auto_sha = None;
+            if on {
+                r.plan_first = false;
+            }
         });
         Ok(())
     }
@@ -445,6 +449,7 @@ impl Engine {
         self.say(id, "user", text);
         self.update(id, |r| {
             r.auto_rounds = 0;
+            r.auto_sha = None;
             r.unsent.push(text.into());
             r.status = Status::Queued;
         });
@@ -1253,6 +1258,10 @@ impl Engine {
         self.notify(id, "Needs you");
     }
 
+    fn busy(&self, id: &str) -> bool {
+        self.live.lock().unwrap().contains_key(id)
+    }
+
     /// A task has finished: on Autopilot, publish what it made.
     async fn land(&self, id: &str) {
         let Ok(r) = self.get_run(id) else { return };
@@ -1272,6 +1281,7 @@ impl Engine {
         }
         let changes = match self.changes(id, true).await {
             Ok(c) => c,
+            Err(_) if self.busy(id) => return,
             Err(e) => return self.hand_back(id, &e),
         };
         if !changes.warnings.is_empty() {
@@ -1302,6 +1312,8 @@ impl Engine {
         };
         match self.publish(req).await {
             Ok(_) => self.notify(id, "Pull request is up"),
+            // A message from the user got in first. Autopilot carries on after it.
+            Err(_) if self.busy(id) => {}
             Err(e) => self.hand_back(id, &format!("The pull request could not be opened: {e}")),
         }
     }
@@ -1316,12 +1328,16 @@ impl Engine {
         }
         let repo = Path::new(&r.workspace);
         if pr.checks == "fail" && r.auto_sha.as_ref() != Some(sha) {
+            // GitHub can briefly report the checks of an older commit.
+            let Ok(Some(log)) = integrations::failed_checks(&pr.url, sha, repo).await else { return };
             if r.auto_rounds >= MAX_FIXES {
                 self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
                 return;
             }
-            // GitHub can briefly report the checks of an older commit.
-            let Ok(Some(log)) = integrations::failed_checks(&pr.url, sha, repo).await else { return };
+            if let Err(why) = self.check_can_run() {
+                self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
+                return;
+            }
             let round = r.auto_rounds + 1;
             let text = format!(
                 "The checks on the pull request failed. Find the cause, fix it, and verify the fix here. If the failure has nothing to do with this change, change nothing and say so.\n\n{}",
@@ -1329,7 +1345,7 @@ impl Engine {
             );
             {
                 let mut live = self.live.lock().unwrap();
-                if live.contains_key(id) || self.check_can_run().is_err() {
+                if live.contains_key(id) {
                     return;
                 }
                 self.say(id, "info", format!("The checks failed. Autopilot is fixing them, attempt {round} of {MAX_FIXES}."));
@@ -1563,11 +1579,17 @@ impl Worker<'_> {
             "question" => "Tota has a question",
             _ => "Approval needed",
         };
-        self.engine.update(self.id, |r| {
+        let limit = gate.kind == "steps";
+        let auto = self.engine.update(self.id, |r| {
             r.gates.push(gate);
             r.status = Status::Waiting;
+            r.autopilot
         });
-        self.engine.notify(self.id, title);
+        if limit && auto == Some(true) {
+            self.engine.hand_back(self.id, "It reached the step limit. You can let it keep going, or stop it here.");
+        } else {
+            self.engine.notify(self.id, title);
+        }
         Flow::Continue
     }
 }

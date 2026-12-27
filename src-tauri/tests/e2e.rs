@@ -536,15 +536,54 @@ async fn autopilot_carries_a_task_to_merge() {
         poll(&id, &|r| r.auto_rounds == round).await;
         sha = settled(&id, Some(sha)).await.published_sha.unwrap();
     }
+    // Only a failure of the newest commit counts.
+    github("older", "OPEN", "FAILURE");
+    for _ in 0..3 {
+        t.engine.refresh_prs().await;
+    }
+    assert!(t.engine.get_run(&id).unwrap().autopilot);
     github(&sha, "OPEN", "FAILURE");
     let r = poll(&id, &|r| !r.autopilot).await;
     assert!(r.messages.last().unwrap().text.contains("after 3 attempts"), "{r:#?}");
+
+    // Turned on again, it starts over on the same commit. At the spending limit it says so instead of waiting in silence.
+    let cap = |usd: f64| {
+        let mut c = t.engine.config();
+        c.daily_cap_usd = usd;
+        t.engine.save_config(c).unwrap();
+    };
+    t.engine.set_autopilot(&id, true).await.unwrap();
+    cap(0.01);
+    let r = poll(&id, &|r| !r.autopilot).await;
+    assert!(r.messages.last().unwrap().text.contains("spending limit"), "{r:#?}");
+    cap(0.0);
+    t.engine.set_autopilot(&id, true).await.unwrap();
+    poll(&id, &|r| r.auto_rounds == 1).await;
+    settled(&id, Some(sha)).await;
 
     // Sensitive files never go out without the user.
     let id = t.start_with("AUTO_SENSITIVE", "code", auto).await;
     let r = t.until(&id, "hand back", |r| !r.autopilot).await;
     assert_eq!(r.status, Status::Review);
     assert!(r.pr.is_none());
+
+    // A plan that was never approved does not hold it up.
+    let id = t.start_with("PLAN it", "code", |r| r.plan_first = true).await;
+    t.until(&id, "plan", |r| !r.gates.is_empty()).await;
+    t.engine.stop(&id);
+    t.done(&id).await;
+    t.engine.set_autopilot(&id, true).await.unwrap();
+    assert!(!t.engine.get_run(&id).unwrap().plan_first);
+
+    // At the step limit it hands back, with the choice to go on.
+    let mut c = t.engine.config();
+    c.max_steps_per_run = 5;
+    t.engine.save_config(c).unwrap();
+    let id = t.start_with("LOOP", "code", auto).await;
+    let r = t.until(&id, "step limit", |r| r.gates.iter().any(|g| g.kind == "steps") && !r.autopilot).await;
+    assert_eq!(r.status, Status::Waiting);
+    t.engine.stop(&id);
+    t.done(&id).await;
 }
 
 /// Without the OS sandbox (as on Linux and Windows) a task switched to editing

@@ -425,6 +425,11 @@ pub async fn merge(pr: &PullRequest, sha: &str, cwd: &Path) -> Result<(), String
         "--rebase"
     };
     if pr.is_draft {
+        let raw = run("gh", &["pr", "view", &pr.url, "--json", "headRefOid"], cwd).await?;
+        let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        if v["headRefOid"] != sha {
+            return Err("someone pushed another commit to it.".into());
+        }
         run("gh", &["pr", "ready", &pr.url], cwd).await?;
     }
     run("gh", &["pr", "merge", &pr.url, how, "--match-head-commit", sha], cwd).await.map(|_| ())
