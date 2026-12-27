@@ -126,6 +126,9 @@ const transcript: Record<string, Message[]> = {
   rv: [msg('1', 'user', 'Review pull request #209.'), msg('b5', 'tool', 'A saved cart, reopened', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('b4', 'tool', 'The same page on a phone', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('2', 'assistant', '**Critical** `src/cart/save.ts:42` Saved carts are looked up by id alone, so any signed-in user can open another user’s cart. Check the owner too.\n\nTo try it:\n\n```bash\n# start with a clean copy\ncd ~/projects/storefront\nfor w in cart api; do cmp .env "../$w/.env"; done\ngit branch -d feat/saved-carts \\\n  perf/faster-carts\n```\n\n```\ngit worktree list --porcelain\n```\n\n**Nit** `src/cart/save.ts:60` Unused import.')],
 };
 
+const site = import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('tour');
+/** Which services are connected. Their feeds and what is saved have to say the same. */
+const feeds = site ? 'all' : new URLSearchParams(location.search).get('inbox');
 const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: { [ws]: { setupCommand: '', runReviews: true } },
@@ -134,14 +137,13 @@ const boot: Boot = {
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
-  runs, paused: false, spentToday: 1.84, secrets: { slack: new URLSearchParams(location.search).get('inbox') === 'all', slackAs: new URLSearchParams(location.search).get('inbox') === 'all' ? 'user' : '', linear: true, jira: new URLSearchParams(location.search).get('inbox') === 'all', gitlab: new URLSearchParams(location.search).get('inbox') === 'all', gitlabHost: 'gitlab.com', sentry: new URLSearchParams(location.search).get('inbox') === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
+  runs, paused: false, spentToday: 1.84, secrets: { slack: feeds === 'all', slackAs: feeds === 'all' ? 'user' : '', linear: feeds !== 'none', jira: feeds === 'all', gitlab: feeds === 'all', gitlabHost: 'gitlab.com', sentry: feeds === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
 const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
-const site = import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('tour');
 if (site) {
   boot.runs = runs.filter((r) => ['reply', 'pr', 'rv'].includes(r.id));
   changes.warnings = [];
@@ -244,7 +246,7 @@ mockIPC(
         return { binaryPath: '/usr/local/bin/pi', version: '1.12.0', defaultProvider: 'anthropic', defaultModel: '', recommended: fresh ? {} : { anthropic: 'claude-sonnet', 'openai-codex': 'gpt-codex' }, kinds: fresh ? {} : { anthropic: 'api_key', 'openai-codex': 'oauth' }, defaultThinkingLevel: 'medium', outdated: new URLSearchParams(location.search).has('oldpi'), claudeCode: { none: { installed: false, signedIn: false, plan: null }, out: { installed: true, signedIn: false, plan: null } }[new URLSearchParams(location.search).get('claude') ?? ''] ?? { installed: true, signedIn: true, plan: 'max' }, configuredProviders: fresh ? [] : ['anthropic'], models: [{ provider: 'anthropic', model: 'claude-sonnet', context: '200K', thinking: true }] };
       case 'fetch_inbox': {
         // ?inbox=none, ?inbox=all, or two connected services by default.
-        const kind = site ? 'all' : new URLSearchParams(location.search).get('inbox');
+        const kind = feeds;
         const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
         const off = { configured: false, account: '', items: [] };
         if (kind === 'none') return { slack: off, linear: off, jira: off, github: off, gitlab: off, sentry: off };

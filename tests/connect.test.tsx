@@ -19,22 +19,24 @@ const inboxWith = (on: Service | null, error: string | null = null) =>
   Object.fromEntries(services.map((s) => [s, { configured: s === on, account: '', error: s === on ? error : null, items: [], teamNote: '' }])) as unknown as Inbox;
 
 /** Everything a connection can look like while the app runs, and the one right answer. */
-const states: { name: string; of: (s: Service) => { saved: boolean; tools: boolean; inbox: Inbox | null } | null; link: (s: Service) => Link }[] = [
+const states: { name: string; of: (s: Service) => { saved: boolean; tools: false | Integration['status']; inbox: Inbox | null } | null; link: (s: Service) => Link }[] = [
   { name: 'never connected', of: () => ({ saved: false, tools: false, inbox: inboxWith(null) }), link: () => 'off' },
   { name: 'connected', of: (s) => ({ saved: true, tools: false, inbox: inboxWith(s) }), link: () => 'on' },
   { name: 'connected, and the service has a problem', of: (s) => ({ saved: true, tools: false, inbox: inboxWith(s, 'It is down.') }), link: () => 'on' },
   { name: 'just connected, with an inbox from before that', of: (s) => (s === 'github' ? null : { saved: true, tools: false, inbox: inboxWith(null) }), link: () => 'on' },
   { name: 'connected, and the inbox has not loaded', of: (s) => ({ saved: true, tools: false, inbox: null }), link: (s) => (s === 'github' ? 'checking' : 'on') },
   { name: 'just disconnected, with an inbox from before that', of: (s) => (s === 'github' ? null : { saved: false, tools: false, inbox: inboxWith(s) }), link: () => 'off' },
-  { name: 'only its tools', of: (s) => (PRESET[s] ? { saved: false, tools: true, inbox: inboxWith(null) } : null), link: () => 'tools' },
-  { name: 'its tools and its own connection', of: (s) => (PRESET[s] ? { saved: true, tools: true, inbox: inboxWith(s) } : null), link: () => 'on' },
+  { name: 'only its tools', of: (s) => (PRESET[s] ? { saved: false, tools: 'connected', inbox: inboxWith(null) } : null), link: () => 'tools' },
+  { name: 'only its tools, not signed in yet', of: (s) => (PRESET[s] ? { saved: false, tools: 'signin', inbox: inboxWith(null) } : null), link: () => 'off' },
+  { name: 'only its tools, which fail', of: (s) => (PRESET[s] ? { saved: false, tools: 'error', inbox: inboxWith(null) } : null), link: () => 'off' },
+  { name: 'its tools and its own connection', of: (s) => (PRESET[s] ? { saved: true, tools: 'connected', inbox: inboxWith(s) } : null), link: () => 'on' },
 ];
 
 const routine = (kind: Trigger['kind']): Routine => ({ id: 'r', title: 'T', enabled: true, workspace: '/p', mode: 'ask', instruction: 'x', createdAt: 0, trigger: { kind, channel: '#a', keyword: '', label: '', everyMinutes: 0, dailyAt: '09:00' } });
 const no = () => {};
 
-function app(service: Service, s: { saved: boolean; tools: boolean; inbox: Inbox | null }): Tota {
-  const tool = { id: 't', name: SERVICE_NAMES[service], preset: PRESET[service], url: 'https://x.example', command: '', enabled: true, status: 'connected', tools: [], hasToken: false } as unknown as Integration;
+function app(service: Service, s: { saved: boolean; tools: false | Integration['status']; inbox: Inbox | null }): Tota {
+  const tool = { id: 't', name: SERVICE_NAMES[service], preset: PRESET[service], url: 'https://x.example', command: '', enabled: true, status: s.tools, tools: [], hasToken: false } as unknown as Integration;
   return {
     inbox: s.inbox, inboxLoading: false, integrations: s.tools ? [tool] : [], runs: [], paused: false,
     secrets: { ...nothing, ...(service === 'github' ? {} : { [service]: s.saved }), slackAs: service === 'slack' && s.saved ? 'user' : '' },
@@ -75,7 +77,7 @@ describe('every screen agrees on what is connected', () => {
 });
 
 test('with only the tools, a routine says so and what is missing', () => {
-  const need = needs('sentry', app('sentry', { saved: false, tools: true, inbox: inboxWith(null) }))!;
+  const need = needs('sentry', app('sentry', { saved: false, tools: 'connected', inbox: inboxWith(null) }))!;
   expect(need.text).toContain('tools are connected');
   expect(need.text).not.toContain('isn’t connected');
   expect(need).toMatchObject({ service: 'sentry', action: 'Add token' });

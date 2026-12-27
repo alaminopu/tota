@@ -4,7 +4,7 @@ export type Service = keyof Inbox;
 export const SERVICE_NAMES: Record<Service, string> = { slack: 'Slack', linear: 'Linear', jira: 'Jira', github: 'GitHub', gitlab: 'GitLab', sentry: 'Sentry' };
 
 /**
- * How a service is connected. `tools` means only its tools were added for tasks: they can look things up there,
+ * How a service is connected. `tools` means only its tools work for tasks: they can look things up there,
  * but Today, the inbox and routines need a connection of their own.
  */
 export type Link = 'on' | 'tools' | 'off' | 'checking';
@@ -21,7 +21,7 @@ export const serviceOf = (preset: string) => (Object.keys(TOOLS) as Service[]).f
 export function linkOf(service: Service, { secrets, inbox, integrations }: Known): Link {
   if (service === 'github' ? inbox?.github.configured : secrets[service]) return 'on';
   if (service === 'github' && !inbox) return 'checking';
-  return integrations.some((i) => i.enabled && i.preset === TOOLS[service]) ? 'tools' : 'off';
+  return integrations.some((i) => i.enabled && i.status === 'connected' && i.preset === TOOLS[service]) ? 'tools' : 'off';
 }
 
 /** What a routine still needs before it can start, if anything. */

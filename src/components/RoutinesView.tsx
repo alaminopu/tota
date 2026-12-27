@@ -85,7 +85,9 @@ let parked: { project?: string; routine: Routine } | null = null;
 /** All routines, or with `project` only that one's. */
 export default function RoutinesView({ tota, project, onShowToday, onConnect }: { tota: Tota; project?: string; onShowToday: () => void; onConnect: (s: Service) => void }) {
   const [editing, setEditing] = useState<Routine | null>(() => (parked && parked.project === project ? parked.routine : null));
-  useEffect(() => void (parked = null), []);
+  useEffect(() => {
+    if (parked?.project === project) parked = null;
+  }, [project]);
   const routines = tota.routines.filter((r) => !project || r.workspace === project);
   const ws = project ?? tota.workspace?.path ?? '';
 
