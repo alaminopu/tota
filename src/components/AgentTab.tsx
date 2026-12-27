@@ -72,11 +72,11 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   // Providers added by a pi package come without a recommendation, so the user picks.
   const mustPick = !best && models.length > 0;
 
-  const save = async (next = { provider, model }) => {
+  const save = async (next = { provider, model, key: key.trim() }) => {
     setBusy(true);
     setTest(null);
     try {
-      if (key.trim()) await api.savePiKey(next.provider, key);
+      if (next.key) await api.savePiKey(next.provider, next.key);
       await api.savePiSettings(next.provider, next.model, thinking);
       setKey('');
       await tota.refreshPi();
@@ -94,7 +94,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
     setSigning(null);
     setPage(null);
     // Start using it right away, with its recommended model.
-    if (ok) await save({ provider: id, model: '' });
+    if (ok) await save({ provider: id, model: '', key: '' });
   };
 
   const forget = (id: string) =>

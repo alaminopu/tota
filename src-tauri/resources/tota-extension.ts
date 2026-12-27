@@ -136,11 +136,11 @@ export default function (pi: any) {
 		}
 	}
 
-	async function approve(ctx: any, key: string, payload: Record<string, unknown>) {
-		if (allowed.has(key)) return undefined;
+	async function approve(ctx: any, key: string | undefined, payload: Record<string, unknown>) {
+		if (key && allowed.has(key)) return undefined;
 		const r = await ask(ctx, payload);
 		if (r.approved) {
-			if (r.remember) allowed.add(key);
+			if (r.remember && key) allowed.add(key);
 			return undefined;
 		}
 		return { block: true, reason: r.feedback ? `The user declined: ${r.feedback}` : "The user declined this action. Take another approach or ask them." };
@@ -342,8 +342,12 @@ export default function (pi: any) {
 				const tool = listed?.tools.find((t: any) => t.name === p.tool);
 				if (!tool) throw new Error(listed?.error ?? `No such tool. Look it up with integration_tools. Services: ${servers}.`);
 				if (!tool.readOnly && policy.mode !== "code") throw new Error("This is a read-only task, and that tool can make changes.");
+				if (!tool.readOnly && !planApproved) throw new Error("The user wants to approve a plan first. Look things up with read-only tools, then call submit_plan.");
 				if (!tool.readOnly || policy.approveCommands) {
-					const no = await approve(ctx, `mcp:${listed.server}:${p.tool}`, {
+					// Outside messages could steer later calls, so those are never approved in advance.
+					const once = policy.approveCommands;
+					const no = await approve(ctx, once ? undefined : `mcp:${listed.server}:${p.tool}`, {
+						once,
 						kind: "tool",
 						server: listed.server,
 						tool: p.tool,

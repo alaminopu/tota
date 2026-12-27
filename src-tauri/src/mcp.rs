@@ -338,6 +338,17 @@ impl Mcp {
 
     /// Sign in with the browser, then connect. `open` shows the page.
     pub async fn login(&self, id: &str, open: impl Fn(&str) -> Result<(), String>) -> Result<(), String> {
+        // Registered first, so Cancel works before the browser opens too.
+        let (stop, stopped) = oneshot::channel();
+        self.logins.lock().unwrap().insert(id.into(), stop);
+        tokio::select! {
+            r = self.sign_in(id, open) => { self.cancel_login(id); r }
+            _ = stopped => return Err("Sign-in was cancelled.".into()),
+        }?;
+        self.connect(id).await
+    }
+
+    async fn sign_in(&self, id: &str, open: impl Fn(&str) -> Result<(), String>) -> Result<(), String> {
         let s = self.get(id)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| format!("Could not wait for the browser: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -358,16 +369,10 @@ impl Mcp {
             return Err("The service gave an unsafe sign-in address.".into());
         }
 
-        let (stop, stopped) = oneshot::channel();
-        self.logins.lock().unwrap().insert(id.into(), stop);
         open(page)?;
-        let reply = tokio::select! {
-            r = tokio::time::timeout(SIGN_IN, wait_for_browser(listener, &redirect)) => r.map_err(|_| "Sign-in timed out.".to_string())?,
-            _ = stopped => return Err("Sign-in was cancelled.".into()),
-        };
-        self.cancel_login(id);
-        session.handle_callback_url(&reply?).await.map_err(say)?;
-        self.connect(id).await
+        let reply = tokio::time::timeout(SIGN_IN, wait_for_browser(listener, &redirect)).await.map_err(|_| "Sign-in timed out.")??;
+        session.handle_callback_url(&reply).await.map_err(say)?;
+        Ok(())
     }
 
     /// A task's request. `writes` says whether it may change anything.

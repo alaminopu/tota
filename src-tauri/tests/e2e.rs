@@ -173,6 +173,10 @@ fn script(messages: &[Value]) -> Value {
         "BASH" => vec![call("bash", json!({ "command": "echo hi" })), say("Ran it.")],
         "LOOP" => (0..20).map(|i| call("read", json!({ "path": format!("f{i}") }))).collect(),
         "FAIL" => return json!({ "error": "bad key" }),
+        "SERVICE_TWICE" => {
+            let get = |id: &str| call("integration_call", json!({ "server": "Tracker", "tool": "get_issue", "arguments": format!("{{\"id\":\"{id}\"}}") }));
+            vec![get("T-1"), get("T-2"), say("Read both.")]
+        }
         "SERVICE" => {
             let args = |tool: &str| json!({ "server": "Tracker", "tool": tool, "arguments": "{\"id\":\"T-1\"}" });
             vec![
@@ -912,6 +916,29 @@ async fn integrations_sign_in_and_are_used_without_showing_tokens() {
     let direct = mcp.request(&json!({ "op": "call", "server": "Tracker", "tool": "close_issue" }), false).await;
     assert!(direct["error"].as_str().unwrap().contains("read-only"));
     assert_eq!(CLOSED.load(Ordering::Relaxed), 1);
+
+    // Nothing changes before a plan is approved.
+    let r = t.done(&t.start_with("SERVICE", "code", |r| r.plan_first = true).await).await;
+    let calls = tool(&r, "integration_call");
+    assert_eq!((calls[0].ok, calls[1].ok), (Some(true), Some(false)), "{r:#?}");
+    assert!(calls[1].output.as_ref().unwrap().contains("plan first"));
+    assert_eq!(CLOSED.load(Ordering::Relaxed), 1);
+
+    // A task from an outside message asks for every use, whatever was allowed before.
+    let ws = t.repo.display().to_string();
+    t.engine.update_routines(|all| all.push(Routine { id: "o".into(), title: "O".into(), enabled: true, workspace: ws, mode: "ask".into(), instruction: "SERVICE_TWICE".into(), trigger: Trigger { kind: "slack".into(), channel: "#eng".into(), keyword: "@service".into(), ..Default::default() }, ..Default::default() })).unwrap();
+    routines::tick(&t.engine).await;
+    SLACK.lock().unwrap().push(("9.0".into(), "@service help".into()));
+    routines::tick(&t.engine).await;
+    let id = t.engine.list_runs().into_iter().find(|r| r.untrusted).unwrap().id;
+    for _ in 0..2 {
+        t.gate(&id, "tool", json!({ "approved": true, "remember": true })).await;
+    }
+    t.done(&id).await;
+
+    // Cancelling works while the service is still being asked how to sign in.
+    let (login, _) = tokio::join!(mcp.login(&server.id, |_| Ok(())), async { mcp.cancel_login(&server.id) });
+    assert!(login.unwrap_err().contains("cancelled"));
 
     // The sign-in survives a restart, and goes when the integration is removed.
     let home = t.engine.paths.home.clone();
