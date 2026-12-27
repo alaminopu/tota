@@ -153,6 +153,7 @@ pub fn guidance(r: &Run, h: &HowTo) -> String {
     }
     if r.edits() {
         p += "When a change shows in a running app or server, start it with the serve tool and try the change for real, for example with curl. \
+When it shows on a page, use look to see it and to give the user a picture of the result, and fix what looks wrong. \
 It is stopped when you finish. Never start something that keeps running with bash.\n";
     }
     if may_write(r) {

@@ -84,3 +84,63 @@ async fn tasks_leave_notes_for_the_next_one() {
     howto::edit(&e, &ws, &json!({ "check": "", "setup": "" })).unwrap();
     assert!(howto::all(&e).is_empty());
 }
+
+/// Needs Chrome or a browser like it, which a computer without one skips.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_sees_the_app_and_so_does_the_user() {
+    let Some(t) = setup("look") else { return };
+    let port = free_port();
+    std::fs::write(t.repo.join("page.html"), "<title>Shop</title><button onclick=\"document.title='Paid'; this.textContent='Thanks'\">Pay</button><script>console.error('no prices')</script>").unwrap();
+    sh(&t.repo, "git add -A && git commit -qm page");
+    let app = "node -e \"require('http').createServer((q, r) => r.end(require('fs').readFileSync('page.html'))).listen(process.env.PORT, '127.0.0.1')\"";
+    let look = |args: Value| ("look", args);
+    let steps = tools(&[
+        ("serve", json!({ "op": "start", "command": app, "port": port })),
+        look(json!({ "caption": "The shop", "url": format!("http://127.0.0.1:{port}/") })),
+        look(json!({ "caption": "After paying", "script": "document.querySelector('button').click(); return document.title", "width": 390 })),
+        look(json!({ "caption": "Elsewhere", "url": "https://example.com" })),
+        look(json!({ "caption": "Broken", "script": "nothing.here" })),
+    ]);
+    let id = t.start(&steps, "code").await;
+    let r = t.done(&id).await;
+    let all = tool(&r, "look");
+    let out = |n: usize| (all[n].ok.unwrap(), all[n].output.clone().unwrap_or_default());
+    if out(0).1.contains("No Chrome") {
+        assert!(std::env::var("CI").is_err(), "CI has a browser");
+        return;
+    }
+    assert!(out(0).0 && out(0).1.contains("Shop") && out(0).1.contains("no prices"), "{r:#?}");
+    assert!(out(1).0 && out(1).1.contains("The script returned: \"Paid\"") && out(1).1.contains("No errors"), "{r:#?}");
+    assert!(!out(2).0 && out(2).1.contains("Only pages on this computer"), "{r:#?}");
+    assert!(!out(3).0 && out(3).1.contains("nothing is not defined"), "{r:#?}");
+    let picture = t.engine.shot(&id, &all[1].id).unwrap();
+    assert!(picture.starts_with("data:image/png;base64,iVBOR") && picture.len() > 1000);
+    assert!(t.engine.shot(&id, &all[2].id).is_err() && t.engine.shot(&id, "../../config").is_err());
+    // The browser dies in between: it says so, and the next page opens in a new one.
+    // Elsewhere this could hit the browsers of the user's own tasks, so there it has to be asked for.
+    let page = format!("http://127.0.0.1:{port}/");
+    let kill = "pkill -9 -f \"[t]ota-browser-.*about:blank\" || true; sleep 1";
+    if cfg!(target_os = "linux") || std::env::var("KILL_BROWSERS").is_ok() {
+        let steps = tools(&[
+            ("serve", json!({ "op": "start", "command": app, "port": port })),
+            look(json!({ "caption": "One", "url": page })),
+            ("bash", json!({ "command": kill })),
+            look(json!({ "caption": "Two" })),
+            look(json!({ "caption": "Three", "url": page })),
+        ]);
+        let r = t.done(&t.start(&steps, "code").await).await;
+        let all = tool(&r, "look");
+        assert!(all[1].ok == Some(false) && all[1].output.as_ref().unwrap().contains("browser closed"), "{r:#?}");
+        assert_eq!(all[2].ok, Some(true), "{r:#?}");
+    }
+
+    // From an outside message, opening a page needs the user's OK.
+    let steps = tools(&[("serve", json!({ "op": "start", "command": app, "port": port })), look(json!({ "caption": "The shop", "url": page }))]);
+    let asked = t.start_with(&steps, "code", |r| r.untrusted = true).await;
+    t.gate(&asked, "command", json!({ "approved": true })).await;
+    t.gate(&asked, "command", json!({ "approved": false })).await;
+    assert_eq!(tool(&t.done(&asked).await, "look")[0].ok, Some(false));
+
+    t.engine.delete(&id).await.unwrap();
+    assert!(!t.engine.paths.shots(&id).exists());
+}

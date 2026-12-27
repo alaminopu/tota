@@ -12,6 +12,7 @@ import { quote } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import type { Draft } from '../lib/comments';
 import { Code } from './Code';
+import Shot from './Shot';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
@@ -269,7 +270,7 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
     <div className="transcript">
       {blocks.map((b, i) =>
         Array.isArray(b) ? (
-          <Tools key={b[0].id} tools={b} live={i === blocks.length - 1 && run.status === 'running'} />
+          <Tools key={b[0].id} run={run.id} tools={b} live={i === blocks.length - 1 && run.status === 'running'} />
         ) : (
           <Bubble key={b.id} m={b} onSettings={onSettings} />
         ),
@@ -333,17 +334,18 @@ const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSet
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', save_project_notes: 'Saved project notes',
+  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', save_project_notes: 'Saved project notes',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', save_project_notes: 'Saving project notes',
+  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', save_project_notes: 'Saving project notes',
 };
 
-function Tools({ tools, live }: { tools: Message[]; live: boolean }) {
+function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
   const [open, setOpen] = useState(false);
   const failed = tools.filter((t) => t.ok === false).length;
+  const pictures = tools.filter(isPicture);
   const shown = open || tools.length <= 3 ? tools : live ? tools.slice(-2) : [];
   return (
     <div className="tools">
@@ -357,9 +359,18 @@ function Tools({ tools, live }: { tools: Message[]; live: boolean }) {
       {shown.map((t) => (
         <Tool key={t.id} t={t} />
       ))}
+      {pictures.length > 0 && (
+        <div className="shots">
+          {pictures.map((t) => (
+            <Shot key={t.id} run={run} m={t} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
+
+const isPicture = (m: Message) => m.tool === 'look' && m.ok === true;
 
 const Tool = React.memo(function Tool({ t }: { t: Message }) {
   const [open, setOpen] = useState(false);
@@ -430,6 +441,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
   }
 
   const checks = messages.filter((m) => m.tool === 'bash' && m.ok !== undefined && CHECK.test(m.text));
+  const pictures = messages.filter(isPicture).slice(-4);
   const ev = run.evidence;
   const applied = run.appliedTree === changes.tree;
   const published = run.outcome === 'pr' && run.settledTree === changes.tree;
@@ -461,7 +473,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
         </div>
       ))}
 
-      {(ev || checks.length > 0) && !active && (
+      {(ev || checks.length > 0 || pictures.length > 0) && !active && (
         <div className="evidence">
           {ev?.summary && (
             <div>
@@ -490,6 +502,16 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
               </ul>
             )}
           </div>
+          {pictures.length > 0 && (
+            <div className="wide">
+              <h3>What it looks like</h3>
+              <div className="shots">
+                {pictures.map((m) => (
+                  <Shot key={m.id} run={run.id} m={m} />
+                ))}
+              </div>
+            </div>
+          )}
           {!!ev?.assumptions?.length && <List title="Assumptions" items={ev.assumptions} />}
           {!!ev?.untested?.length && <List title="Not tested" items={ev.untested} />}
         </div>

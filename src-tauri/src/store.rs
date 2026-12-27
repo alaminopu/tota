@@ -543,6 +543,9 @@ impl Paths {
     pub fn run(&self, id: &str) -> PathBuf {
         self.runs().join(format!("{id}.json"))
     }
+    pub fn shots(&self, id: &str) -> PathBuf {
+        self.home.join("shots").join(id)
+    }
     pub fn worktrees(&self) -> PathBuf {
         self.home.join("worktrees")
     }

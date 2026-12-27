@@ -117,6 +117,8 @@ const transcript: Record<string, Message[]> = {
     msg('b1', 'tool', 'bun test cart', { tool: 'bash', ok: false, output: '1 failed, 11 passed' }),
     msg('e1', 'tool', 'src/cart/total.ts', { tool: 'edit', ok: true }),
     msg('b2', 'tool', 'bun test cart', { tool: 'bash', ok: true, output: '12 passed' }),
+    msg('b3', 'tool', 'Cart with a discount on one line', { tool: 'look', ok: true, output: 'http://localhost:51840/cart · Cart\nNo errors in its console.' }),
+    msg('b4', 'tool', 'The same cart on a phone', { tool: 'look', ok: true, output: 'http://localhost:51840/cart · Cart\nNo errors in its console.' }),
     msg('3', 'assistant', 'The total now applies each line’s discount.\n\n- `total()` rounds **once per line**\n- Added a test that failed before the change\n\n```ts\nconst line = Math.round(item.price * item.qty * (1 - item.discount));\n```'),
   ],
   err: [msg('1', 'user', 'Summarize this repository'), msg('2', 'error', 'google/gemini-3.1-pro-preview: API key not valid. Please pass a valid API key.')],
@@ -195,11 +197,19 @@ const day = (date: string) => {
 
 const sim = simulate({ boot, transcript, changes, integrations, desk });
 
+/** What the agent would see: a small shop page. */
+const cart = (w: number) => {
+  const row = (y: number, name: string, price: string, was = '') =>
+    `<rect x="24" y="${y}" width="${w - 48}" height="84" rx="12" fill="#fff" stroke="#e6e2d8"/><rect x="40" y="${y + 16}" width="52" height="52" rx="8" fill="#f0e3c4"/><text x="108" y="${y + 49}" font-size="17" fill="#26241f">${name}</text><text x="${w - 44}" y="${y + 40}" font-size="17" font-weight="600" text-anchor="end" fill="#26241f">${price}</text><text x="${w - 44}" y="${y + 62}" font-size="13" text-anchor="end" fill="#2f7d4f">${was}</text>`;
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="800" font-family="system-ui"><rect width="100%" height="100%" fill="#faf8f3"/><rect width="100%" height="64" fill="#26241f"/><text x="24" y="40" font-size="20" font-weight="700" fill="#fff">Storefront</text><text x="24" y="122" font-size="28" font-weight="700" fill="#26241f">Your cart</text>${row(150, 'Oak desk lamp', '$42.50', '15% off')}${row(250, 'Linen cushion', '$24.00')}${row(350, 'Wall hook', '$9.00')}<text x="${w - 44}" y="484" font-size="22" font-weight="700" text-anchor="end" fill="#26241f">Total $75.50</text><rect x="${w - 214}" y="512" width="170" height="48" rx="10" fill="#2f63e0"/><text x="${w - 129}" y="542" font-size="16" font-weight="600" text-anchor="middle" fill="#fff">Check out</text></svg>`)}`;
+};
+
 mockWindows('main');
 mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
       case 'boot': return structuredClone(boot);
+      case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });
       case 'save_config': return structuredClone(Object.assign(boot.config, args.config));
       case 'inspect_workspace': {

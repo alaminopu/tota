@@ -4,6 +4,7 @@ import type * as T from './types';
 export const api = {
   boot: () => invoke<T.Boot>('boot'),
   saveConfig: (config: T.Config) => invoke<T.Config>('save_config', { config }),
+  shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
   saveHowto: (workspace: string, change: Partial<T.HowTo>) => invoke<void>('save_howto', { workspace, change }),
   saveSecret: (name: 'slack' | 'linear' | 'calendar', value: string) =>
     invoke<T.Boot['secrets']>('save_secret', { name, value }),
