@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ArrowLeft, Check, ChevronRight, Code2, ExternalLink, Folder, GitPullRequest, Square, Terminal, Undo2, X,
+  AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
+  GitPullRequestDraft, Image, Lightbulb, MessageSquareWarning, MessagesSquare, Plug, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
 import type { Changes, Message, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
-import { baseName, canEdit, isActive, modeName, money, plural } from '../lib/format';
+import { baseName, canEdit, isActive, money, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
 import { isPull, quote } from '../lib/inbox';
 import { hostOf, isMr, isPr } from '../lib/pr';
@@ -16,11 +17,13 @@ import Shot from './Shot';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
+import Logo from './Logo';
+import { Act, Bit, Bits, Lines, TOOL_ICONS, type Tone } from './marks';
 import ProposalCard from './ProposalCard';
 import { PrChanges, postReview, usePr } from './PullRequest';
 import ReportView from './Report';
 import { putAway } from './Today';
-import { Elapsed, Empty, Md, Menu, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
+import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
 type Tab = 'report' | 'chat' | 'changes';
 
@@ -102,34 +105,33 @@ export default function RunView({
     return ok;
   };
 
-  const meta = [
-    modeName[run.mode],
-    baseName(run.workspace),
-    run.autopilot && 'Autopilot',
-    run.model,
-    run.steps > 0 && plural(run.steps, 'step'),
-    run.costUsd > 0 && money(run.costUsd),
-  ].filter(Boolean);
-
   return (
     <section className="run-view">
       <header className="run-head">
         <button className="btn icon" aria-label="Back" onClick={onBack}>
           <ArrowLeft size={15} />
         </button>
+        <ModeIcon mode={run.mode} />
         <div className="run-head-text">
           <h1>{run.title}</h1>
-          <p>{meta.join(' · ')}</p>
+          <Bits className="run-meta">
+            <Bit icon={Folder} name="Project">{baseName(run.workspace)}</Bit>
+            {run.autopilot && <Bit icon={Rocket} tone="violet" name="Autopilot" />}
+            {run.model && <Bit icon={Cpu} name="Model">{run.model}</Bit>}
+            {run.steps > 0 && <Bit icon={Footprints} name={plural(run.steps, 'step')}>{run.steps}</Bit>}
+            {run.costUsd > 0 && <Bit icon={Coins} name="Cost">{money(run.costUsd)}</Bit>}
+          </Bits>
         </div>
         <StatusTag run={run} />
         {run.source?.url && (
           <button className="btn" onClick={() => openLink(run.source!.url!)}>
+            <Logo id={run.source.kind} name={run.source.kind} size={17} />
             {run.source.label}
             <ExternalLink size={13} />
           </button>
         )}
         {active && (
-          <button className="btn" onClick={() => void tota.attempt(() => api.stop(run.id))}>
+          <button className="btn no" onClick={() => void tota.attempt(() => api.stop(run.id))}>
             <Square size={11} fill="currentColor" />
             Stop
           </button>
@@ -141,15 +143,18 @@ export default function RunView({
         <div className="tabs" role="tablist" ref={tabs}>
           {report && (
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
+              <SearchCheck size={14} className="ink-sage" />
               Review
               {report.findings.length > 0 && <span className="count">{report.findings.length}</span>}
             </button>
           )}
           <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
+            <MessagesSquare size={14} className="ink-violet" />
             Conversation
           </button>
           {(canEdit(run) || prUrl) && (
             <button role="tab" aria-selected={tab === 'changes'} onClick={() => { setFocus(null); setTab('changes'); }}>
+              <FileDiff size={14} className="ink-blue" />
               Changes
               {(prUrl ? (pr.pr?.files.length ?? 0) : run.filesChanged) > 0 && <span className="count">{prUrl ? pr.pr!.files.length : run.filesChanged}</span>}
             </button>
@@ -181,10 +186,12 @@ export default function RunView({
           )}
           {run.status === 'review' && (
             <div className="line boxed">
-              <span>
-                {plural(run.filesChanged, 'changed file')}, ready to review
-              </span>
+              <Bits>
+                <Bit icon={FileDiff} tone="blue" name="Changed files">{plural(run.filesChanged, 'changed file')}</Bit>
+                <Lines add={run.additions} del={run.deletions} />
+              </Bits>
               <button className="btn primary" onClick={() => setTab('changes')}>
+                <SearchCheck size={14} />
                 Review changes
               </button>
             </div>
@@ -198,23 +205,29 @@ export default function RunView({
 
 function PrBar({ run, tota }: { run: Run; tota: Tota }) {
   const pr = run.pr!;
-  const checks = { pass: 'Checks passed', fail: 'Checks failed', pending: 'Checks running', none: 'No checks' }[pr.checks];
-  const review = { APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', REVIEW_REQUIRED: 'Awaiting review' }[pr.review];
-  const state = pr.state === 'OPEN' ? (pr.isDraft ? 'Draft' : 'Open') : pr.state === 'MERGED' ? 'Merged' : 'Closed';
+  const checks = { pass: [CircleCheck, 'sage', 'Checks passed'], fail: [CircleX, 'coral', 'Checks failed'], pending: [CircleDashed, 'amber', 'Checks running'], none: null }[pr.checks] as [LucideIcon, Tone, string] | null;
+  const review = ({ APPROVED: [ThumbsUp, 'sage', 'Approved'], CHANGES_REQUESTED: [MessageSquareWarning, 'amber', 'Changes requested'], REVIEW_REQUIRED: [Eye, '', 'Awaiting review'] } as Record<string, [LucideIcon, Tone, string]>)[pr.review];
+  const [Icon, tone, state]: [LucideIcon, Tone, string] =
+    pr.state === 'MERGED' ? [GitMerge, 'violet', 'Merged'] : pr.state !== 'OPEN' ? [GitPullRequestClosed, 'coral', 'Closed'] : pr.isDraft ? [GitPullRequestDraft, '', 'Draft'] : [GitPullRequest, 'sage', 'Open'];
   const watching = run.autopilot && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
   return (
     <div className="line boxed">
       <span className="line-left">
-        <GitPullRequest size={15} />
-        <strong>{isMr(pr.url) ? 'Merge request' : 'Pull request'} {pr.number ? `${isMr(pr.url) ? '!' : '#'}${pr.number}` : ''}</strong>
-        <span className="dim">{[state, pr.state === 'OPEN' && checks, review, watching].filter(Boolean).join(' · ')}</span>
+        <span className={`tag mark ${tone}`} title={state}>
+          <Icon size={14} />
+          <span>{state}</span>
+        </span>
+        <strong title={isMr(pr.url) ? 'Merge request' : 'Pull request'}>{pr.number ? `${isMr(pr.url) ? '!' : '#'}${pr.number}` : isMr(pr.url) ? 'Merge request' : 'Pull request'}</strong>
+        <Bits>
+          {pr.state === 'OPEN' && checks && <Bit icon={checks[0]} tone={checks[1]} name={checks[2]} />}
+          {review && <Bit icon={review[0]} tone={review[1]} name={review[2]} />}
+          {watching && <Bit icon={Rocket} tone="violet" name={watching}>{watching}</Bit>}
+        </Bits>
       </span>
       <span className="btns">
-        <button className="btn" onClick={() => void tota.attempt(() => api.refreshPrs(), 'Status updated')}>
-          Refresh
-        </button>
-        <button className="btn" onClick={() => openLink(pr.url)}>
-          Open on {hostOf(pr.url)}
+        <Act icon={RefreshCw} name="Refresh" onClick={() => void tota.attempt(() => api.refreshPrs(), 'Status updated')} />
+        <button className="btn" title={`Open on ${hostOf(pr.url)}`} onClick={() => openLink(pr.url)}>
+          <Logo id={isMr(pr.url) ? 'gitlab' : 'github'} name={hostOf(pr.url)} size={17} />
           <ExternalLink size={13} />
         </button>
       </span>
@@ -339,6 +352,7 @@ function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: str
   const [open, setOpen] = useState(false);
   const failed = tools.filter((t) => t.ok === false).length;
   const pictures = tools.filter(isPicture);
+  const kinds = [...tools.reduce((all, t) => all.set(t.tool ?? '', (all.get(t.tool ?? '') ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 4);
   const shown = open || tools.length <= 3 ? tools : live ? tools.slice(-2) : [];
   return (
     <div className="tools">
@@ -346,7 +360,10 @@ function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: str
         <button className="tools-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           <ChevronRight size={13} className={`chev ${open ? 'open' : ''}`} />
           {plural(tools.length, 'step')}
-          {failed > 0 && <span className="minus">{failed} failed</span>}
+          <Bits>
+            {kinds.map(([tool, n]) => <Bit key={tool} icon={TOOL_ICONS[tool] ?? Plug} name={`${VERBS[tool] ?? tool} ${n} times`}>{n}</Bit>)}
+            {failed > 0 && <Bit icon={CircleX} tone="coral" name={`${failed} failed`}>{failed}</Bit>}
+          </Bits>
         </button>
       )}
       {shown.map((t) => (
@@ -369,14 +386,18 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
   const [open, setOpen] = useState(false);
   const long = t.text.includes('\n') || t.text.length > 90;
   const canOpen = !!t.output || long;
+  const verb = (t.ok === undefined ? DOING : VERBS)[t.tool ?? ''] ?? t.tool;
+  const says = t.text.split('\n')[0];
+  const Icon = TOOL_ICONS[t.tool ?? ''] ?? Plug;
   return (
     <div className="tool">
       <button className="tool-line" disabled={!canOpen} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`tool-dot ${t.ok === undefined ? 'live' : t.ok ? 'ok' : 'bad'}`}>
-          {t.ok === undefined ? <span className="pulse" /> : t.ok ? <Check size={11} /> : <X size={11} />}
+        <span className={`tool-dot ${t.ok === undefined ? 'live' : t.ok ? 'ok' : 'bad'} did-${t.tool}`} title={t.ok === false ? `${verb}, failed` : verb}>
+          {t.ok === undefined ? <span className="pulse" /> : t.ok ? <Icon size={12} aria-hidden /> : <X size={12} aria-hidden />}
         </span>
-        <span className={t.ok === undefined ? 'shimmer' : undefined}>{(t.ok === undefined ? DOING : VERBS)[t.tool ?? ''] ?? t.tool}</span>
-        <span className="tool-arg">{t.text.split('\n')[0]}</span>
+        {/* The icon and what it was done to say it all. The word is for a screen reader. */}
+        <span className={t.ok === undefined ? 'shimmer' : says ? 'sr' : undefined}>{verb}{t.ok === false && says && ', failed'}</span>
+        <span className="tool-arg">{says}</span>
       </button>
       <Reveal open={open}>
         <pre className="tool-out">
@@ -470,18 +491,18 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
         <div className="evidence">
           {ev?.summary && (
             <div>
-              <h3>What changed</h3>
+              <Point icon={Sparkles} tone="blue">What changed</Point>
               <p>{ev.summary}</p>
             </div>
           )}
           {ev?.verification && (
             <div>
-              <h3>How it was checked, according to the agent</h3>
+              <Point icon={ClipboardCheck} tone="violet">Checked, says the agent</Point>
               <p>{ev.verification}</p>
             </div>
           )}
           <div>
-            <h3>Checks Tota saw run</h3>
+            <Point icon={ShieldCheck} tone="sage">Checks Tota saw run</Point>
             {checks.length === 0 ? (
               <p>None. No test, lint or build command ran.</p>
             ) : (
@@ -497,7 +518,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
           </div>
           {pictures.length > 0 && (
             <div className="wide">
-              <h3>What it looks like</h3>
+              <Point icon={Image} tone="blue">What it looks like</Point>
               <div className="shots">
                 {pictures.map((m) => (
                   <Shot key={m.id} run={run.id} m={m} />
@@ -505,8 +526,8 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
               </div>
             </div>
           )}
-          {!!ev?.assumptions?.length && <List title="Assumptions" items={ev.assumptions} />}
-          {!!ev?.untested?.length && <List title="Not tested" items={ev.untested} />}
+          {!!ev?.assumptions?.length && <List icon={Lightbulb} title="Assumptions" items={ev.assumptions} />}
+          {!!ev?.untested?.length && <List icon={FlaskConicalOff} tone="amber" title="Not tested" items={ev.untested} />}
         </div>
       )}
 
@@ -540,9 +561,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
             />
           ) : (
             <>
-              <span className="dim">
-                {settled ? 'Nothing new since your last decision.' : `Based on ${run.baseBranch || 'your last commit'}`}
-              </span>
+              {settled ? <Bit icon={CircleCheck} tone="sage" name="Nothing new since your last decision">Up to date</Bit> : <Bit icon={GitBranch} name="Based on">{run.baseBranch || 'your last commit'}</Bit>}
               <span className="btns">
                 <button
                   className="btn"
@@ -550,6 +569,7 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
                   title="Copy these changes into your working tree, uncommitted"
                   onClick={() => void act('apply', () => api.apply(run.id, changes.tree), 'Applied to your working tree')}
                 >
+                  <FileDown size={14} className="ink-sage" />
                   {busy === 'apply' ? 'Applying…' : 'Apply to my files'}
                 </button>
                 <button className="btn primary" disabled={!!busy || published} onClick={() => void openForm()}>
@@ -565,10 +585,17 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
   );
 }
 
-function List({ title, items }: { title: string; items: string[] }) {
+const Point = ({ icon: Icon, tone = '', children }: { icon: LucideIcon; tone?: Tone; children: React.ReactNode }) => (
+  <h3 className="point">
+    <Icon size={14} className={`ink-${tone || 'plain'}`} aria-hidden />
+    {children}
+  </h3>
+);
+
+function List({ icon, tone, title, items }: { icon: LucideIcon; tone?: Tone; title: string; items: string[] }) {
   return (
     <div>
-      <h3>{title}</h3>
+      <Point icon={icon} tone={tone}>{title}</Point>
       <ul>
         {items.map((i) => (
           <li key={i}>{i}</li>

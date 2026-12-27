@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ExternalLink, GitPullRequest, RefreshCw, SearchCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, RefreshCw, SearchCheck, User } from 'lucide-react';
 import type { FileChange, Finding, Proposal, PrView, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { canComment, useComments, type Draft } from '../lib/comments';
 import { baseName, isActive, plural } from '../lib/format';
-import { fileLink, findFile, hostOf, isPr, reviewOf } from '../lib/pr';
+import { fileLink, findFile, hostOf, isMr, isPr, reviewOf } from '../lib/pr';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { parseDiff, type Focus, type Note, type Row } from './Diff';
+import Logo from './Logo';
+import { Act, Bit, Bits } from './marks';
 import LineComment, { ReviewBar } from './LineComment';
 import { asComment, FindingNote } from './Report';
 import { Empty, Md, openLink, Reveal } from './ui';
@@ -137,10 +139,7 @@ export function PrChanges({ from, tota, workspace, run, label, focus, onAsk }: {
         <span>
           {plural(pr.files.length, 'file')} <span className="plus">+{sum('additions')}</span> <span className="minus">−{sum('deletions')}</span>
         </span>
-        <button className="btn small" disabled={loading} onClick={() => void load()}>
-          <RefreshCw size={12} className={loading ? 'spin' : ''} />
-          Refresh
-        </button>
+        <Act icon={RefreshCw} spin={loading} name="Refresh" disabled={loading} onClick={() => void load()} />
       </div>
       {pr.files.length > 3 && <FileList files={pr.files} notes={notes} onGo={go} />}
       {elsewhere.length > 0 && (
@@ -235,7 +234,8 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
     await tota.attempt(async () => onOpen((await of.start()).id));
     setBusy(false);
   };
-  const state = pr && (pr.state === 'MERGED' ? ['Merged', 'violet'] : pr.state === 'CLOSED' ? ['Closed', 'coral'] : pr.isDraft ? ['Draft', ''] : ['Open', 'sage']);
+  const state = pr && (pr.state === 'MERGED' ? (['Merged', 'violet', GitMerge] as const) : pr.state === 'CLOSED' ? (['Closed', 'coral', GitPullRequestClosed] as const) : pr.isDraft ? (['Draft', '', GitPullRequestDraft] as const) : (['Open', 'sage', GitPullRequest] as const));
+  const StateIcon = state ? state[2] : GitPullRequest;
   return (
     <section className="run-view">
       <header className="run-head">
@@ -244,8 +244,12 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
         </button>
         <div className="run-head-text">
           <h1>{pr?.title ?? of.title}</h1>
-          <p>
-            {[of.label, pr?.author, baseName(of.workspace)].filter(Boolean).join(' · ')}
+          <div className="run-meta">
+            <Bits>
+              <Bit name="Number">{of.label}</Bit>
+              {pr?.author && <Bit icon={User} name="Author">{pr.author}</Bit>}
+              <Bit icon={Folder} name="Project">{baseName(of.workspace)}</Bit>
+            </Bits>
             {pr && (
               <span className="pr-way">
                 <span className="mono">{pr.branch}</span>
@@ -253,20 +257,21 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
                 <span className="mono">{pr.base}</span>
               </span>
             )}
-          </p>
+          </div>
         </div>
         {state && (
-          <span className={`tag ${state[1]}`}>
-            <GitPullRequest size={12} />
+          <span className={`tag mark ${state[1]}`}>
+            <StateIcon size={14} />
             <span>{state[0]}</span>
           </span>
         )}
-        <button className="btn" onClick={() => openLink(of.url)}>
-          {hostOf(of.url)}
+        <button className="btn" title={`Open on ${hostOf(of.url)}`} aria-label={`Open on ${hostOf(of.url)}`} onClick={() => openLink(of.url)}>
+          <Logo id={isMr(of.url) ? 'gitlab' : 'github'} name={hostOf(of.url)} size={17} />
           <ExternalLink size={13} />
         </button>
         {run ? (
           <button className="btn" onClick={() => onOpen(run.id)}>
+            <SearchCheck size={14} className="ink-sage" />
             {run.report ? 'Open review' : 'Open task'}
           </button>
         ) : (

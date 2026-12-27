@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarDays, ChevronRight, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  CalendarDays, ChevronRight, CircleCheck, CircleDashed, Eye, Inbox, KeyRound, LogIn, Pencil, Plug, Plus, RefreshCw, ShieldQuestion, Trash2, TriangleAlert, Wrench,
+} from 'lucide-react';
 import type { Integration } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -7,6 +9,7 @@ import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
 import { CalendarSource, GithubSource, GitlabSource, JiraSource, LinearSource, SentrySource, SlackSource } from './InboxSources';
 import Logo from './Logo';
+import { Act, Bit, Bits, Head, Hint } from './marks';
 import { Menu, openLink, Reveal, still, Toggle } from './ui';
 
 export type InboxSource = 'slack' | 'linear' | 'jira' | 'github' | 'gitlab' | 'sentry' | 'calendar';
@@ -66,7 +69,10 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
 
       {all.length > 0 && (
         <>
-          <h2>Tools for your tasks</h2>
+          <Head icon={Wrench} tone="blue">
+            Tools for your tasks
+            <Hint about="tools for your tasks">Tasks can look things up freely. Anything that makes a change asks you first, and Review and Ask tasks can’t make changes at all. Your sign-ins stay in Tota: the agent sees results, never tokens.</Hint>
+          </Head>
           <div className="panel">
             {all.map((s) =>
               draft?.edit?.id === s.id ? (
@@ -76,15 +82,12 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
               ),
             )}
           </div>
-          <p className="foot-note">
-            Tasks can look things up freely. Anything that makes a change asks you first, and Review and Ask tasks can’t make changes at all. Your sign-ins stay in Tota: the agent sees results, never tokens.
-          </p>
         </>
       )}
 
       {left.length > 0 && (
         <>
-          <h2>{all.length ? 'Add more' : 'Pick one to start'}</h2>
+          <Head icon={Plus} tone="sage">{all.length ? 'Add more' : 'Pick one to start'}</Head>
           <div className="catalog">
             {left.map((p) => (
               <button key={p.id} className="catalog-item" onClick={() => add(p)}>
@@ -100,8 +103,10 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
         </>
       )}
 
-      <h2>Your day, inbox and routines</h2>
-      <p className="dim">These fill your Today screen and inbox, and start routines. Slack’s connection also gives tasks its tools. The others are set up separately from the tools above.</p>
+      <Head icon={Inbox} tone="amber">
+        Your day, inbox and routines
+        <Hint about="these connections">These fill your Today screen and inbox, and start routines. Slack’s connection also gives tasks its tools. The others are set up separately from the tools above.</Hint>
+      </Head>
       <div className="panel">
         {(['github', 'gitlab', 'linear', 'jira', 'sentry', 'slack', 'calendar'] as const).map((id) => {
           const feed = id === 'calendar' ? { configured: tota.secrets.calendar, error: null } : tota.inbox?.[id];
@@ -112,9 +117,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
                 <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
                 {id === 'calendar' ? <span className="logo calendar"><CalendarDays size={14} /></span> : <Logo id={id} name={id} size={24} />}
                 <span className="setting-title">{{ slack: 'Slack', linear: 'Linear', jira: 'Jira', github: 'GitHub', gitlab: 'GitLab', sentry: 'Sentry', calendar: 'Calendar' }[id]}</span>
-                <span className={feed?.error ? 'minus' : feed?.configured ? 'plus' : 'dim'}>
-                  {feed?.error ? 'Problem' : feed?.configured ? 'Connected' : tota.inboxLoading ? 'Checking…' : 'Not connected'}
-                </span>
+                {feed?.error ? <Bit icon={TriangleAlert} tone="coral" name="Problem">Problem</Bit> : feed?.configured ? <Bit icon={CircleCheck} tone="sage" name="Connected" /> : tota.inboxLoading ? <Bit icon={CircleDashed} name="Checking…" /> : <Bit icon={Plug} tone="blue" name="Not connected">Connect</Bit>}
               </button>
               <Reveal open={open}>
                 <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : id === 'calendar' ? <CalendarSource tota={tota} /> : id === 'sentry' ? <SentrySource tota={tota} /> : id === 'gitlab' ? <GitlabSource tota={tota} /> : id === 'jira' ? <JiraSource tota={tota} /> : id === 'slack' ? <SlackSource tota={tota} /> : <LinearSource tota={tota} />}</div>
@@ -154,7 +157,12 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
           <div className="setting-title">{name}</div>
           {s.enabled && s.status === 'connected' && !signing ? (
             <button className="setting-help link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-              {status} <ChevronRight size={11} className={`chev ${open ? 'open' : ''}`} />
+              <Bits>
+                <Bit icon={Wrench} name={status}>{plural(s.tools.length, 'tool')}</Bit>
+                {reads > 0 && <Bit icon={Eye} tone="sage" name={`${reads} read-only`}>{reads}</Bit>}
+                {s.tools.length > reads && <Bit icon={ShieldQuestion} tone="amber" name={`${s.tools.length - reads} ask first`}>{s.tools.length - reads}</Bit>}
+              </Bits>
+              <ChevronRight size={11} className={`chev ${open ? 'open' : ''}`} />
             </button>
           ) : (
             <div className={`setting-help ${bad ? 'minus' : ''}`}>{status}</div>
@@ -168,13 +176,12 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
           <>
             {s.enabled && s.status === 'signin' && (
               <button className="btn primary" onClick={usesSignIn ? onSignIn : onEdit}>
+                {usesSignIn ? <LogIn size={14} /> : <KeyRound size={14} />}
                 {usesSignIn ? 'Sign in' : 'Change token'}
               </button>
             )}
             {s.enabled && (s.status === 'error' || s.status === 'off') && (
-              <button className="btn" onClick={connect}>
-                Try again
-              </button>
+              <Act icon={RefreshCw} name="Try again" onClick={connect} />
             )}
             <Toggle
               on={s.enabled}
@@ -205,7 +212,7 @@ function Row({ server: s, tota, signing, onSignIn, onEdit }: { server: Integrati
             <li key={t.name} title={t.description}>
               <code>{t.name}</code>
               <span>{t.description.split('\n')[0]}</span>
-              {!t.readOnly && <span className="tag amber">Asks first</span>}
+              {!t.readOnly && <Bit icon={ShieldQuestion} tone="amber" name="Asks first" />}
             </li>
           ))}
         </ul>

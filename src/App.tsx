@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Check, Folder, FolderOpen, FolderPlus, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { Activity, AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou } from './lib/format';
 import { useTota } from './lib/useTota';
 import ActivityView from './components/ActivityView';
 import Composer, { useDrafts } from './components/Composer';
+import { hueOf } from './components/marks';
 import IntegrationsView, { type InboxSource } from './components/IntegrationsView';
 import ProjectView, { type ProjectTab } from './components/ProjectView';
 import PullRequest, { type PrPageOf } from './components/PullRequest';
@@ -152,7 +153,7 @@ export default function App() {
             return (
               <div key={p} className="project">
                 <button className="side-run" aria-current={current === p ? 'page' : undefined} title={p} onClick={() => void openProject(p)}>
-                  <Folder size={14} />
+                  <Folder size={14} className={`ink-${hueOf(p)}`} />
                   <span>{baseName(p)}</span>
                   {waiting > 0 ? <span key={waiting} className="nav-count">{waiting}</span> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
                 </button>
@@ -181,6 +182,7 @@ export default function App() {
             <div className="side-label">
               In progress
               <button className="stop-all" title="Stop every running task and pause routines until you resume" onClick={() => void tota.setPaused(true)}>
+                <CircleStop size={13} />
                 Stop all
               </button>
             </div>

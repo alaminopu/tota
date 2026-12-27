@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ChevronRight, CircleAlert, CircleDot, FileCode2, Info, MessageSquarePlus, MessageSquareText, TriangleAlert, Wrench } from 'lucide-react';
+import { Bug, CheckCircle2, ChevronRight, CircleAlert, CircleDot, FileCode2, Info, MessageSquarePlus, MessageSquareText, Play, Route, TriangleAlert, Wrench } from 'lucide-react';
 import type { Finding, Report } from '../lib/types';
-import { plural } from '../lib/format';
+import { Bit, Bits, Head, type Tone } from './marks';
 import { Md, Reveal } from './ui';
 
 const VERDICTS = {
@@ -10,9 +10,9 @@ const VERDICTS = {
   changes: { text: 'Needs changes', tone: 'coral', icon: CircleAlert },
 };
 const SEVERITY = {
-  critical: { name: 'Critical', tone: 'coral', icon: CircleAlert },
-  warning: { name: 'Warning', tone: 'amber', icon: TriangleAlert },
-  nit: { name: 'Small', tone: '', icon: Info },
+  critical: { name: 'Critical', tone: 'coral' as Tone, icon: CircleAlert },
+  warning: { name: 'Warning', tone: 'amber' as Tone, icon: TriangleAlert },
+  nit: { name: 'Small', tone: '' as Tone, icon: Info },
 };
 const ORDER = ['critical', 'warning', 'nit'] as const;
 const sorted = (list: Finding[]) => [...list].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
@@ -21,14 +21,17 @@ const place = (f: Finding) => (f.file ? `${f.file}${f.line ? `:${f.line}` : ''}`
 function Verdict({ report }: { report: Report }) {
   const v = VERDICTS[report.verdict] ?? VERDICTS.comment;
   const n = (s: Finding['severity']) => report.findings.filter((f) => f.severity === s).length;
-  const counts = ORDER.filter(n).map((s) => `${n(s)} ${SEVERITY[s].name.toLowerCase()}`).join(', ');
   return (
     <div className="verdict">
       <span className={`tag ${v.tone}`}>
         <v.icon size={13} />
         <span>{v.text}</span>
       </span>
-      <span className="dim">{counts || 'Nothing found'}</span>
+      <Bits>
+        {ORDER.filter(n).map((s) => (
+          <Bit key={s} icon={SEVERITY[s].icon} tone={SEVERITY[s].tone} name={`${SEVERITY[s].name}: ${n(s)}`}>{n(s)}</Bit>
+        ))}
+      </Bits>
     </div>
   );
 }
@@ -69,7 +72,7 @@ export default function ReportView({ report, onGo, pictures }: { report: Report;
       </div>
       {findings.length > 0 && (
         <section>
-          <h2>{plural(findings.length, 'finding')}</h2>
+          <Head icon={Bug} tone="coral" count={findings.length}>Findings</Head>
           <div className="panel">
             {findings.map((f, i) => (
               <FindingRow key={i} f={f} open={f.severity === 'critical' || i === 0} onGo={onGo} />
@@ -79,14 +82,14 @@ export default function ReportView({ report, onGo, pictures }: { report: Report;
       )}
       {(report.tried || pictures) && (
         <section>
-          <h2>Trying it out</h2>
+          <Head icon={Play} tone="blue">Trying it out</Head>
           <Md text={report.tried ?? ''} />
           {pictures && <div className="shots">{pictures}</div>}
         </section>
       )}
       {report.walkthrough.length > 0 && (
         <section>
-          <h2>What this change does</h2>
+          <Head icon={Route} tone="sage">What this change does</Head>
           <ol className="walk">
             {report.walkthrough.map((s, i) => (
               <li key={i}>

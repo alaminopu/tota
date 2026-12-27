@@ -2,11 +2,11 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck } from 'lucide-react';
-import type { Mode, Run } from '../lib/types';
-import { statusText, statusTone } from '../lib/format';
+import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck, type LucideIcon } from 'lucide-react';
+import type { Mode } from '../lib/types';
 import { looksLikeShell } from '../lib/highlight';
 import { Code } from './Code';
+import { Hint, type Tone } from './marks';
 
 export const openLink = (url: string) => void openUrl(url).catch(() => {});
 
@@ -61,14 +61,7 @@ export function ModeIcon({ mode, bare }: { mode: Mode; bare?: boolean }) {
   );
 }
 
-export function StatusTag({ run }: { run: Run }) {
-  return (
-    <span className={`tag ${statusTone(run)}`}>
-      {(run.status === 'running' || run.status === 'queued') && <span className="spinner" />}
-      <span key={statusText(run)}>{statusText(run)}</span>
-    </span>
-  );
-}
+export { StatusTag } from './marks';
 
 export function Toggle({
   on,
@@ -94,22 +87,38 @@ export function Toggle({
   );
 }
 
+export const Tile = ({ icon: Icon, tone = '' }: { icon: LucideIcon; tone?: Tone }) => (
+  <span className={`tile tone-${tone || 'plain'}`} aria-hidden>
+    <Icon size={15} />
+  </span>
+);
+
 export function Setting({
   icon,
+  tone = '',
   title,
   help,
+  more,
   children,
 }: {
-  icon?: React.ReactNode;
+  /** An icon gets a tile in `tone`. Anything else is shown as it is. */
+  icon?: LucideIcon | React.ReactElement;
+  tone?: Tone;
   title: string;
+  /** Always shown, so a few words at most. */
   help?: React.ReactNode;
+  /** The whole story, behind a question mark. */
+  more?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <div className="setting">
-      {icon}
+      {React.isValidElement(icon) ? icon : icon ? <Tile icon={icon as LucideIcon} tone={tone} /> : null}
       <div className="setting-text">
-        <div className="setting-title">{title}</div>
+        <div className="setting-title">
+          {title}
+          {more && <Hint about={title}>{more}</Hint>}
+        </div>
         {help && <div className="setting-help">{help}</div>}
       </div>
       <div className="setting-control">{children}</div>

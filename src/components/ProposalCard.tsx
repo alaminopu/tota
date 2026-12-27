@@ -1,11 +1,12 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { ExternalLink, Send } from 'lucide-react';
+import { CircleCheck, ExternalLink, Hourglass, Pencil, Send, X } from 'lucide-react';
 import type { Proposal, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { PROPOSALS } from '../lib/desk';
 import { plural } from '../lib/format';
 import Logo from './Logo';
+import { Act, Bit } from './marks';
 import { openLink } from './ui';
 
 const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', jira_issue: 'jira', jira_comment: 'jira', github_issue: 'github', gitlab_issue: 'gitlab', sentry_comment: 'sentry', pr_review: 'github' };
@@ -35,14 +36,12 @@ export default function ProposalCard({ run, proposal: p, tota, children, comment
       <div className="line boxed">
         <span className="line-left">
           <Logo id={serviceOf(p, run)} name={serviceOf(p, run)} size={20} />
+          <CircleCheck size={15} className="ink-sage" />
           <strong>{names.sent}</strong>
           <span className="dim">{p.target}</span>
         </span>
         {p.url && (
-          <button className="btn" onClick={() => openLink(p.url)}>
-            Open
-            <ExternalLink size={13} />
-          </button>
+          <Act icon={ExternalLink} name="Open" onClick={() => openLink(p.url)} />
         )}
       </div>
     );
@@ -60,7 +59,7 @@ export default function ProposalCard({ run, proposal: p, tota, children, comment
         <div className="gate-title">
           {names.name} {p.target}
         </div>
-        <div className="gate-sub">Not sent yet</div>
+        <span className="gate-sub"><Bit icon={Hourglass} tone="amber" name="Not sent yet" /></span>
       </div>
       <div className="gate-body">
         {children}
@@ -73,14 +72,8 @@ export default function ProposalCard({ run, proposal: p, tota, children, comment
         {comments > 0 && <div className="dim">Your {plural(comments, 'comment')} on the code {comments === 1 ? 'goes' : 'go'} with it.</div>}
         {p.error && <div className="minus">{p.error}</div>}
         <div className="gate-actions">
-          <button className="btn" disabled={busy} onClick={() => void act(() => api.dismissProposal(run.id, p.id))}>
-            Dismiss
-          </button>
-          {!editing && (
-            <button className="btn" onClick={() => setEditing(true)}>
-              Edit text
-            </button>
-          )}
+          <Act icon={X} tone="coral" name="Dismiss" disabled={busy} onClick={() => void act(() => api.dismissProposal(run.id, p.id))} />
+          {!editing && <Act icon={Pencil} name="Edit the text" onClick={() => setEditing(true)} />}
           <button className="btn primary" disabled={busy || (!body.trim() && !onPost) || (issue && !title.trim())} onClick={() => void (onPost ? act(() => onPost(body)) : act(() => api.sendProposal(run.id, p.id, title, body), names.sent))}>
             <Send size={13} />
             {busy ? 'Sending…' : names.send}

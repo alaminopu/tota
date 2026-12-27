@@ -1,21 +1,28 @@
 import React from 'react';
+import { Coins, GitPullRequest, History, ListChecks } from 'lucide-react';
 import type { Day, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { clock } from '../lib/desk';
 import { ACTIONS, money, plural } from '../lib/format';
+import { ActionIcon, Bit, Bits, Head } from './marks';
 import { RunRow } from './Today';
 import { Empty } from './ui';
 
 /** The day's tasks as they are now. One that was deleted since is gone here too. */
 const runsOf = (day: Day, all: Run[]) => day.runs.flatMap((r) => all.find((x) => x.id === r.id) ?? []);
 
-export function pastBrief(day: Day | null, all: Run[]) {
-  if (!day) return '\u00a0';
-  const runs = runsOf(day, all);
+export function PastBrief({ day, all }: { day: Day | null; all: Run[] }) {
+  if (!day) return <>{'\u00a0'}</>;
+  const runs = runsOf(day, all).length;
   const prs = day.moments.filter((m) => m.action === 'open_pr').length;
-  const parts = [runs.length > 0 && plural(runs.length, 'task'), prs > 0 && `${plural(prs, 'pull request')} opened`, day.spentUsd > 0 && `${money(day.spentUsd)} spent`].filter(Boolean);
-  if (parts.length > 0) return `${parts.join(', ')}.`;
-  return day.moments.length > 0 ? 'What happened that day.' : 'Nothing was worked on.';
+  if (!runs && !prs && !(day.spentUsd > 0)) return <>{day.moments.length > 0 ? 'What happened that day.' : 'Nothing was worked on.'}</>;
+  return (
+    <Bits>
+      {runs > 0 && <Bit icon={ListChecks} tone="blue" name="Tasks">{plural(runs, 'task')}</Bit>}
+      {prs > 0 && <Bit icon={GitPullRequest} tone="sage" name="Opened">{plural(prs, 'pull request')}</Bit>}
+      {day.spentUsd > 0 && <Bit icon={Coins} tone="amber" name="Spent">{money(day.spentUsd)}</Bit>}
+    </Bits>
+  );
 }
 
 /** What a day looked like: its tasks, and the decisions and messages in the order they happened. */
@@ -27,7 +34,7 @@ export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: 
     <>
       {runs.length > 0 && (
         <div className="group">
-          <h2>Tasks</h2>
+          <Head icon={ListChecks} tone="blue" count={runs.length}>Tasks</Head>
           {runs.map((r) => (
             <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo />
           ))}
@@ -35,11 +42,12 @@ export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: 
       )}
       {day.moments.length > 0 && (
         <div className="group">
-          <h2>What happened</h2>
+          <Head icon={History} tone="violet">What happened</Head>
           <ol className="moments">
             {day.moments.map((m, i) => (
               <li key={i}>
                 <span className="moment-time">{clock(m.at)}</span>
+                <ActionIcon action={m.action} />
                 <span className="moment-text">
                   <strong>{ACTIONS[m.action] ?? m.action}</strong>{' '}
                   {m.runId && runs.some((r) => r.id === m.runId) ? (

@@ -92,12 +92,34 @@ export function aroundNow(events: CalEvent[], now: number) {
 
 const count = (n: number, one: string, many = `${one}s`) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
+export type BriefKind = 'review' | 'reply' | 'change' | 'ask' | 'working' | 'todo' | 'meeting';
+export type BriefPart = { kind: BriefKind; n: number; name: string };
+
+const tally = (needs: Run[]) => ({
+  reviews: needs.filter((r) => r.report && readyProposals(r).length).length,
+  replies: needs.filter((r) => readyProposals(r).some((p) => p.kind === 'slack_reply')).length,
+  changes: needs.filter((r) => r.status === 'review').length,
+  asks: needs.filter((r) => r.status === 'waiting').length,
+});
+
+/** The same as `brief`, as numbers to show with an icon each. */
+export function glance(needs: Run[], working: number, todo: number, meetings: number): BriefPart[] {
+  const { reviews, replies, changes, asks } = tally(needs);
+  const all: BriefPart[] = [
+    { kind: 'ask', n: asks, name: `${count(asks, 'task')} waiting for an answer` },
+    { kind: 'review', n: reviews, name: `${count(reviews, 'review')} ready to post` },
+    { kind: 'reply', n: replies, name: `${count(replies, 'reply', 'replies')} ready to send` },
+    { kind: 'change', n: changes, name: `${count(changes, 'change')} ready to look at` },
+    { kind: 'working', n: working, name: `${count(working, 'task')} in progress` },
+    { kind: 'todo', n: todo, name: `${count(todo, 'thing')} to do` },
+    { kind: 'meeting', n: meetings, name: `${count(meetings, 'meeting')} left today` },
+  ];
+  return all.filter((p) => p.n > 0);
+}
+
 /** The morning in one sentence. */
 export function brief(needs: Run[], working: number, todo: number, meetings: number) {
-  const reviews = needs.filter((r) => r.report && readyProposals(r).length).length;
-  const replies = needs.filter((r) => readyProposals(r).some((p) => p.kind === 'slack_reply')).length;
-  const changes = needs.filter((r) => r.status === 'review').length;
-  const asks = needs.filter((r) => r.status === 'waiting').length;
+  const { reviews, replies, changes, asks } = tally(needs);
   const ready = [
     reviews && count(reviews, 'review'),
     replies && count(replies, 'reply', 'replies'),
@@ -121,29 +143,29 @@ export const LEVELS: { value: Level; label: string }[] = [
 /** What each level means, said for the exact kind of work. */
 export const LEVEL_NOTES: Record<keyof WorkLevels, Record<Level, string>> = {
   reviews: {
-    off: 'You start reviews yourself.',
-    prepare: 'Reviews each pull request that waits for you. You read it and post it.',
-    do: 'Reviews each pull request and posts the review as a comment. It never approves for you.',
+    off: 'You start them yourself.',
+    prepare: 'Writes the review. You post it.',
+    do: 'Posts the review as a comment. Never approves for you.',
   },
   mentions: {
-    off: 'You start on messages yourself.',
-    prepare: 'Looks into the message and writes a reply. You send it.',
-    do: 'Looks into the message and replies in the thread as the Tota bot.',
+    off: 'You start them yourself.',
+    prepare: 'Writes a reply. You send it.',
+    do: 'Replies in the thread as the Tota bot.',
   },
   ownPrs: {
-    off: 'You look into failed checks and review comments yourself.',
-    prepare: 'Explains why checks fail, and makes the changes reviewers ask for. You push them.',
-    do: 'Fixes failed checks and what reviewers ask for, and pushes to your pull request. It never merges it.',
+    off: 'You start them yourself.',
+    prepare: 'Prepares fixes for failed checks and review comments. You push them.',
+    do: 'Fixes and pushes. Never merges.',
   },
   errors: {
-    off: 'You start on errors yourself.',
-    prepare: 'Finds the cause of each error and writes a plan. Nothing changes until you approve it.',
-    do: 'Fixes the cause and opens a pull request. It asks before each command, and never merges.',
+    off: 'You start them yourself.',
+    prepare: 'Finds the cause and writes a plan. You approve it.',
+    do: 'Opens a pull request with the fix. Asks before each command, never merges.',
   },
   issues: {
-    off: 'You start issues yourself.',
-    prepare: 'Reads the code and writes a plan. Nothing changes until you approve it.',
-    do: 'Does the whole issue and opens a pull request.',
+    off: 'You start them yourself.',
+    prepare: 'Writes a plan. You approve it.',
+    do: 'Does the issue and opens a pull request.',
   },
 };
 

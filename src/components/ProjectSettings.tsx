@@ -1,15 +1,21 @@
 import React, { useState } from 'react';
-import { Cpu, Search } from 'lucide-react';
+import {
+  BookOpen, CircleHelp, Code2, Cpu, FlaskConical, Folder, FolderMinus, GitMerge, Globe, Lightbulb, Package, PenLine, Play, Plus, PowerOff, ScrollText, Search, Sparkles, Terminal, Trash2, Workflow, Zap, type LucideIcon,
+} from 'lucide-react';
 import type { Access, HowTo, ProjectConfig, Workspace } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVELS } from '../lib/desk';
 import { isActive, timeAgo } from '../lib/format';
 import { retie, shortKey, tied, type Tie } from '../lib/projects';
-import { Levels, ROWS } from './Automation';
+import { LEVEL_MARKS, Levels, ROWS } from './Automation';
 import { ACCESS } from './Composer';
+import Logo from './Logo';
+import { Act, Bits, Head, Hint, type Tone } from './marks';
 import Picker from './Picker';
-import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
+import { radio, radioKeys, SavedInput, Setting, Tile, Toggle, useMarker } from './ui';
+
+const TIED: Record<Tie, string> = { team: 'linear', jira: 'jira', sentry: 'sentry', channel: 'slack' };
 
 /** What is true for this project only. Anything not chosen here follows the general settings. */
 export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemove }: { tota: Tota; ws: Workspace; onOpen: (run: string) => void; onAutomation: () => void; onRemove: () => void }) {
@@ -24,8 +30,8 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
   const models = tota.pi?.models ?? [];
   const single = c.recentWorkspaces.length < 2;
 
-  const tie = (kind: Tie, title: string, placeholder: string, help: string) => (
-    <Setting title={title} help={help}>
+  const tie = (kind: Tie, title: string, placeholder: string, more: string) => (
+    <Setting icon={<Logo id={TIED[kind]} name={title} size={30} />} title={title} more={more}>
       <SavedInput
         className="mono"
         aria-label={title}
@@ -49,9 +55,10 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
 
   return (
     <div className="settings">
-      <h2>What Tota does by itself here</h2>
+      <Head icon={Zap} tone="violet">What Tota does by itself here</Head>
       {!c.desk.on && (
         <div className="notice">
+          <Tile icon={PowerOff} tone="amber" />
           <div>
             <strong>Tota isn’t starting work by itself</strong>
             <div>Your choices here apply once you turn that on.</div>
@@ -62,7 +69,27 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
         </div>
       )}
       <div className="panel">
-        <Setting title="Automation" help={own.levels ? 'Chosen for this project.' : ROWS.map((r) => `${r.short}: ${LEVELS.find((l) => l.value === general[r.kind])!.label}`).join(' · ')}>
+        <Setting
+          icon={Zap}
+          tone="violet"
+          title="Automation"
+          help={
+            own.levels ? undefined : (
+              <Bits>
+                {ROWS.map((r) => {
+                  const level = LEVELS.find((l) => l.value === general[r.kind])!;
+                  const { icon: Level, tone } = LEVEL_MARKS[level.value];
+                  return (
+                    <span key={r.kind} className="bit pair" title={`${r.short}: ${level.label}`} role="img" aria-label={`${r.short}: ${level.label}`}>
+                      <r.icon size={13} className={`ink-${r.tone}`} />
+                      <Level size={12} className={`ink-${tone || 'plain'}`} />
+                    </span>
+                  );
+                })}
+              </Bits>
+            )
+          }
+        >
           <div className="segmented" role="radiogroup" aria-label="Automation" ref={which} onKeyDown={radioKeys}>
             <button {...radio(!own.levels)} onClick={() => void set({ levels: null }).then(recheck)}>
               As everywhere
@@ -75,24 +102,27 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
         {own.levels && <Levels desk={{ ...general, ...own.levels }} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
         {tota.boot?.platform === 'macos' && (
           <Setting
+            icon={Play}
+            tone="blue"
             title="Run the code when reviewing"
-            help={
+            help={c.sandbox ? 'Tries the change and adds pictures' : 'Needs the sandbox. Turn it on in Settings, Limits.'}
+            more={
               c.sandbox
                 ? 'Reviews install and start the pull request’s code, try the change and add pictures. It runs in a strict sandbox without your files, keys or settings, but it can use the internet. Only for pull requests from this repository, not from forks.'
-                : 'Needs the sandbox. Turn it on in Settings, Safety.'
+                : undefined
             }
           >
             <Toggle on={!!own.runReviews && c.sandbox} disabled={!c.sandbox} label="Run the code when reviewing" onChange={(runReviews) => void set({ runReviews })} />
           </Setting>
         )}
-        <Setting title="Let Autopilot merge" help="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
+        <Setting icon={GitMerge} tone="violet" title="Let Autopilot merge" more="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
           <Toggle on={!!own.autoMerge} label="Let Autopilot merge" onChange={(autoMerge) => void set({ autoMerge })} />
         </Setting>
       </div>
 
       {(tota.secrets.linear || tota.secrets.jira || tota.secrets.sentry || tota.secrets.slack) && (
         <>
-          <h2>Work that belongs here</h2>
+          <Head icon={Workflow} tone="blue">Work that belongs here</Head>
           <div className="panel">
             {tota.secrets.linear && tie('team', 'Linear teams', 'ENG, WEB', single ? 'With one project, every team belongs here. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its team.')}
             {tota.secrets.jira && tie('jira', 'Jira projects', 'SHOP, WEB', single ? 'With one project here, every Jira project belongs to it. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its Jira project.')}
@@ -102,9 +132,9 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
         </>
       )}
 
-      <h2>New tasks</h2>
+      <Head icon={Plus} tone="sage">New tasks</Head>
       <div className="panel">
-        <Setting title="Code tasks start with" help="You can still change it for each task.">
+        <Setting icon={Code2} tone="blue" title="Code tasks start with">
           <Picker
             below
             className="access"
@@ -114,7 +144,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             onChange={(access) => void set({ access })}
           />
         </Setting>
-        <Setting title="Model" help={own.model ? 'Used for new tasks in this project.' : 'Uses the model from Settings, Agent.'}>
+        <Setting icon={Cpu} tone="violet" title="Model">
           <Picker
             below
             label="Model"
@@ -127,20 +157,20 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             onChange={(model) => void set({ model })}
           />
         </Setting>
-        <Setting title="Setup command" help="Your own command for each task’s fresh copy, instead of the install command below. $TOTA_WORKSPACE is your original folder.">
+        <Setting icon={Terminal} tone="amber" title="Setup command" more="Your own command for each task’s fresh copy, instead of the install command below. $TOTA_WORKSPACE is your original folder.">
           <SavedInput className="mono" aria-label="Setup command" placeholder="bun install" value={own.setupCommand} onSave={(setupCommand) => void set({ setupCommand })} />
         </Setting>
       </div>
 
       <Running tota={tota} ws={ws} setup={own.setupCommand} onSetup={(setupCommand) => void set({ setupCommand })} onOpen={onOpen} />
 
-      <h2>Rules for tasks here</h2>
+      <Head icon={ScrollText} tone="sage">Rules for tasks here</Head>
       <Rules tota={tota} workspace={ws.path} />
       <AgentsMd key={ws.path} tota={tota} ws={ws} />
 
-      <h2>This project</h2>
+      <Head icon={Folder} tone="coral">This project</Head>
       <div className="panel">
-        <Setting title="Remove from Tota" help="Takes it off your list and stops automatic work here. The folder and its tasks stay.">
+        <Setting icon={FolderMinus} tone="coral" title="Remove from Tota" help="The folder and its tasks stay" more="Takes it off your list and stops automatic work here.">
           <button className="btn" disabled={tota.runs.some((r) => r.workspace === ws.path && ['queued', 'running', 'waiting'].includes(r.status))} onClick={onRemove}>
             Remove
           </button>
@@ -150,12 +180,12 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
   );
 }
 
-const FIELDS: { key: 'setup' | 'check' | 'run' | 'url' | 'notes'; title: string; help?: string; hint: string }[] = [
-  { key: 'setup', title: 'Install', hint: 'bun install' },
-  { key: 'check', title: 'Check', help: 'Tests or a build, to see that a change works.', hint: 'bun run test' },
-  { key: 'run', title: 'Start the app', help: '$PORT is a free port, so it never clashes with your own copy.', hint: 'bun run dev --port $PORT' },
-  { key: 'url', title: 'Address', help: 'Where the app answers, if it is more than its port.', hint: 'http://localhost:$PORT/admin' },
-  { key: 'notes', title: 'Good to know', hint: 'What a newcomer would trip over' },
+const FIELDS: { key: 'setup' | 'check' | 'run' | 'url' | 'notes'; icon: LucideIcon; tone: Tone; title: string; help?: string; hint: string }[] = [
+  { key: 'setup', icon: Package, tone: 'amber', title: 'Install', hint: 'bun install' },
+  { key: 'check', icon: FlaskConical, tone: 'sage', title: 'Check', help: 'Tests or a build, to see that a change works.', hint: 'bun run test' },
+  { key: 'run', icon: Play, tone: 'blue', title: 'Start the app', help: '$PORT is a free port, so it never clashes with your own copy.', hint: 'bun run dev --port $PORT' },
+  { key: 'url', icon: Globe, tone: 'violet', title: 'Address', help: 'Where the app answers, if it is more than its port.', hint: 'http://localhost:$PORT/admin' },
+  { key: 'notes', icon: Lightbulb, tone: 'amber', title: 'Good to know', hint: 'What a newcomer would trip over' },
 ];
 const NOTHING: HowTo = { setup: '', check: '', run: '', url: '', notes: '', at: 0 };
 /** What tasks know about running this project. */
@@ -169,11 +199,13 @@ function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspa
   const save = (change: Partial<HowTo>) => void tota.attempt(() => api.saveHowto(ws.path, change));
   return (
     <>
-      <h2>How to run it</h2>
+      <Head icon={Play} tone="blue">How to run it</Head>
       <div className="panel how-to">
         <Setting
+          icon={known ? (h.runId ? Sparkles : PenLine) : CircleHelp}
+          tone={known ? 'sage' : 'amber'}
           title={known ? (h.runId ? 'Found out by Tota' : 'Written by you') : 'Not known yet'}
-          help={known ? 'Every task here starts with this, and corrects it when something changed.' : 'Tota can install, check and start the project now in a separate copy, and remember how.'}
+          more={known ? 'Every task here starts with this, and corrects it when something changed.' : 'Tota can install, check and start the project now in a separate copy, and remember how.'}
         >
           <span className="btns">
             {by && !busy && (
@@ -194,12 +226,12 @@ function Running({ tota, ws, setup, onSetup, onOpen }: { tota: Tota; ws: Workspa
           </span>
         </Setting>
         {FIELDS.map((f) => (
-          <Setting key={f.key} title={f.title} help={f.key === 'setup' && boxed && !setup ? 'Runs by itself in each task’s fresh copy.' : f.help}>
+          <Setting key={f.key} icon={f.icon} tone={f.tone} title={f.title} more={f.key === 'setup' && boxed && !setup ? 'Runs by itself in each task’s fresh copy.' : f.help}>
             <SavedInput long={f.key === 'notes'} className={f.key === 'notes' ? '' : 'mono'} aria-label={f.title} placeholder={known ? '' : f.hint} value={h[f.key]} onSave={(text) => save({ [f.key]: text })} />
           </Setting>
         ))}
         {!boxed && h.setup && h.setup !== setup && (
-          <Setting title="Install in every new copy" help={setup ? `Replaces your setup command, ${setup}` : 'Tasks then start with everything installed, instead of doing it themselves.'}>
+          <Setting icon={Package} tone="amber" title="Install in every new copy" help={setup ? `Replaces your setup command, ${setup}` : 'Tasks then start with everything installed, instead of doing it themselves.'}>
             <button className="btn" onClick={() => onSetup(h.setup)}>
               Use as setup command
             </button>
@@ -220,10 +252,8 @@ export function Rules({ tota, workspace = '' }: { tota: Tota; workspace?: string
       {memory
         .filter((m) => (m.workspace || '') === workspace)
         .map((m) => (
-          <Setting key={m.id} title={m.rule}>
-            <button className="btn" onClick={() => void tota.updateConfig((c) => ({ memory: c.memory.filter((x) => x.id !== m.id) }))}>
-              Remove
-            </button>
+          <Setting key={m.id} icon={ScrollText} tone="sage" title={m.rule}>
+            <Act icon={Trash2} tone="coral" name="Remove this rule" onClick={() => void tota.updateConfig((c) => ({ memory: c.memory.filter((x) => x.id !== m.id) }))} />
           </Setting>
         ))}
       <form
@@ -236,6 +266,7 @@ export function Rules({ tota, workspace = '' }: { tota: Tota; workspace?: string
       >
         <input className="field" aria-label="New rule" placeholder="Always add a test with a bug fix" value={rule} onChange={(e) => setRule(e.target.value)} />
         <button className="btn" disabled={!rule.trim()}>
+          <Plus size={14} />
           Add rule
         </button>
       </form>
@@ -248,8 +279,10 @@ function AgentsMd({ tota, ws }: { tota: Tota; ws: Workspace }) {
   const [agents, setAgents] = useState(ws.agentsMd ?? '');
   return (
     <>
-      <h2>AGENTS.md</h2>
-      <p className="dim">Project instructions, stored in the repository. Tasks see them once they are committed.</p>
+      <Head icon={BookOpen} tone="blue">
+        AGENTS.md
+        <Hint about="AGENTS.md">Project instructions, stored in the repository. Tasks see them once they are committed.</Hint>
+      </Head>
       <textarea className="field mono" aria-label="AGENTS.md" rows={12} value={agents} onChange={(e) => setAgents(e.target.value)} />
       <div className="btns end">
         <button

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, ChevronRight, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Compass, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { baseName, isActive, modeName, money, plural, timeAgo } from '../lib/format';
-import { brief, dayKey, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
+import { agoShort, fullTime, isActive, plural } from '../lib/format';
+import { brief, dayKey, glance, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
 import { settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
@@ -12,33 +12,38 @@ import { AutomationCard } from './Automation';
 import DayStrip from './DayStrip';
 import DeskList from './DeskList';
 import GateCard from './GateCard';
-import PastDay, { pastBrief } from './PastDay';
+import Logo from './Logo';
+import { Bit, Bits, Glance, Head, Lines, ProjectBit } from './marks';
+import PastDay, { PastBrief } from './PastDay';
 import type { PrPageOf } from './PullRequest';
 import ProposalCard from './ProposalCard';
 import { ReportSummary } from './Report';
 import Schedule, { useNow } from './Schedule';
-import { Empty, Menu, ModeIcon, Reveal, StatusTag, type MenuItem } from './ui';
+import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from './ui';
 
 const LATER = 'tota-automation-later';
 
 export function RunRow({ run, tota, onOpen, showRepo, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; showRepo?: boolean; open?: boolean }) {
-  const last = [
-    modeName[run.mode],
-    showRepo && baseName(run.workspace),
-    run.source?.label,
-    run.filesChanged > 0 && `${plural(run.filesChanged, 'file')} +${run.additions} −${run.deletions}`,
-    run.costUsd > 0 && money(run.costUsd),
-  ].filter(Boolean);
   return (
     <div className="run-line">
       <button className="run-row" aria-expanded={open} onClick={() => onOpen(run.id)}>
         <ModeIcon mode={run.mode} />
         <span className="run-main">
           <span className="run-title">{run.title}</span>
-          <span className="run-meta">{last.join(' · ')}</span>
+          <Bits className="run-meta">
+            {showRepo && <ProjectBit path={run.workspace} />}
+            {run.source?.label && (
+              <span className="bit" title={`From ${run.source.label}`}>
+                <Logo id={run.source.kind} name={run.source.kind} size={14} />
+                <span>{run.source.label}</span>
+              </span>
+            )}
+            {run.filesChanged > 0 && <Bit icon={FileDiff} name={plural(run.filesChanged, 'changed file')}>{run.filesChanged}</Bit>}
+            <Lines add={run.additions} del={run.deletions} />
+          </Bits>
         </span>
         <StatusTag run={run} />
-        <span className="run-time">{timeAgo(run.updatedAt)}</span>
+        <time className="run-time" title={fullTime(run.updatedAt)}>{agoShort(run.updatedAt)}</time>
         <ChevronRight size={15} className={`run-chev ${open === undefined ? '' : open ? 'fold open' : 'fold'}`} />
       </button>
       {!isActive(run.status) && <Menu label={`More for ${run.title}`} items={putAway(run, tota)} />}
@@ -104,11 +109,11 @@ export default function Today({
       <header className="page-head day-head">
         <div>
           <h1>{day === today ? greeting(new Date(now).getHours()) : fromKey(day).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
-          <p>
-            {day === today
-              ? brief(work.needs, work.working.length, todoCount(work.desk), meetings)
-              : day < today ? pastBrief(data.day, tota.runs) : 'Not here yet.'}
-          </p>
+          <div className="page-sub">
+            {day === today ? (
+              <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), meetings)} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
+            ) : day < today ? <PastBrief day={data.day} all={tota.runs} /> : 'Not here yet.'}
+          </div>
         </div>
         <DayStrip day={day} today={today} runs={tota.runs} onDay={onDay} />
       </header>
@@ -154,9 +159,10 @@ export function Board({
     <>
       {setup && (
         <div className="notice">
+          <Tile icon={KeyRound} tone="blue" />
           <div>
             <strong>{pi.binaryPath ? 'Connect a model provider' : 'Install pi, the coding agent Tota runs'}</strong>
-            <div>{pi.binaryPath ? 'Use Claude or another model with an API key, or sign in with your ChatGPT or Copilot plan.' : 'Settings has the install command.'}</div>
+            <div>{pi.binaryPath ? 'With an API key, or your ChatGPT or Copilot plan.' : 'Settings has the install command.'}</div>
           </div>
           <button className="btn primary" onClick={onSettings}>
             Open settings
@@ -177,9 +183,10 @@ export function Board({
 
       {project && ws?.isGit && ws.hasCommits && !setup && !tota.howto[project] && !runs.some((r) => r.setsUp && isActive(r.status)) && !(tota.config!.setUpProjects && tota.config!.workspaces[project]?.setUpDue) && (
         <div className="notice">
+          <Tile icon={FolderCog} tone="blue" />
           <div>
             <strong>{ws.name} isn’t set up yet</strong>
-            <div>Tota can install, check and start it in a separate copy, and remember how. Tasks then start right away.</div>
+            <div>Let Tota find out how to install, check and run it.</div>
           </div>
           <button className="btn primary" onClick={() => void tota.attempt(() => api.setUpProject(project), `Setting up ${ws.name}`)}>
             {runs.some((r) => r.setsUp) ? 'Try again' : 'Set up'}
@@ -189,7 +196,7 @@ export function Board({
 
       {needs.length > 0 && (
         <div className="group">
-          <h2>Needs you</h2>
+          <Head icon={Bell} tone="amber" count={needs.length}>Needs you</Head>
           {needs.map((r, n) => (
             <NeedRow key={r.id} run={r} first={n === 0} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
@@ -198,7 +205,7 @@ export function Board({
 
       {working.length > 0 && (
         <div className="group">
-          <h2>In progress</h2>
+          <Head icon={Rocket} tone="blue" count={working.length}>In progress</Head>
           {working.map((r) => (
             <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
@@ -210,9 +217,10 @@ export function Board({
       {done.length > 0 && (
         <div className="group">
           <div className="group-head">
-            <h2>{project ? 'Recent tasks' : 'Finished today'}</h2>
+            {project ? <Head icon={History} tone="violet">Recent tasks</Head> : <Head icon={CheckCheck} tone="sage" count={done.length}>Finished today</Head>}
             {project && work.rest.length > done.length && (
               <button className="link-btn" onClick={onAll}>
+                <ListTree size={13} />
                 All tasks
               </button>
             )}
@@ -225,11 +233,12 @@ export function Board({
 
       {project && ws && ws.changedFiles > 0 && (
         <div className="group">
-          <h2>Your own changes</h2>
+          <Head icon={FilePen} tone="violet">Your own changes</Head>
           <div className="line">
-            <span>
-              {plural(ws.changedFiles, 'uncommitted file')} on <span className="mono">{ws.branch}</span>
-            </span>
+            <Bits>
+              <Bit icon={FileDiff} tone="amber" name="Uncommitted files">{plural(ws.changedFiles, 'file')}</Bit>
+              <Bit icon={GitBranch} name="Branch">{ws.branch}</Bit>
+            </Bits>
             <button
               className="btn"
               onClick={() =>
@@ -240,6 +249,7 @@ export function Board({
                 )
               }
             >
+              <SearchCheck size={14} className="ink-sage" />
               Review
             </button>
           </div>
@@ -249,8 +259,7 @@ export function Board({
       {runs.length === 0 && ws && todoCount(desk) === 0 && (
         <Empty icon={<Sparkles size={20} className="nav-today" />} title={project ? `Hand off the first task in ${ws.name}` : 'Hand off your first task'}>
           <p>
-            Describe a change below. Tota works on its own branch in a separate copy of the project, then shows you the
-            diff. Your files stay as they are until you apply it.
+            Describe a change below. Tota works in a separate copy and shows you the result.
           </p>
           <button
             className="btn"
@@ -262,7 +271,8 @@ export function Board({
               )
             }
           >
-            Or start with a tour of {ws.name}
+            <Compass size={14} className="ink-violet" />
+            Take a tour of {ws.name}
           </button>
         </Empty>
       )}
@@ -292,6 +302,7 @@ function NeedRow({ run: r, first, tota, onOpen, showRepo }: { run: Run; first: b
           ))}
           {r.status === 'review' && r.evidence?.summary && <p className="need-summary">{r.evidence.summary}</p>}
           <button className="btn small need-open" onClick={() => onOpen(r.id)}>
+            {r.status === 'review' ? <FileDiff size={13} /> : r.report ? <SearchCheck size={13} /> : <ListTree size={13} />}
             {r.status === 'review' ? 'Review changes' : r.report ? 'Read the whole review' : 'Open task'}
             <ChevronRight size={12} />
           </button>

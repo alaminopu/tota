@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CircleHelp, ClipboardList, FileWarning, Gauge, Plug, Terminal } from 'lucide-react';
+import { Check, CheckCheck, CircleHelp, ClipboardList, FileWarning, Gauge, Pencil, Plug, Send, Terminal, X } from 'lucide-react';
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -26,11 +26,13 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   );
   const buttons = (yes: string, no: string, extra?: React.ReactNode) => (
     <div className="gate-actions">
-      <button className="btn" disabled={busy} onClick={() => void answer({ approved: false, feedback })}>
+      <button className="btn no" disabled={busy} onClick={() => void answer({ approved: false, feedback })}>
+        <X size={14} />
         {no}
       </button>
       {extra}
-      <button className="btn primary" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+      <button className="btn yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+        <Check size={14} />
         {yes}
       </button>
     </div>
@@ -39,7 +41,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'plan') {
     const steps = String(p.plan ?? '').match(/^\d+[.)] /gm)?.length ?? 0;
     return (
-      <Shell icon={<ClipboardList size={16} />} title="Approve this plan?" sub={steps > 1 ? `${steps} steps` : undefined}>
+      <Shell tone="violet" icon={<ClipboardList size={16} />} title="Approve this plan?" sub={steps > 1 ? `${steps} steps` : undefined}>
         <div className="gate-doc">
           <Md text={String(p.plan ?? '')} />
         </div>
@@ -63,9 +65,11 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
               void answer({ approved: false, feedback });
             }}
           >
+            <Pencil size={13} />
             Request changes
           </button>
-          <button className="btn primary" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+          <button className="btn yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+            <Check size={14} />
             Approve and start
           </button>
         </div>
@@ -95,6 +99,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
         >
           {noteField(options.length ? 'Or write your own answer' : 'Your answer')}
           <button className="btn primary" disabled={busy || !feedback}>
+            <Send size={13} />
             Send
           </button>
         </form>
@@ -111,6 +116,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
           'Allow once',
           'Decline',
           <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
+            <CheckCheck size={14} className="ink-sage" />
             Allow for this task
           </button>,
         )}
@@ -129,6 +135,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
           'Decline',
           !p.once && (
             <button className="btn" disabled={busy} title={`Any later use of ${p.tool} in this task won’t ask`} onClick={() => void answer({ approved: true, remember: true })}>
+              <CheckCheck size={14} className="ink-sage" />
               Allow for this task
             </button>
           ),
@@ -139,13 +146,14 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
 
   if (gate.kind === 'path') {
     return (
-      <Shell icon={<FileWarning size={16} />} title={`Allow editing ${p.path}?`} sub="This matches your sensitive paths">
+      <Shell tone="coral" icon={<FileWarning size={16} />} title={`Allow editing ${p.path}?`} sub="Sensitive file">
         {p.preview && <pre className="gate-code"><Code text={String(p.preview)} language={p.tool === 'edit' ? 'json' : languageOf(String(p.path))} /></pre>}
         {noteField('If you decline, say why (optional)')}
         {buttons(
           'Allow once',
           'Decline',
           <button className="btn" disabled={busy} onClick={() => void answer({ approved: true, remember: true })}>
+            <CheckCheck size={14} className="ink-sage" />
             Allow for this file
           </button>,
         )}
@@ -210,11 +218,13 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
 
 function Shell({
   icon,
+  tone = 'amber',
   title,
   sub,
   children,
 }: {
   icon: React.ReactNode;
+  tone?: 'amber' | 'violet' | 'coral';
   title: string;
   sub?: string;
   children: React.ReactNode;
@@ -222,7 +232,7 @@ function Shell({
   return (
     <div className="gate">
       <div className="gate-head">
-        <span className="gate-icon">{icon}</span>
+        <span className={`gate-icon tone-${tone}`}>{icon}</span>
         <div className="gate-title">{title}</div>
         {sub && <div className="gate-sub">{sub}</div>}
       </div>
