@@ -32,6 +32,7 @@ test('finds the language of a file', () => {
   expect(languageOf('src/App.tsx')).toBe('tsx');
   expect(languageOf('a/Cargo.toml')).toBe('ini');
   expect(languageOf('Dockerfile')).toBe('bash');
+  expect(languageOf('C:\\app\\Dockerfile')).toBe('bash');
   expect(languageOf('LICENSE')).toBeUndefined();
   expect(known('shell')).toBeDefined();
 });
@@ -54,4 +55,8 @@ test('recognizes commands without a language', () => {
   expect(looksLikeShell('# first\ncd /a')).toBe(true);
   expect(looksLikeShell('Total: 3 files')).toBe(false);
   expect(looksLikeShell('go')).toBe(false);
+  expect(looksLikeShell('make sure the tests pass')).toBe(false);
+  expect(looksLikeShell('go to the settings page')).toBe(false);
+  expect(looksLikeShell('make test')).toBe(true);
+  expect(looksLikeShell('go test ./...')).toBe(true);
 });
