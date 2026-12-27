@@ -400,7 +400,8 @@ impl Request {
             let older = head.is_empty() || run("git", &["merge-base", "--is-ancestor", head, sha], cwd).await.is_ok();
             return Ok(if older { Checks::Wait } else { Checks::Moved });
         }
-        if p["status"] != "failed" || !self.is_current(&v).await {
+        let status = text(&p["status"]).to_lowercase();
+        if checks(Some(&status)) != "fail" || !self.is_current(&v).await {
             return Ok(Checks::Wait);
         }
         let (login, project) = (&self.repo.login, p["project_id"].as_u64().unwrap_or(0));
@@ -415,13 +416,29 @@ impl Request {
             out += &format!("## {} failed\n{}\n\n", text(&j["name"]), crate::engine::tail(&plain(&log), 6000));
         }
         if out.is_empty() {
-            out = format!("The pipeline failed without a failed job. {}", text(&p["yaml_errors"]));
+            out = match status.as_str() {
+                "canceled" => "The pipeline was canceled before it finished. No job failed.".into(),
+                _ => format!("The pipeline failed without a failed job. {}", text(&p["yaml_errors"])),
+            };
         }
         Ok(Checks::Failed(out))
     }
 
     /// Merge it the way the project does, only if it still points at `sha`.
     pub async fn merge(&self, sha: &str) -> Result<(), String> {
+        let mut draft = None;
+        let merged = self.merge_ready(sha, &mut draft).await;
+        // It was only taken out of draft to be merged. Someone may have given it another title since.
+        if let (Err(_), Some((was, ready))) = (&merged, draft)
+            && self.get().await.is_ok_and(|v| v["title"] == ready && v["state"] == "opened")
+        {
+            let _ = self.ask(Method::PUT, "", Some(json!({ "title": was }))).await;
+        }
+        merged
+    }
+
+    /// `draft` becomes the title it had as a draft, and the one it got instead.
+    async fn merge_ready(&self, sha: &str, draft: &mut Option<(String, String)>) -> Result<(), String> {
         let mut status = String::new();
         // Taking it out of draft makes GitLab check it again, which takes a moment.
         for _ in 0..10 {
@@ -434,6 +451,8 @@ impl Request {
                 let title = text(&v["title"]);
                 let ready = ["Draft:", "[Draft]", "(Draft)"].iter().find_map(|d| title.get(..d.len()).filter(|t| t.eq_ignore_ascii_case(d)).map(|_| title[d.len()..].trim()));
                 let ready = ready.filter(|t| !t.is_empty()).ok_or("it is still a draft.")?;
+                // Noted first: the change can arrive even if its answer does not.
+                *draft = Some((title.clone(), ready.to_string()));
                 self.ask(Method::PUT, "", Some(json!({ "title": ready }))).await?;
             } else if !matches!(status.as_str(), "checking" | "unchecked" | "preparing" | "approvals_syncing" | "draft_status") {
                 break;

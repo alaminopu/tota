@@ -22,7 +22,7 @@ export function useTota() {
   const [paused, setPausedState] = useState(false);
   const [spentToday, setSpentToday] = useState(0);
   const [howto, setHowto] = useState<Record<string, HowTo>>({});
-  const [secrets, setSecrets] = useState({ slack: false, slackAs: '', linear: false, jira: false, gitlab: false, calendar: false });
+  const [secrets, setSecrets] = useState({ slack: false, slackAs: '', linear: false, jira: false, gitlab: false, gitlabHost: '', calendar: false });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [pi, setPi] = useState<PiConfig | null>(null);
   const [inbox, setInbox] = useState<Inbox | null>(null);

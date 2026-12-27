@@ -45,10 +45,10 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
     }))
 }
 
-/// Tokens never go to the UI, only whether they are set.
+/// Tokens never go to the UI, only whether they are set and for which server.
 fn secret_state(e: &Engine) -> Value {
     let s = e.secrets();
-    json!({ "slack": !s.slack_token.is_empty(), "slackAs": integrations::slack_as(&s.slack_token), "linear": !s.linear_api_key.is_empty(), "jira": !s.jira.token.is_empty(), "gitlab": !s.gitlab.token.is_empty(), "calendar": !s.calendar_url.is_empty() })
+    json!({ "slack": !s.slack_token.is_empty(), "slackAs": integrations::slack_as(&s.slack_token), "linear": !s.linear_api_key.is_empty(), "jira": !s.jira.token.is_empty(), "gitlab": !s.gitlab.token.is_empty(), "gitlabHost": s.gitlab.host, "calendar": !s.calendar_url.is_empty() })
 }
 
 #[tauri::command]
