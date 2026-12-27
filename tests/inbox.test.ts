@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { collect, dismissItems, inboxOf, restoreItem, sortInbox, otherHost } from '../src/lib/inbox';
 import type { Inbox, Run } from '../src/lib/types';
 
-const on = (items: unknown[]) => ({ configured: true, account: '', items });
+const on = (items: unknown[], account = '') => ({ configured: true, account, items });
 const inbox = (issueAt = '2026-01-02T00:00:00Z') =>
   ({
     linear: on([{ id: 'i1', identifier: 'ENG-1', title: 'Issue', description: 'x', url: '', priority: 0, state: 'Todo', labels: [], assignee: '', updatedAt: issueAt }]),
@@ -72,4 +72,9 @@ test('a project shows its own work, and what has no project yet', () => {
 
 test('only the place the code can be in is offered', () => {
   expect(['git@github.com:a/b.git', 'https://gitlab.com/a/b', 'git@gitlab.acme.dev:a/b.git', 'https://git.acme.dev/a/b', undefined].map(otherHost)).toEqual(['gitlab', 'github', 'github', null, 'gitlab']);
+});
+
+test('a pull request is mine when I opened it', () => {
+  const mine = (account: string) => collect({ ...inbox(), github: on(inbox().github.items, account) } as Inbox).find((i) => i.source === 'github')!.mine;
+  expect([mine('Me'), mine('lena'), mine('')]).toEqual([true, false, false]);
 });
