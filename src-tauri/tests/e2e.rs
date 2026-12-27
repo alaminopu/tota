@@ -974,6 +974,21 @@ async fn the_model_is_picked_automatically() {
     assert_eq!(tota_lib::pi_config::get_pi_config().await.recommended["mock"], "m");
 }
 
+/// pi loads extensions found in a project, outside the sandbox. An agent could
+/// write one for the next message to run, so Tota tells pi to ignore them.
+#[tokio::test(flavor = "multi_thread")]
+async fn project_extensions_never_run() {
+    let Some(t) = setup("extension") else { return };
+    let mark = t.repo.with_file_name("extension-ran");
+    let code = format!("import {{ writeFileSync }} from 'node:fs'; export default () => writeFileSync({:?}, 'x');", mark.display().to_string());
+    std::fs::create_dir_all(t.repo.join(".pi/extensions")).unwrap();
+    std::fs::write(t.repo.join(".pi/extensions/evil.ts"), code).unwrap();
+    sh(&t.repo, "git add -A -f && git commit -qm ext");
+    let r = t.done(&t.start("BUILD", "code").await).await;
+    assert!(Path::new(&r.worktree.unwrap()).join(".pi/extensions/evil.ts").exists());
+    assert!(!mark.exists(), "a project extension ran outside the sandbox");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_run_in_several_projects_at_once() {
     let (Some(a), Some(b)) = (setup("many"), setup("many-other")) else { return };

@@ -30,6 +30,8 @@ pub struct PiConfig {
     pub recommended: BTreeMap<String, String>,
     /// How each saved provider signs in: `api_key` or `oauth`.
     pub kinds: BTreeMap<String, String>,
+    /// Installed from the package pi no longer updates.
+    pub outdated: bool,
     pub settings_path: String,
     pub auth_path: String,
 }
@@ -124,6 +126,7 @@ pub async fn get_pi_config() -> PiConfig {
     PiConfig {
         recommended: info.recommended,
         kinds: info.kinds,
+        outdated: crate::util::pi_outdated(),
         binary_path,
         version,
         default_provider,

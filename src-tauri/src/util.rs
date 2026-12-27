@@ -106,20 +106,31 @@ pub fn command(bin: &str) -> Command {
     Command::new(bin)
 }
 
+/// The script npm installed for `pi`, with links resolved.
+fn pi_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return pi_script();
+    #[cfg(not(windows))]
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("pi")).find(|p| p.is_file()).and_then(|p| real_path(&p).ok())
+}
+
 /// The folder with pi's own modules, when it was installed with npm.
 pub fn pi_dist() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let script = pi_script();
-    #[cfg(not(windows))]
-    let script = std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("pi")).find(|p| p.is_file()).and_then(|p| real_path(&p).ok());
-    script?.parent().filter(|d| d.join("index.js").is_file()).map(Path::to_path_buf)
+    pi_path()?.ancestors().find(|d| d.ends_with("dist") && d.join("index.js").is_file()).map(Path::to_path_buf)
+}
+
+/// pi moved to a new npm package at version 1. The old one gets no updates and
+/// runs extensions found in a project, outside the sandbox.
+pub fn pi_outdated() -> bool {
+    pi_path().is_some_and(|p| p.components().any(|c| c.as_os_str() == "@mariozechner"))
 }
 
 #[cfg(windows)]
 fn pi_script() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|d| d.join("pi.cmd").is_file())
-        .map(|d| d.join("node_modules/@mariozechner/pi-coding-agent/dist/cli.js"))
+    let dir = std::env::split_paths(&std::env::var_os("PATH")?).find(|d| d.join("pi.cmd").is_file())?.join("node_modules");
+    ["@earendil-works/pi-coding-agent/dist/bundle/cli.js", "@mariozechner/pi-coding-agent/dist/cli.js"]
+        .map(|p| dir.join(p))
+        .into_iter()
         .find(|p| p.is_file())
 }
 

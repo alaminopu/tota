@@ -2,7 +2,7 @@
 
 > **Status: beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox.
 
-Tota is a desktop app for handing coding tasks to an agent and reviewing the result. It runs [`pi`](https://github.com/badlogic/pi-mono) for you (Tauri v2, Rust, React).
+Tota is a desktop app for handing coding tasks to an agent and reviewing the result. It runs [`pi`](https://github.com/earendil-works/pi) for you (Tauri v2, Rust, React).
 
 ## How it works
 
@@ -19,7 +19,7 @@ You can run tasks in several projects at once; the sidebar lists your projects a
 
 ## Requirements
 
-- [`pi`](https://github.com/badlogic/pi-mono) installed with npm, and a ChatGPT or GitHub Copilot plan or a model provider API key (set up under Settings, Agent). Anthropic does not allow other apps to sign in with Claude plans, so Claude needs an API key
+- [`pi`](https://github.com/earendil-works/pi) 1.12 or later, installed with `npm install -g @earendil-works/pi-coding-agent`, and a ChatGPT or GitHub Copilot plan or a model provider API key (set up under Settings, Agent). Anthropic does not allow other apps to sign in with Claude plans, so Claude needs an API key
 - git
 - [GitHub CLI](https://cli.github.com), signed in, for pull requests
 
@@ -38,6 +38,7 @@ The inbox and routines use separate Slack, Linear and GitHub connections, set up
 
 - **Sandbox (macOS):** shell commands, file reads and edits, and git run in a sandbox. They can write only to the task's worktree, temp folders and package caches. They cannot read the keychain, model keys, Tota's tokens or common credential folders. Network access stays open. `pi` itself, and any pi extensions you installed, run outside the sandbox.
 - **Linux and Windows:** there is no sandbox. Commands run with your permissions and can read your credentials, so only work with content you trust.
+- **Project extensions:** pi settings, extensions and MCP servers inside a project are ignored, because they would run outside the sandbox.
 - **Command approval** catches risky commands by pattern. It prevents accidents; it is not a security boundary against a hostile command.
 - **Outside text:** tasks started by a Slack, Linear or GitHub routine need approval for every command.
 - **Limits:** a daily spending limit (from pi's cost estimates), a step limit and a concurrency limit.

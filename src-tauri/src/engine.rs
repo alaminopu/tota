@@ -647,6 +647,9 @@ impl Engine {
         let cfg = self.config();
         let root = PathBuf::from(r.worktree.as_deref().unwrap_or(&r.workspace));
         let root = real_path(&root).map_err(|_| format!("Folder not found: {}", root.display()))?;
+        if crate::util::pi_outdated() {
+            return Err("This version of pi is no longer supported. Open Settings → Agent for the update command.".into());
+        }
         let worker = self.paths.worker();
         let ext = worker.join("tota-extension.ts");
         write_atomic(&ext, EXTENSION, true)?;
@@ -680,7 +683,9 @@ impl Engine {
         let tools = if services.is_empty() { tools.to_string() } else { format!("{tools},integration_tools,integration_call") };
         let mut cmd = command("pi");
         own_group(&mut cmd);
-        cmd.args(["--mode", "rpc", "--tools", &tools])
+        // Settings, extensions and MCP servers inside the project would run outside
+        // the sandbox and the approvals, and an agent can write them itself.
+        cmd.args(["--mode", "rpc", "--no-approve", "--no-mcp", "--tools", &tools])
             .arg("--extension")
             .arg(&ext)
             .arg("--session-dir")
@@ -1525,7 +1530,7 @@ fn credentials(paths: &Paths) -> Vec<PathBuf> {
     .iter()
     .map(|d| real(home.join(d)))
     // models.json can hold keys too. Tota's folder has tokens, old state and transcripts.
-    .chain([real(pi.join("auth.json")), real(pi.join("models.json")), real(pi.join("sessions")), real(paths.home.clone())])
+    .chain([real(pi.join("auth.json")), real(pi.join("models.json")), real(pi.join("mcp.json")), real(pi.join("mcp-auth.json")), real(pi.join("sessions")), real(paths.home.clone())])
     .collect()
 }
 
