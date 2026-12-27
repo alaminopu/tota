@@ -87,10 +87,12 @@ export default function LineComment({ draft: d, comments, onAsk }: { draft: Draf
 }
 
 /** Posts every comment as one review, with a few words about the whole change if you like. */
-export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comments: Comments; proposal?: Proposal; label: string; onPost: (body: string) => Promise<boolean>; onShow: (d: Draft) => void }) {
+export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comments: Comments; proposal?: Proposal; label: string; /** `draft` is the proposal that `body` started from. */ onPost: (body: string, draft?: string) => Promise<boolean>; onShow: (d: Draft) => void }) {
   const [form, setForm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [body, setBody] = useState('');
+  // Until you change it, the text is the agent's, which may still be on its way.
+  const [mine, setMine] = useState<{ body: string; draft?: string } | null>(null);
+  const body = mine?.body ?? proposal?.body ?? '';
   const n = comments.ready.length;
   if (n === 0) return null;
   return (
@@ -101,15 +103,21 @@ export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comme
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
-            if (await onPost(body)) setForm(false);
+            if (await onPost(body, mine ? mine.draft : proposal?.id)) {
+              setForm(false);
+              setMine(null);
+            }
             setBusy(false);
           }}
         >
-          <Grow rows={3} aria-label="About the whole change" placeholder="Something about the whole change (optional)" value={body} disabled={busy} onChange={setBody} />
+          <Grow rows={3} aria-label="About the whole change" placeholder="Something about the whole change (optional)" value={body} disabled={busy} onChange={(text) => setMine({ body: text, draft: mine ? mine.draft : proposal?.id })} />
           <div className="pr-form-foot">
             <span className="dim">Goes to {label} from your GitHub account, as a comment. It does not approve anything.</span>
             <span className="btns">
-              <button type="button" className="btn" disabled={busy} onClick={() => setForm(false)}>
+              <button type="button" className="btn" disabled={busy} onClick={() => {
+                setForm(false);
+                setMine(null);
+              }}>
                 Cancel
               </button>
               <button className="btn primary" disabled={busy}>
@@ -126,10 +134,7 @@ export function ReviewBar({ comments, proposal, label, onPost, onShow }: { comme
           </button>
           <button
             className="btn primary"
-            onClick={() => {
-              setBody(proposal?.body ?? '');
-              setForm(true);
-            }}
+            onClick={() => setForm(true)}
           >
             {PROPOSALS.pr_review.send}…
           </button>

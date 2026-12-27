@@ -47,14 +47,16 @@ export function usePr(url: string | null | undefined, workspace: string) {
 }
 export type Pr = ReturnType<typeof usePr>;
 
-/** Posts your comments and `body` as one review. `run` is the task that reviewed it, whose draft goes along. */
-export async function postReview(from: Pr, tota: Tota, workspace: string, body: string, run?: Run): Promise<boolean> {
+/** Posts your comments and `body` as one review. `draft` is the review `run` wrote, if `body` came from it. */
+export async function postReview(from: Pr, tota: Tota, workspace: string, body: string, run?: Run, draft?: string): Promise<boolean> {
   const { pr, comments } = from;
-  if (!pr) return false;
+  if (!pr) {
+    tota.say(from.error || 'The pull request is still loading. Try again in a moment.', true);
+    return false;
+  }
   const sent = comments.ready;
-  const draft = readyReview(run);
   const ok = await tota.attempt(
-    () => api.postPrReview({ workspace, url: pr.url, sha: pr.head, body, comments: sent.map(({ path, line, side, body }) => ({ path, line, side, body })), run: run?.id, proposal: draft?.id }),
+    () => api.postPrReview({ workspace, url: pr.url, sha: pr.head, body, comments: sent.map(({ path, line, side, body }) => ({ path, line, side, body })), run: run?.id, proposal: draft }),
     'Review posted',
   );
   if (ok) comments.remove(sent.map((d) => d.id));
@@ -169,7 +171,7 @@ export function PrChanges({ from, tota, workspace, run, label, focus, onAsk }: {
         </div>
       )}
       {pr.files.length === 0 ? <Empty title="This pull request changes no files" /> : <Diff diff={pr.diff} files={pr.files} read={read} notes={notes} focus={jump} onOpen={(path) => setFile({ path })} onComment={(path, row) => comments.add(path, row)} />}
-      <ReviewBar comments={comments} proposal={readyReview(run)} label={label} onPost={(body) => postReview(from, tota, workspace, body, run)} onShow={(d) => go(d.path, d.side === 'LEFT' ? null : d.line)} />
+      <ReviewBar comments={comments} proposal={readyReview(run)} label={label} onPost={(body, draft) => postReview(from, tota, workspace, body, run, draft)} onShow={(d) => go(d.path, d.side === 'LEFT' ? null : d.line)} />
       {file && <CodeFile file={file} read={read} link={fileLink(pr.url, pr.head)} onClose={() => setFile(null)} />}
     </div>
   );

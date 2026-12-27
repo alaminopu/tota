@@ -9,8 +9,9 @@ export interface Draft {
   /** RIGHT is the file after the change, LEFT is before it. */
   side: 'RIGHT' | 'LEFT';
   line: number;
-  /** The code on that line, to find it again after new commits. */
+  /** The code on that line, and on the lines above and below, to find it again after new commits. */
   code: string;
+  near?: [string, string];
   body: string;
   /** Still being written. */
   open?: boolean;
@@ -25,6 +26,14 @@ export const lineOf = (r: Row) => (r.kind === 'del' ? r.oldNo : r.newNo);
 /** GitHub takes comments only on lines the diff itself shows. */
 export const canComment = (r: Row) => !r.extra && (r.kind === 'add' || r.kind === 'del' || r.kind === 'ctx');
 
+/** The lines above and below on the same side of the change. */
+function around(rows: Row[], r: Row): [string, string] {
+  const other = r.kind === 'del' ? 'add' : 'del';
+  const side = rows.filter((x) => canComment(x) && x.kind !== other);
+  const i = side.indexOf(r);
+  return [side[i - 1]?.text ?? '', side[i + 1]?.text ?? ''];
+}
+
 /**
  * Where drafts belong in the changes as they are now. After new commits a line can have moved, so the nearest one
  * with the same code is used. Drafts whose line is gone are kept apart instead of landing on the wrong one.
@@ -37,10 +46,13 @@ export function settle(drafts: Draft[], sha: string, rowsOf: (path: string) => R
       placed.push(d);
       continue;
     }
-    const same = (rowsOf(d.path) ?? []).filter((r) => canComment(r) && sideOf(r) === d.side && r.text === d.code);
-    const near = same.sort((a, b) => Math.abs(lineOf(a)! - d.line) - Math.abs(lineOf(b)! - d.line))[0];
-    // Lines like a lone bracket are everywhere, so far away it is likely another one.
-    if (near && (d.code.trim().length > 3 || Math.abs(lineOf(near)! - d.line) < 5)) placed.push({ ...d, line: lineOf(near)!, sha });
+    const rows = rowsOf(d.path) ?? [];
+    const away = (r: Row) => Math.abs(lineOf(r)! - d.line);
+    // The same words elsewhere can be another line, so unless it is close by, a line next to it has to match too.
+    const next = (r: Row) => around(rows, r).some((text, i) => text.trim() !== '' && text === d.near?.[i]);
+    const same = rows.filter((r) => canComment(r) && sideOf(r) === d.side && r.text === d.code && (away(r) < 5 || next(r)));
+    const near = same.sort((a, b) => Number(next(b)) - Number(next(a)) || away(a) - away(b))[0];
+    if (near) placed.push({ ...d, line: lineOf(near)!, sha });
     else lost.push(d);
   }
   return { placed, lost };
@@ -78,7 +90,7 @@ export function useComments(url: string | null | undefined, pr: PrView | null, r
         const at = { path, side: sideOf(row), line: lineOf(row)! };
         // One that is still empty is moved, not added to.
         const rest = l.filter((d) => d.body.trim() || !d.open);
-        return [...rest, { ...at, id: `${Date.now()}-${rest.length}`, code: row.text, body, open: true, sha: pr!.head }];
+        return [...rest, { ...at, id: `${Date.now()}-${rest.length}`, code: row.text, near: around(rowsOf(path) ?? [], rowsOf(path)?.find((r) => r.kind === row.kind && lineOf(r) === at.line) ?? row), body, open: true, sha: pr!.head }];
       }),
     // The place is saved with the text, because the line may have moved since.
     update: (d: Draft, to: Partial<Draft>) => change((l) => l.map((x) => (x.id === d.id ? { ...d, ...to } : x))),
