@@ -16,17 +16,20 @@ import {
 } from 'lucide-react';
 import {
   createGithubPr,
+  fetchBacklotSnapshot,
   getHarnessStatus,
   inspectWorkspace,
   loadAppState,
   onHarnessEvent,
   pickWorkspaceFolder,
+  postBacklotSlack,
   saveAgentsMd,
   saveAppState,
   sendHarnessFollowup,
   startHarnessRun,
   stopAllHarnessRuns,
   stopHarnessRun,
+  type BacklotSnapshot,
   type HarnessStatus,
   type PersistedRun,
   type TotaState,
@@ -78,6 +81,9 @@ export default function App() {
   });
   const [state, setState] = useState<TotaState | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
+  const [backlot, setBacklot] = useState<BacklotSnapshot | null>(null);
+  const [backlotUrl, setBacklotUrl] = useState('http://127.0.0.1:8000');
+  const [backlotToken, setBacklotToken] = useState('admin-service-token');
   const [refreshing, setRefreshing] = useState(false);
 
   // Active session selection
@@ -128,13 +134,17 @@ export default function App() {
   const refreshWorkspace = useCallback(async (cwd: string) => {
     setRefreshing(true);
     try {
-      const snap = await inspectWorkspace(cwd);
+      const [snap, bl] = await Promise.all([
+        inspectWorkspace(cwd),
+        fetchBacklotSnapshot(backlotUrl, backlotToken),
+      ]);
       setWorkspace(snap);
+      setBacklot(bl);
       setAgentsDraft(snap.agentsMd);
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [backlotToken, backlotUrl]);
 
   // Initial boot: load real state, probe pi, inspect active git repo
   useEffect(() => {
@@ -630,8 +640,12 @@ export default function App() {
             <span className={workspace?.ghAvailable ? 'dot-live' : 'dot-off'} />
           </div>
           <div className="tool-row" onClick={() => setView('settings')}>
-            <span>Slack / Linear</span>
-            <span className={state?.slackWebhook || state?.linearTeam ? 'dot-live' : 'dot-off'} />
+            <span>Slack (Backlot)</span>
+            <span className={backlot?.connected ? 'dot-live' : 'dot-off'} />
+          </div>
+          <div className="tool-row" onClick={() => setView('settings')}>
+            <span>Linear (Backlot)</span>
+            <span className={backlot?.connected ? 'dot-live' : 'dot-off'} />
           </div>
         </div>
 
@@ -823,6 +837,194 @@ export default function App() {
                       ? 'No open pull requests in this repository.'
                       : 'Sign in with GitHub CLI (`gh auth login`) to see and review real pull requests here.'}
                   </div>
+                )}
+
+                {/* Live Backlot Linear Issues & Slack Messages */}
+                <div className="section-title">
+                  <span>Linear issues ({backlot?.issues.length ?? 0})</span>
+                  <span>
+                    {backlot?.connected
+                      ? `Backlot · ${backlot.linearCount} total`
+                      : 'Start docker compose up -d to connect Backlot'}
+                  </span>
+                </div>
+
+                {backlot?.connected && backlot.issues.length > 0 ? (
+                  <div className="task-list" style={{ marginBottom: 18 }}>
+                    {backlot.issues.slice(0, 6).map((issue) => (
+                      <div className="calm-card" key={issue.id}>
+                        <div className="calm-card-row">
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span className="soft-tag mono">{issue.identifier}</span>
+                              <strong style={{ fontSize: 14 }}>{issue.title}</strong>
+                              <span className="soft-tag">{issue.state}</span>
+                            </div>
+                            {issue.description && (
+                              <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 4 }}>
+                                {issue.description}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                            <button
+                              className="btn-calm sm"
+                              onClick={async () => {
+                                const ch = backlot.channels[0];
+                                if (!ch) {
+                                  showToast('No Slack channel available in Backlot');
+                                  return;
+                                }
+                                try {
+                                  await postBacklotSlack(
+                                    ch.id,
+                                    `[Tota] Picked up Linear ${issue.identifier}: ${issue.title}`,
+                                    undefined,
+                                    backlotUrl,
+                                    backlotToken,
+                                  );
+                                  showToast(`Posted ${issue.identifier} update to Slack #${ch.name}`);
+                                  if (workspace) await refreshWorkspace(workspace.path);
+                                } catch (err) {
+                                  showToast(err instanceof Error ? err.message : String(err));
+                                }
+                              }}
+                            >
+                              Post to Slack
+                            </button>
+                            <button
+                              className="btn-calm primary sm"
+                              onClick={() =>
+                                void launchPiTask(
+                                  `Work on Linear issue ${issue.identifier}: "${issue.title}".\nDescription: ${issue.description}\nInspect the repo, propose a clear plan, and implement a clean fix with tests.`,
+                                  'code',
+                                  `${issue.identifier} · ${issue.title}`,
+                                )
+                              }
+                            >
+                              Solve with pi
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="calm-card" style={{ color: 'var(--ink-2)', fontSize: 13, marginBottom: 18 }}>
+                    {backlot?.connected
+                      ? 'No Linear issues found in Backlot.'
+                      : 'Run `docker compose up -d` to stream emulated Linear issues from Backlot.'}
+                  </div>
+                )}
+
+                <div className="section-title">
+                  <span>Slack messages ({backlot?.messages.length ?? 0})</span>
+                  <span>
+                    {backlot?.connected
+                      ? `Backlot · ${backlot.channels.length} channels`
+                      : 'Offline'}
+                  </span>
+                </div>
+
+                {backlot?.connected && backlot.messages.length > 0 ? (
+                  <div className="task-list" style={{ marginBottom: 18 }}>
+                    {backlot.messages.slice(0, 6).map((m) => (
+                      <div className="calm-card" key={`${m.channelId}-${m.ts}`}>
+                        <div className="calm-card-row">
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <span className="soft-tag mono">#{m.channelName}</span>
+                              <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+                                {m.user}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 13.5, color: 'var(--ink)', marginTop: 5 }}>
+                              {m.text}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                            <button
+                              className="btn-calm sm"
+                              onClick={async () => {
+                                try {
+                                  await postBacklotSlack(
+                                    m.channelId,
+                                    `Tota acknowledged: picking this up now.`,
+                                    m.ts,
+                                    backlotUrl,
+                                    backlotToken,
+                                  );
+                                  showToast(`Replied in #${m.channelName}`);
+                                  if (workspace) await refreshWorkspace(workspace.path);
+                                } catch (err) {
+                                  showToast(err instanceof Error ? err.message : String(err));
+                                }
+                              }}
+                            >
+                              Reply
+                            </button>
+                            <button
+                              className="btn-calm primary sm"
+                              onClick={() =>
+                                void launchPiTask(
+                                  `Triage this Slack message from #${m.channelName}: "${m.text}". Cross-check with the repository and suggest next steps or a fix.`,
+                                  'ask',
+                                  `Slack #${m.channelName} triage`,
+                                )
+                              }
+                            >
+                              Triage with pi
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="calm-card" style={{ color: 'var(--ink-2)', fontSize: 13, marginBottom: 18 }}>
+                    {backlot?.connected
+                      ? 'No Slack messages found.'
+                      : 'Run `docker compose up -d` to stream emulated Slack channels from Backlot.'}
+                  </div>
+                )}
+
+                {backlot?.connected && backlot.pullRequests.length > 0 && (
+                  <>
+                    <div className="section-title">
+                      <span>Backlot GitHub PRs ({backlot.pullRequests.length})</span>
+                    </div>
+                    <div className="task-list" style={{ marginBottom: 18 }}>
+                      {backlot.pullRequests.map((pr) => (
+                        <div className="calm-card" key={`${pr.repo}-${pr.number}`}>
+                          <div className="calm-card-row">
+                            <div>
+                              <strong style={{ fontSize: 14 }}>
+                                {pr.repo} #{pr.number} · {pr.title}
+                              </strong>
+                              <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 2 }}>
+                                State: {pr.state}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                              <span className="soft-tag sage">{pr.state}</span>
+                              <button
+                                className="btn-calm sm"
+                                onClick={() =>
+                                  void launchPiTask(
+                                    `Review Backlot PR ${pr.repo} #${pr.number}: "${pr.title}". Suggest improvements, edge cases, and test coverage.`,
+                                    'review',
+                                    `Review ${pr.repo} #${pr.number}`,
+                                  )
+                                }
+                              >
+                                Review with pi
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 )}
 
                 {/* Real Recent Pi Sessions */}
@@ -1254,6 +1456,44 @@ export default function App() {
                     </div>
                     <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-2)', marginTop: 6 }}>
                       {workspace?.remoteUrl ?? workspace?.path ?? 'None'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="section-title">
+                  <span>Backlot local emulator (Slack · Linear · GitHub)</span>
+                  <button
+                    className="btn-calm sm primary"
+                    onClick={() => workspace && void refreshWorkspace(workspace.path)}
+                  >
+                    Sync Backlot
+                  </button>
+                </div>
+                <div className="calm-card" style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
+                  <div className="step-row" style={{ paddingTop: 0 }}>
+                    <span>Status</span>
+                    <span className={`soft-tag ${backlot?.connected ? 'sage' : 'coral'}`}>
+                      {backlot?.connected
+                        ? `Connected · ${backlot.slackCount} Slack · ${backlot.linearCount} Linear · ${backlot.githubCount} GitHub`
+                        : 'Disconnected (run docker compose up -d)'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>Backlot URL</div>
+                      <input
+                        className="field-input mono"
+                        value={backlotUrl}
+                        onChange={(e) => setBacklotUrl(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 550, marginBottom: 4 }}>API Token</div>
+                      <input
+                        className="field-input mono"
+                        value={backlotToken}
+                        onChange={(e) => setBacklotToken(e.target.value)}
+                      />
                     </div>
                   </div>
                 </div>

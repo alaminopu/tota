@@ -1,6 +1,8 @@
+mod backlot;
 mod pi_rpc;
 mod workspace;
 
+use backlot::{BacklotPr, BacklotSnapshot};
 use pi_rpc::{HarnessStatus, PiRpcManager, StartRunRequest};
 use tauri::{AppHandle, State};
 use workspace::{TotaState, WorkspaceSnapshot};
@@ -75,6 +77,47 @@ async fn create_github_pr(
     workspace::create_github_pr(&cwd, &title, &body, draft).await
 }
 
+#[tauri::command]
+async fn fetch_backlot_snapshot(
+    base_url: String,
+    token: String,
+) -> Result<BacklotSnapshot, String> {
+    Ok(backlot::fetch_snapshot(&base_url, &token).await)
+}
+
+#[tauri::command]
+async fn post_backlot_slack(
+    base_url: String,
+    token: String,
+    channel: String,
+    text: String,
+    thread_ts: Option<String>,
+) -> Result<String, String> {
+    backlot::post_slack_message(&base_url, &token, &channel, &text, thread_ts.as_deref()).await
+}
+
+#[tauri::command]
+async fn create_backlot_pr(
+    base_url: String,
+    token: String,
+    repo_full_name: String,
+    title: String,
+    body: String,
+    head: String,
+    base_branch: String,
+) -> Result<BacklotPr, String> {
+    backlot::create_backlot_pr(
+        &base_url,
+        &token,
+        &repo_full_name,
+        &title,
+        &body,
+        &head,
+        &base_branch,
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -90,7 +133,10 @@ pub fn run() {
             inspect_workspace,
             pick_workspace_folder,
             save_agents_md,
-            create_github_pr
+            create_github_pr,
+            fetch_backlot_snapshot,
+            post_backlot_slack,
+            create_backlot_pr
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tota");

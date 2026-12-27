@@ -187,6 +187,106 @@ export async function stopAllHarnessRuns(): Promise<void> {
   await invoke('stop_all_runs');
 }
 
+export interface SlackChannel {
+  id: string;
+  name: string;
+}
+
+export interface SlackMessage {
+  channelId: string;
+  channelName: string;
+  ts: string;
+  user: string;
+  text: string;
+}
+
+export interface LinearIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  description: string;
+  priority: number;
+  state: string;
+}
+
+export interface BacklotRepo {
+  fullName: string;
+  description: string;
+  htmlUrl: string;
+}
+
+export interface BacklotPr {
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+}
+
+export interface BacklotSnapshot {
+  connected: boolean;
+  baseUrl: string;
+  slackCount: number;
+  linearCount: number;
+  githubCount: number;
+  channels: SlackChannel[];
+  messages: SlackMessage[];
+  issues: LinearIssue[];
+  repos: BacklotRepo[];
+  pullRequests: BacklotPr[];
+}
+
+export async function fetchBacklotSnapshot(
+  baseUrl = 'http://127.0.0.1:8000',
+  token = 'admin-service-token',
+): Promise<BacklotSnapshot> {
+  if (!isTauriRuntime()) {
+    return {
+      connected: false,
+      baseUrl,
+      slackCount: 0,
+      linearCount: 0,
+      githubCount: 0,
+      channels: [],
+      messages: [],
+      issues: [],
+      repos: [],
+      pullRequests: [],
+    };
+  }
+  return invoke<BacklotSnapshot>('fetch_backlot_snapshot', { baseUrl, token });
+}
+
+export async function postBacklotSlack(
+  channel: string,
+  text: string,
+  threadTs?: string,
+  baseUrl = 'http://127.0.0.1:8000',
+  token = 'admin-service-token',
+): Promise<string> {
+  return invoke<string>('post_backlot_slack', { baseUrl, token, channel, text, threadTs });
+}
+
+export async function createBacklotPr(
+  repoFullName: string,
+  title: string,
+  body: string,
+  head = 'tota/fix',
+  baseBranch = 'main',
+  baseUrl = 'http://127.0.0.1:8000',
+  token = 'admin-service-token',
+): Promise<BacklotPr> {
+  return invoke<BacklotPr>('create_backlot_pr', {
+    baseUrl,
+    token,
+    repoFullName,
+    title,
+    body,
+    head,
+    baseBranch,
+  });
+}
+
 export async function onHarnessEvent(handler: (ev: HarnessEvent) => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<HarnessEvent>('tota:harness-event', (event) => handler(event.payload));
