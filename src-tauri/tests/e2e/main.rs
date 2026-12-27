@@ -273,6 +273,8 @@ async fn serve(mut s: tokio::net::TcpStream) {
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let (code, kind, out) = if let Some(r) = service(&path, &head, &body) {
         r
+    } else if let Some(r) = day::calendar(&path) {
+        r
     } else if path.contains("/slack/api/") {
         let v = if path.contains("conversations.list") {
             json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })
