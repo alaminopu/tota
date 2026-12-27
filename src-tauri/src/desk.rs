@@ -1,10 +1,21 @@
 //! The desk: the user's own work from every connected tool, across all their
 //! projects, and the tasks Tota starts for it by itself.
 
-use crate::engine::Engine;
-use crate::store::{Run, Source};
+use crate::engine::{Engine, StartRequest, untrusted_block};
+use crate::git::base_name;
+use crate::integrations as api;
+use crate::store::{Config, Level, Paths, Run, Source, load, save};
+use crate::util::{is_today, now_ms, truncate};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+/// Older Slack mentions are history, not work.
+const MENTION_DAYS: u64 = 14;
+/// How many started and dismissed items to remember.
+const REMEMBER: usize = 2000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -61,12 +72,244 @@ pub struct Desk {
     pub started_today: u32,
 }
 
-pub fn current(_e: &Engine) -> Desk {
-    Desk::default()
+/// An item as its service gave it, with what the agent needs to work on it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Found {
+    item: DeskItem,
+    /// What was asked: `linear`, `slack`, or a project's folder for GitHub.
+    place: String,
+    /// The whole description or message.
+    text: String,
+    /// Pull requests: the newest commit.
+    head: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Started {
+    at: u64,
+    head: String,
+}
+
+/// Kept in `desk.json`, so the desk is there right at launch.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Saved {
+    checked_at: u64,
+    found: Vec<Found>,
+    errors: Vec<DeskError>,
+    /// Items that got a task, by key. Written before the task starts.
+    started: BTreeMap<String, Started>,
+    /// The item's last activity when the user put it away.
+    dismissed: BTreeMap<String, u64>,
+    /// Why the last attempt to start an item failed.
+    failed: BTreeMap<String, String>,
+}
+
+pub(crate) struct State {
+    collecting: tokio::sync::Mutex<()>,
+    /// Held from checking whether an item has a task until it has one.
+    starting: tokio::sync::Mutex<()>,
+    saved: Mutex<Saved>,
+    /// What the app was last sent.
+    shown: Mutex<Value>,
+}
+
+impl State {
+    pub fn load(paths: &Paths) -> Self {
+        State {
+            collecting: Default::default(),
+            starting: Default::default(),
+            saved: Mutex::new(load(&paths.desk()).unwrap_or_default()),
+            shown: Default::default(),
+        }
+    }
+}
+
+/// What one service answered for one place.
+struct Batch {
+    source: &'static str,
+    place: String,
+    result: Result<Vec<Found>, String>,
+}
+
+fn saved(e: &Engine) -> Saved {
+    e.desk.saved.lock().unwrap().clone()
+}
+
+fn change(e: &Engine, f: impl FnOnce(&mut Saved)) -> Result<(), String> {
+    let mut guard = e.desk.saved.lock().unwrap();
+    let mut next = guard.clone();
+    f(&mut next);
+    save(&e.paths.desk(), &next, true)?;
+    *guard = next;
+    Ok(())
+}
+
+pub fn current(e: &Engine) -> Desk {
+    let now = Now::new(e);
+    let s = saved(e);
+    let items = s.found.iter().map(|f| now.show(&s, f)).collect();
+    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today }
+}
+
+/// Tell the app, if there is something new to see.
+fn announce(e: &Engine) {
+    let desk = json!(current(e));
+    let mut visible = desk.clone();
+    visible["checkedAt"] = Value::Null;
+    let mut shown = e.desk.shown.lock().unwrap();
+    if *shown != visible {
+        *shown = visible;
+        e.emit("tota:desk", desk);
+    }
+}
+
+/// The settings and tasks at one moment, to judge items by.
+struct Now {
+    cfg: Config,
+    /// Newest first.
+    runs: Vec<Run>,
+    started_today: u32,
+    /// Why nothing at all can start by itself now.
+    limit: Option<String>,
+}
+
+impl Now {
+    fn new(e: &Engine) -> Self {
+        let cfg = e.config();
+        let runs = e.list_runs();
+        let started_today = runs.iter().filter(|r| r.desk_key.is_some() && is_today(r.created_at)).count() as u32;
+        let cap = cfg.desk.per_day;
+        let used_up = || {
+            let tasks = if cap == 1 { "task" } else { "tasks" };
+            (started_today >= cap).then(|| format!("Today's limit of {cap} {tasks} is used up. You can still start this one yourself."))
+        };
+        let limit = e.check_can_run().err().or_else(used_up);
+        Now { cfg, runs, started_today, limit }
+    }
+
+    fn show(&self, s: &Saved, f: &Found) -> DeskItem {
+        let mut item = f.item.clone();
+        item.workspace = workspace(&self.cfg, f);
+        item.run_id = run_for(&self.runs, f).map(|r| r.id.clone());
+        item.dismissed = is_dismissed(s, f);
+        item.held = self.should_start(s, f).then(|| self.why_not(s, f)).flatten();
+        item
+    }
+
+    fn should_start(&self, s: &Saved, f: &Found) -> bool {
+        self.cfg.desk.on && level(&self.cfg, f) != Level::Off && !is_dismissed(s, f) && is_due(f, &self.runs, s.started.get(&f.item.key))
+    }
+
+    fn why_not(&self, s: &Saved, f: &Found) -> Option<String> {
+        if workspace(&self.cfg, f).is_empty() {
+            return Some(format!("Choose a project for {}", team(f)));
+        }
+        self.limit.clone().or_else(|| s.failed.get(&f.item.key).cloned())
+    }
+}
+
+fn is_dismissed(s: &Saved, f: &Found) -> bool {
+    s.dismissed.get(&f.item.key).is_some_and(|at| f.item.at <= *at)
+}
+
+fn level(cfg: &Config, f: &Found) -> Level {
+    match f.item.kind.as_str() {
+        "review" => cfg.desk.reviews,
+        "mention" => cfg.desk.mentions,
+        "pr" => cfg.desk.own_prs,
+        "issue" => cfg.desk.issues,
+        _ => Level::Off,
+    }
+}
+
+/// Work with someone waiting comes first.
+fn rank(f: &Found) -> usize {
+    ["review", "mention", "pr", "issue"].iter().position(|k| *k == f.item.kind).unwrap_or(4)
+}
+
+/// Whether an item still needs a task, going by what was started before.
+fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
+    let run = run_for(runs, f);
+    if run.is_some_and(Run::active) {
+        return false;
+    }
+    let new_commit = before.is_some_and(|b| b.head != f.head);
+    match f.item.kind.as_str() {
+        "review" => new_commit || (before.is_none() && run.is_none()),
+        "pr" => f.item.checks == "fail" && (new_commit || before.is_none()) && !runs.iter().any(|r| opened(r, f)),
+        _ => before.is_none() && run.is_none(),
+    }
+}
+
+/// This task published the pull request, and looks after it.
+fn opened(r: &Run, f: &Found) -> bool {
+    f.item.kind == "pr" && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)
+}
+
+/// The newest task for an item. `runs` has the newest first.
+fn run_for<'a>(runs: &'a [Run], f: &Found) -> Option<&'a Run> {
+    runs.iter().find(|r| r.desk_key.as_ref() == Some(&f.item.key) || opened(r, f) || r.source.as_ref().is_some_and(|s| same_source(s, &r.workspace, &f.item)))
+}
+
+fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
+    let i = &item.source;
+    if s.kind != i.kind || s.id != i.id {
+        return false;
+    }
+    match s.kind.as_str() {
+        // PR numbers repeat across repositories.
+        "github" if s.url.is_empty() => workspace == item.workspace,
+        "github" => s.url == i.url,
+        "slack" => s.channel == i.channel,
+        _ => true,
+    }
+}
+
+/// `ENG` for ENG-103, or `Slack`.
+fn team(f: &Found) -> &str {
+    match f.item.source.kind.as_str() {
+        "linear" => f.item.source.label.split('-').next().unwrap_or_default(),
+        _ => "Slack",
+    }
+}
+
+fn workspace(cfg: &Config, f: &Found) -> String {
+    let key = match f.item.source.kind.as_str() {
+        "github" => return f.item.workspace.clone(),
+        "slack" => "slack",
+        _ => team(f),
+    };
+    if let Some(p) = cfg.desk.projects.get(key).filter(|p| !p.is_empty()) {
+        return p.clone();
+    }
+    match projects(cfg).as_slice() {
+        [only] => only.clone(),
+        _ => String::new(),
+    }
+}
+
+fn projects(cfg: &Config) -> Vec<String> {
+    let mut seen = HashSet::new();
+    cfg.recent_workspaces.iter().filter(|w| !w.is_empty() && seen.insert(*w)).cloned().collect()
+}
+
+// ---- collecting ----------------------------------------------------------
+
 /// Look at every service again, then start what the settings allow.
-pub async fn refresh(_e: &Arc<Engine>) {}
+pub async fn refresh(e: &Arc<Engine>) {
+    let _one = e.desk.collecting.lock().await;
+    let (mut batches, linear, slack) = tokio::join!(github(e), linear(e), slack(e));
+    batches.extend([linear, slack]);
+    let runs = e.list_runs();
+    if let Err(why) = change(e, |s| s.take(batches, &runs)) {
+        eprintln!("tota: {why}");
+    }
+    announce(e);
+    start_due(e).await;
+}
 
 pub async fn tick(e: &Arc<Engine>) {
     if !e.paused() {
@@ -74,10 +317,497 @@ pub async fn tick(e: &Arc<Engine>) {
     }
 }
 
-pub async fn start(_e: &Arc<Engine>, _key: &str) -> Result<Run, String> {
-    Err("That item is no longer on your desk.".into())
+impl Saved {
+    fn take(&mut self, batches: Vec<Batch>, runs: &[Run]) {
+        let old = std::mem::take(&mut self.found);
+        let mut errors: Vec<DeskError> = vec![];
+        let mut kept = vec![];
+        for b in batches {
+            match b.result {
+                Ok(items) => self.found.extend(items),
+                Err(message) => {
+                    kept.extend(old.iter().filter(|f| f.place == b.place).cloned());
+                    // Without a connection every project says the same.
+                    if !errors.iter().any(|x| x.source == b.source && x.message == message) {
+                        errors.push(DeskError { source: b.source.into(), message });
+                    }
+                }
+            }
+        }
+        self.found.extend(kept);
+        // Two folders can hold the same repository.
+        let mut keys = HashSet::new();
+        self.found.retain(|f| keys.insert(f.item.key.clone()));
+        self.found.sort_by_key(|f| std::cmp::Reverse(f.item.at));
+        self.errors = errors;
+        self.checked_at = now_ms();
+        self.failed.retain(|k, _| keys.contains(k));
+        // A review the user started counts for the commit it was first seen with.
+        for f in self.found.iter().filter(|f| f.item.kind == "review") {
+            if let Some(r) = run_for(runs, f) {
+                self.started.entry(f.item.key.clone()).or_insert_with(|| Started { at: r.created_at, head: f.head.clone() });
+            }
+        }
+        forget_oldest(&mut self.started, |s| s.at);
+        forget_oldest(&mut self.dismissed, |at| *at);
+    }
 }
 
-pub fn dismiss(_e: &Engine, _key: &str, _away: bool) -> Result<(), String> {
+fn forget_oldest<T>(map: &mut BTreeMap<String, T>, at: impl Fn(&T) -> u64) {
+    if map.len() > REMEMBER {
+        let mut times: Vec<u64> = map.values().map(&at).collect();
+        times.sort_unstable();
+        let oldest = times[times.len() - REMEMBER];
+        map.retain(|_, v| at(v) >= oldest);
+    }
+}
+
+async fn github(e: &Engine) -> Vec<Batch> {
+    let asked: Vec<_> = projects(&e.config()).into_iter().map(|w| (w.clone(), tokio::spawn(github_project(w)))).collect();
+    let mut out = vec![];
+    for (place, task) in asked {
+        let result = task.await.unwrap_or_else(|_| Err("GitHub could not be checked.".into()));
+        out.push(Batch { source: "github", place, result });
+    }
+    out
+}
+
+async fn github_project(workspace: String) -> Result<Vec<Found>, String> {
+    let cwd = Path::new(&workspace);
+    if !cwd.is_dir() || !api::has_github_remote(cwd).await {
+        return Ok(vec![]);
+    }
+    match api::my_pull_requests(cwd).await {
+        Ok(prs) => Ok(prs.into_iter().map(|p| from_pr(p, &workspace)).collect()),
+        Err(m) if !api::github_connected(&m) => Ok(vec![]),
+        Err(m) => Err(github_error(&base_name(cwd), &m)),
+    }
+}
+
+fn github_error(project: &str, raw: &str) -> String {
+    if ["error connecting", "dial tcp", "timed out", "timeout"].iter().any(|w| raw.contains(w)) {
+        return "Could not reach GitHub. Check your connection.".into();
+    }
+    format!("{project}: {}", raw.lines().next().unwrap_or("GitHub could not be checked."))
+}
+
+async fn linear(e: &Engine) -> Batch {
+    let result = match api::has_linear(e) {
+        true => api::my_issues(e).await.map(|all| all.into_iter().map(from_issue).collect()),
+        false => Ok(vec![]),
+    };
+    Batch { source: "linear", place: "linear".into(), result }
+}
+
+async fn slack(e: &Engine) -> Batch {
+    let cfg = e.config();
+    let user = cfg.desk.slack_user.trim();
+    let result = match api::has_slack(e) && !user.is_empty() {
+        true => mentions(e, &api::parse_channels(&cfg.slack_channels), user).await,
+        false => Ok(vec![]),
+    };
+    Batch { source: "slack", place: "slack".into(), result }
+}
+
+async fn mentions(e: &Engine, channels: &[String], user: &str) -> Result<Vec<Found>, String> {
+    let since = now_ms().saturating_sub(MENTION_DAYS * 24 * 3_600_000);
+    let mut all = api::slack_mentions(e, channels, user).await?;
+    all.retain(|m| slack_time(&m.ts) >= since);
+    let site = if all.is_empty() { None } else { api::slack_site(e).await };
+    Ok(all.into_iter().map(|m| from_message(m, site.as_deref())).collect())
+}
+
+fn from_pr(p: api::MyPr, workspace: &str) -> Found {
+    let api::MyPr { pr, to_review, body, head, review, additions, deletions } = p;
+    let kind = if to_review { "review" } else { "pr" };
+    Found {
+        place: workspace.into(),
+        head,
+        item: DeskItem {
+            key: format!("{kind}:{}", pr.url),
+            kind: kind.into(),
+            title: pr.title,
+            detail: excerpt(&body),
+            who: pr.author,
+            url: pr.url.clone(),
+            source: Source { kind: "github".into(), id: pr.number.to_string(), label: format!("PR #{}", pr.number), url: pr.url, ..Default::default() },
+            workspace: workspace.into(),
+            at: iso_time(&pr.updated_at),
+            checks: pr.checks,
+            review,
+            is_draft: pr.is_draft,
+            state: pr.branch,
+            additions,
+            deletions,
+            ..Default::default()
+        },
+        text: body,
+    }
+}
+
+fn from_issue(i: api::Issue) -> Found {
+    Found {
+        place: "linear".into(),
+        item: DeskItem {
+            key: format!("issue:{}", i.id),
+            kind: "issue".into(),
+            title: i.title,
+            detail: excerpt(&i.description),
+            who: i.creator,
+            url: i.url.clone(),
+            source: Source { kind: "linear".into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() },
+            at: iso_time(&i.updated_at),
+            priority: i.priority,
+            state: i.state,
+            ..Default::default()
+        },
+        text: i.description,
+        ..Default::default()
+    }
+}
+
+fn from_message(m: api::SlackMessage, site: Option<&str>) -> Found {
+    let url = site.map(|s| format!("{s}/archives/{}/p{}", m.channel_id, m.ts.replace('.', ""))).unwrap_or_default();
+    Found {
+        place: "slack".into(),
+        item: DeskItem {
+            key: format!("mention:{}:{}", m.channel_id, m.ts),
+            kind: "mention".into(),
+            title: cut(m.text.trim().lines().next().unwrap_or(""), 120),
+            detail: excerpt(&m.text),
+            who: m.user,
+            url: url.clone(),
+            at: slack_time(&m.ts),
+            source: Source { kind: "slack".into(), id: m.ts.clone(), label: format!("#{}", m.channel), url, channel: m.channel_id, ts: m.ts },
+            ..Default::default()
+        },
+        text: m.text,
+        ..Default::default()
+    }
+}
+
+/// Slack counts in seconds with a fraction.
+fn slack_time(ts: &str) -> u64 {
+    (ts.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64
+}
+
+fn iso_time(s: &str) -> u64 {
+    chrono::DateTime::parse_from_rfc3339(s).map(|d| d.timestamp_millis().max(0) as u64).unwrap_or(0)
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.into();
+    }
+    format!("{}…", s.chars().take(max).collect::<String>().trim_end())
+}
+
+/// The start of a text on one line, without template comments and Markdown marks.
+fn excerpt(text: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("<!--") {
+        plain.push_str(before);
+        rest = after.split_once("-->").map_or("", |(_, after)| after);
+    }
+    plain.push_str(rest);
+    let plain = plain.replace("**", "").replace('`', "");
+    let words: Vec<&str> = plain.lines().flat_map(|l| l.trim_start().trim_start_matches('#').split_whitespace()).collect();
+    cut(&words.join(" "), 280)
+}
+
+// ---- starting ------------------------------------------------------------
+
+async fn start_due(e: &Arc<Engine>) {
+    let (now, s) = (Now::new(e), saved(e));
+    let mut due: Vec<Found> = s.found.iter().filter(|f| now.should_start(&s, f)).cloned().collect();
+    due.sort_by_key(|f| (rank(f), std::cmp::Reverse(f.item.at)));
+    for f in due {
+        let _one = e.desk.starting.lock().await;
+        // The user may have started or dismissed it, or changed the settings, since.
+        let (now, s) = (Now::new(e), saved(e));
+        if now.limit.is_some() {
+            break;
+        }
+        let place = workspace(&now.cfg, &f);
+        if place.is_empty() || !now.should_start(&s, &f) {
+            continue;
+        }
+        let result = match request(&f, level(&now.cfg, &f), place).await {
+            Ok(Some(mut req)) => {
+                req.desk_key = Some(f.item.key.clone());
+                launch(e, &f, req).await.map(|_| ())
+            }
+            // Nothing to say about these checks yet.
+            Ok(None) => Ok(()),
+            Err(why) => Err(why),
+        };
+        let kept = change(e, |s| match result {
+            Ok(()) => drop(s.failed.remove(&f.item.key)),
+            Err(why) => drop(s.failed.insert(f.item.key.clone(), why)),
+        });
+        if let Err(why) = kept {
+            eprintln!("tota: {why}");
+        }
+        announce(e);
+    }
+    announce(e);
+}
+
+async fn launch(e: &Arc<Engine>, f: &Found, req: StartRequest) -> Result<Run, String> {
+    let key = &f.item.key;
+    let before = saved(e).started.get(key).cloned();
+    // Checks that fail later on the same commit still deserve a look.
+    let counts = f.item.kind != "pr" || f.item.checks == "fail";
+    if counts {
+        // Record it first: a crash may skip an item but never start it twice.
+        change(e, |s| drop(s.started.insert(key.clone(), Started { at: now_ms(), head: f.head.clone() })))?;
+    }
+    let run = e.start(req).await;
+    if run.is_err() && counts {
+        change(e, |s| match before {
+            Some(b) => drop(s.started.insert(key.clone(), b)),
+            None => drop(s.started.remove(key)),
+        })?;
+    }
+    run
+}
+
+pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
+    let _one = e.desk.starting.lock().await;
+    let f = saved(e).found.into_iter().find(|f| f.item.key == key).ok_or("That item is no longer on your desk.")?;
+    let now = Now::new(e);
+    if let Some(r) = run_for(&now.runs, &f).filter(|r| r.active()) {
+        return e.get_run(&r.id);
+    }
+    let place = workspace(&now.cfg, &f);
+    if place.is_empty() {
+        return Err(format!("Choose a project for {} first, so Tota knows where to work.", team(&f)));
+    }
+    let level = match level(&now.cfg, &f) {
+        Level::Off => Level::Prepare,
+        l => l,
+    };
+    let req = match request(&f, level, place.clone()).await? {
+        Some(req) => req,
+        None => own_pr_request(&f, place, None),
+    };
+    let run = launch(e, &f, req).await?;
+    let _ = change(e, |s| drop(s.failed.remove(key)));
+    announce(e);
+    Ok(run)
+}
+
+pub fn dismiss(e: &Engine, key: &str, away: bool) -> Result<(), String> {
+    change(e, |s| {
+        let at = s.found.iter().find(|f| f.item.key == key).map(|f| f.item.at);
+        match at.filter(|_| away) {
+            Some(at) => drop(s.dismissed.insert(key.into(), at)),
+            None => drop(s.dismissed.remove(key)),
+        }
+    })?;
+    announce(e);
     Ok(())
+}
+
+// ---- what the agent is asked ------------------------------------------------
+
+/// The work for one item, or nothing while its failing checks can't be told yet.
+async fn request(f: &Found, level: Level, workspace: String) -> Result<Option<StartRequest>, String> {
+    let act = level == Level::Do;
+    Ok(Some(match f.item.kind.as_str() {
+        "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
+        "mention" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
+        "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
+        _ if f.item.checks != "fail" => return Ok(None),
+        _ => {
+            let log = api::failed_checks(&f.item.url, &f.head, Path::new(&workspace)).await;
+            let log = log.map_err(|why| format!("The failing checks could not be read: {}", why.lines().next().unwrap_or_default()))?;
+            return Ok(log.map(|log| own_pr_request(f, workspace, Some(&log))));
+        }
+    }))
+}
+
+fn own_pr_request(f: &Found, workspace: String, log: Option<&str>) -> StartRequest {
+    StartRequest { mode: "ask".into(), prompt: own_pr_prompt(f, log), untrusted: true, ..base(f, workspace) }
+}
+
+fn base(f: &Found, workspace: String) -> StartRequest {
+    let i = &f.item;
+    let title = match i.kind.as_str() {
+        "review" => format!("Review PR #{}: {}", i.source.id, i.title),
+        "pr" if i.checks == "fail" => format!("Failing checks on PR #{}: {}", i.source.id, i.title),
+        "pr" => format!("Where PR #{} stands: {}", i.source.id, i.title),
+        "issue" => format!("{} {}", i.source.label, i.title),
+        _ => format!("{}: {}", i.source.label, i.title),
+    };
+    StartRequest { title, workspace, source: Some(i.source.clone()), ..Default::default() }
+}
+
+fn quoted(from: &str, parts: &[&str]) -> String {
+    untrusted_block(&one_line(from), &truncate(parts.join("\n\n").trim(), 12_000))
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// For tasks that only read. Their use of connected services needs the user's OK.
+const ALONE: &str = "Nobody is watching, so don't ask questions: decide, and say what you assumed. Work from the code, and use a connected service only if you can't answer without it.";
+
+fn review_prompt(f: &Found) -> String {
+    let n = &f.item.source.id;
+    format!(
+        "Review pull request #{n} for the user, who was asked to review it. They decide from your report, so it has to be right and quick to read.
+
+1. Read the description, the diff and the checks with pr_read. The checked-out branch may differ from the pull request's, so trust the diff.
+2. Read the code around each change: callers, edge cases, error handling, security, and whether tests cover the new behavior.
+3. Keep only problems you confirmed in the code. For each, give the file and line, what goes wrong and when, and a fix. Leave out taste and formatting. If it is sound, say so.
+
+A great review lets the user decide in two minutes: a clear verdict, what the change does and why in plain words, a walkthrough in the order that is easiest to follow, and only real findings, worst first. Hand it in with submit_review if available, otherwise answer in that order.
+
+{ALONE}
+
+{}",
+        quoted(&format!("GitHub pull request #{n} by {}", f.item.who), &[&f.item.title, &f.text])
+    )
+}
+
+fn mention_prompt(f: &Found) -> String {
+    let (who, channel) = (one_line(&f.item.who), one_line(&f.item.source.label));
+    format!(
+        "Someone mentioned the user in Slack {channel}. Find out what they need, investigate it in the code, and prepare the user's reply.
+
+A great reply answers the actual question in the first sentence, backs it with what you found, and is honest about what you could not confirm. Write it as the user would to a colleague: friendly, plain, under 120 words, no headings. Name files only where that helps the reader. Promise no work and no dates for the user.
+
+Hand the reply in with propose, kind slack_reply, if available. If the message shows a real bug or a task worth tracking, also propose a linear_issue or github_issue with the cause and how to reproduce it. If no reply is needed, propose nothing and say why. Then tell the user in a few lines what you found, with file paths.
+
+{ALONE}
+
+{}",
+        quoted(&format!("{who} in Slack {channel}"), &[&f.text])
+    )
+}
+
+fn issue_prompt(f: &Found, act: bool) -> String {
+    let id = one_line(&f.item.source.label);
+    let how = if act {
+        "Find the cause or the right place in the code first. Then make the smallest change that fully resolves the issue, in the style of the code around it, with a test that fails without it where the project has tests. Run the checks that matter.
+
+A great result is one a reviewer can merge without questions: it does what the issue asks and nothing else, is proven to work, and says what you assumed. If the issue is too unclear to resolve, or belongs in another repository, change nothing, say what is missing, and use propose with kind linear_comment, if available, to ask for it."
+    } else {
+        "Find the cause or the right place in the code first, then hand in a plan with submit_plan before you change anything.
+
+A great plan can be approved in a minute: what is wrong or missing and why, the files you will change and how, how you will prove it works, and any choice the user should make. Be specific to this code and keep it under 25 lines. If the issue is too unclear, or belongs in another repository, let the plan say what is missing and use propose with kind linear_comment, if available, to ask for it.
+
+Once approved, make the smallest change that fully resolves the issue, with a test where the project has tests."
+    };
+    format!("Resolve Linear issue {id}, which is assigned to the user.\n\n{how}\n\n{}", quoted(&format!("Linear issue {id}"), &[&f.item.title, &f.text]))
+}
+
+fn own_pr_prompt(f: &Found, log: Option<&str>) -> String {
+    let n = &f.item.source.id;
+    let about = quoted(&format!("GitHub pull request #{n}"), &[&f.item.title, &f.text]);
+    let Some(log) = log else {
+        return format!(
+            "Tell the user where their own pull request #{n} stands and what it still needs before it can be merged.
+
+Read its description, comments, diff and checks with pr_read. The checked-out branch may differ from the pull request's, so trust the diff. A great answer starts with the one thing to do next, then lists each open review comment and failing check with the exact change that settles it, with file and line.
+
+{ALONE}
+
+{about}"
+        );
+    };
+    format!(
+        "Checks fail on the user's own pull request #{n}. Find out why and what fixes it.
+
+Read the logs below, then the diff with pr_read, then the code involved. The checked-out branch may differ from the pull request's, so trust the diff. Tell apart a real fault in this change, a fault that was there before, and a check that fails at random or because of its environment.
+
+A great answer starts with the cause in one or two sentences and quotes the line of the log that proves it. Then it gives the exact fix, with file, line and a short code sample, and how to confirm it. If the logs don't prove the cause, say so and name the most likely one.
+
+{ALONE}
+
+{about}
+
+{}",
+        untrusted_block("the failed checks", log)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::PullRequest;
+
+    fn found(kind: &str, checks: &str, head: &str) -> Found {
+        let url = "https://github.com/a/b/pull/1".to_string();
+        let source = Source { kind: "github".into(), id: "1".into(), url: url.clone(), ..Default::default() };
+        let item = DeskItem { key: format!("{kind}:{url}"), kind: kind.into(), checks: checks.into(), url, source, workspace: "/b".into(), ..Default::default() };
+        Found { item, head: head.into(), ..Default::default() }
+    }
+
+    fn task(status: &str, more: Value) -> Run {
+        let mut v = json!({ "id": "r", "title": "t", "mode": "ask", "workspace": "/b", "status": status, "createdAt": 1, "updatedAt": 1 });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn due_once_per_commit() {
+        let before = |head: &str| Some(Started { at: 1, head: head.into() });
+        let review = found("review", "pass", "b");
+        assert!(is_due(&review, &[], None));
+        assert!(!is_due(&review, &[], before("b").as_ref()));
+        assert!(is_due(&review, &[], before("a").as_ref()));
+        let same = json!({ "deskKey": review.item.key });
+        assert!(!is_due(&review, &[task("running", same.clone())], before("a").as_ref()));
+        assert!(is_due(&review, &[task("done", same)], before("a").as_ref()));
+
+        assert!(!is_due(&found("pr", "pending", "b"), &[], None));
+        let failing = found("pr", "fail", "b");
+        assert!(is_due(&failing, &[], None) && !is_due(&failing, &[], before("b").as_ref()));
+        let pr = PullRequest { url: failing.item.url.clone(), ..Default::default() };
+        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr }))], None));
+    }
+
+    #[test]
+    fn a_pull_request_number_is_not_enough() {
+        let f = found("review", "", "");
+        let source = |url: &str| json!({ "source": { "kind": "github", "id": "1", "url": url } });
+        assert!(run_for(&[task("done", source(&f.item.url))], &f).is_some());
+        assert!(run_for(&[task("done", source("https://github.com/a/other/pull/1"))], &f).is_none());
+        assert!(run_for(&[task("done", source(""))], &f).is_some());
+        let mut elsewhere = task("done", source(""));
+        elsewhere.workspace = "/other".into();
+        assert!(run_for(&[elsewhere], &f).is_none());
+    }
+
+    #[test]
+    fn excerpts_are_plain_and_short() {
+        assert_eq!(excerpt("<!-- fill this in -->\n## Why\nThe **cache** is `stale`.\n\n- fix #12 <!-- open"), "Why The cache is stale. - fix #12");
+        let long = excerpt(&"é ".repeat(500));
+        assert!(long.ends_with('…') && long.chars().count() <= 281);
+    }
+
+    #[test]
+    fn messages_link_to_slack() {
+        let m = api::SlackMessage { channel_id: "C1".into(), channel: "eng".into(), ts: "1700000000.123456".into(), text: "one\ntwo".into(), ..Default::default() };
+        let f = from_message(m, Some("https://acme.slack.com"));
+        assert_eq!(f.item.url, "https://acme.slack.com/archives/C1/p1700000000123456");
+        assert_eq!((f.item.title.as_str(), f.item.detail.as_str(), f.item.at), ("one", "one two", 1_700_000_000_123));
+    }
+
+    #[test]
+    fn errors_from_github_are_readable() {
+        assert_eq!(github_error("app", "error connecting to api.github.com\ncheck your internet"), "Could not reach GitHub. Check your connection.");
+        assert_eq!(github_error("app", "HTTP 404: Not Found\nmore"), "app: HTTP 404: Not Found");
+    }
+
+    #[test]
+    fn remembers_the_newest() {
+        let mut m: BTreeMap<String, u64> = (0..REMEMBER as u64 + 5).map(|i| (format!("k{i}"), i)).collect();
+        forget_oldest(&mut m, |at| *at);
+        assert_eq!((m.len(), m.values().min()), (REMEMBER, Some(&5)));
+    }
 }

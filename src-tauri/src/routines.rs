@@ -4,8 +4,8 @@
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::integrations as api;
 use crate::store::{Routine, Source};
-use crate::util::now_ms;
-use chrono::{DateTime, Local, NaiveTime, TimeZone};
+use crate::util::{is_today, now_ms};
+use chrono::{DateTime, Local, NaiveTime};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,8 +99,6 @@ fn unmark(engine: &Engine, before: &Routine, key: Option<&str>) -> Result<(), St
 }
 
 fn started_today(engine: &Engine) -> u32 {
-    let today = Local::now().date_naive();
-    let is_today = |ms: u64| Local.timestamp_millis_opt(ms as i64).single().is_some_and(|d| d.date_naive() == today);
     engine.list_runs().iter().filter(|r| r.routine_id.is_some() && is_today(r.created_at)).count() as u32
 }
 
@@ -245,6 +243,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::store::Trigger;
+    use chrono::TimeZone;
 
     #[test]
     fn daily_schedule_fires_once() {

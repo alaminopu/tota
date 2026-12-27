@@ -439,6 +439,9 @@ impl Paths {
     pub fn routines(&self) -> PathBuf {
         self.home.join("routines.json")
     }
+    pub fn desk(&self) -> PathBuf {
+        self.home.join("desk.json")
+    }
     pub fn secrets(&self) -> PathBuf {
         self.home.join("secrets.json")
     }
