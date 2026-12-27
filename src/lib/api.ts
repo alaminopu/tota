@@ -11,7 +11,7 @@ export const api = {
   saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
-  send: (id: string, text: string) => invoke<void>('send_message', { id, text }),
+  send: (id: string, text: string, edits?: { allowEdits: boolean; planFirst: boolean; includeUncommitted: boolean }) => invoke<void>('send_message', { id, text, ...edits }),
   stop: (id: string) => invoke<void>('stop_run', { id }),
   answer: (id: string, gate: string, response: unknown) =>
     invoke<void>('answer_gate', { id, gate, response }),

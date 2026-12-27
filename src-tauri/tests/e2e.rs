@@ -454,6 +454,71 @@ async fn ask_mode_cannot_write() {
     assert!(tool(&r, "git_read")[0].output.as_ref().unwrap().contains("+changed"));
 }
 
+/// Without the OS sandbox (as on Linux and Windows) a task switched to editing
+/// must still never touch the user's own folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn access_switched_without_a_sandbox_stays_in_the_copy() {
+    let Some(t) = setup("switch-plain") else { return };
+    let mut c = t.engine.config();
+    c.sandbox = false;
+    t.engine.save_config(c).unwrap();
+    let id = t.start("READONLY", "ask").await;
+    t.done(&id).await;
+    t.engine.allow_edits(&id, false, false).await.unwrap();
+    t.engine.send(&id, "BUILD now").unwrap();
+    let r = t.done(&id).await;
+    assert!(!t.repo.join("hello.txt").exists(), "wrote to the user's folder");
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert!(Path::new(r.worktree.as_ref().unwrap()).join("hello.txt").exists());
+    let session = std::fs::read_to_string(r.session_file.unwrap()).unwrap();
+    let head: Value = serde_json::from_str(session.lines().next().unwrap()).unwrap();
+    assert_eq!(head["cwd"].as_str(), r.worktree.as_deref());
+}
+
+/// Every kind of task can be read-only or allowed to edit, and only ever edits its own copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn access_can_be_chosen() {
+    let Some(t) = setup("ask-edit") else { return };
+    std::fs::write(t.repo.join("base.txt"), "mine\n").unwrap();
+
+    // From the start.
+    let r = t.done(&t.start_with("BUILD it", "ask", |r| r.can_edit = Some(true)).await).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert!(!t.repo.join("hello.txt").exists());
+    assert!(Path::new(r.worktree.as_ref().unwrap()).join("hello.txt").exists());
+
+    // Partway through: read-only until allowed, then in a copy of its own.
+    let id = t.start("READONLY", "ask").await;
+    let r = t.done(&id).await;
+    assert!(r.worktree.is_none() && !r.edits());
+    t.engine.send(&id, "MORE still read-only").unwrap();
+    t.done(&id).await;
+    assert!(!t.repo.join("more.txt").exists());
+    t.engine.allow_edits(&id, false, true).await.unwrap();
+    t.engine.send(&id, "BUILD now").unwrap();
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    let copy = PathBuf::from(r.worktree.as_ref().unwrap());
+    assert!(copy.join("hello.txt").exists() && !t.repo.join("hello.txt").exists());
+    assert_eq!(tool(&r, "bash")[0].output.as_ref().unwrap().lines().next(), Some("hello"), "shell runs in the copy");
+    assert_eq!(std::fs::read_to_string(copy.join("base.txt")).unwrap().trim(), "mine");
+
+    // A review that may edit, with a plan first when switched on later.
+    let id = t.start("READONLY", "review").await;
+    t.done(&id).await;
+    t.engine.allow_edits(&id, true, false).await.unwrap();
+    t.engine.send(&id, "PLAN it").unwrap();
+    t.gate(&id, "plan", json!({ "approved": true })).await;
+    let r = t.done(&id).await;
+    assert_eq!(r.status, Status::Review, "{r:#?}");
+    assert!(!t.repo.join("late.txt").exists() && !t.repo.join("early.txt").exists());
+
+    // Code can be read-only, and then has no copy, no shell and no way to write.
+    let r = t.done(&t.start_with("BUILD it", "code", |r| r.can_edit = Some(false)).await).await;
+    assert!(r.worktree.is_none() && !t.repo.join("hello.txt").exists());
+    assert!(tool(&r, "write").iter().chain(&tool(&r, "bash")).all(|m| m.ok == Some(false)), "{r:#?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn questions_reach_the_user() {
     let Some(t) = setup("question") else { return };

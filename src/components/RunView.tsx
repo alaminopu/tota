@@ -6,7 +6,7 @@ import type { Changes, Message, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
-import { baseName, isActive, modeName, money, plural } from '../lib/format';
+import { baseName, canEdit, isActive, modeName, money, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
 import { Code } from './Code';
 import Diff from './Diff';
@@ -33,7 +33,7 @@ export default function RunView({
   const tabs = useMarker<HTMLDivElement>();
   const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : 'chat');
   const active = isActive(run.status);
-  const hasTree = run.mode === 'code' && !!run.worktree;
+  const hasTree = canEdit(run) && !!run.worktree;
 
   // Show the result when a run you are watching finishes.
   const before = useRef(run.status);
@@ -108,7 +108,7 @@ export default function RunView({
         <Menu items={menu} />
       </header>
 
-      {run.mode === 'code' && (
+      {canEdit(run) && (
         <div className="tabs" role="tablist" ref={tabs}>
           <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
             Conversation
@@ -123,7 +123,7 @@ export default function RunView({
       {run.pr && <PrBar run={run} tota={tota} />}
 
       <div key={tab} className="tab-body">
-      {tab === 'changes' && run.mode === 'code' ? (
+      {tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} />
       ) : (
         <>
@@ -131,7 +131,7 @@ export default function RunView({
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
-          {run.mode === 'review' && run.status === 'done' && lastReply && (
+          {run.mode === 'review' && !active && !run.outcome && lastReply && (canEdit(run) ? run.source?.kind === 'github' : run.status === 'done') && (
             <ReviewActions run={run} review={lastReply} tota={tota} onStarted={onStarted} />
           )}
           {run.status === 'review' && (

@@ -1,4 +1,6 @@
 export type Mode = 'code' | 'review' | 'ask';
+/** What a task may do: only look, edit after you approve a plan, or edit right away. */
+export type Access = 'read' | 'plan' | 'edit';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
 
 export interface Message {
@@ -47,6 +49,8 @@ export interface Run {
   id: string;
   title: string;
   mode: Mode;
+  /** Unset on tasks from older versions. */
+  allowEdits?: boolean | null;
   workspace: string;
   status: Status;
   createdAt: number;
@@ -245,6 +249,8 @@ export interface StartRequest {
   mode: Mode;
   workspace: string;
   planFirst?: boolean;
+  /** Whether it may change files, in its own copy. Unset: only Code tasks may. */
+  canEdit?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
 }

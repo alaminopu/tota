@@ -99,7 +99,8 @@ async function play() {
       await pause(28);
     }
     await pause(400);
-    await click(() => [...document.querySelectorAll<HTMLElement>('.composer .check')].find((l) => l.textContent?.includes('Plan first'))?.querySelector('input'));
+    await click(() => document.querySelector<HTMLElement>('.access .picker-button'));
+    await click(() => document.querySelector<HTMLElement>('.access .picker-list .plan'));
     await click(() => document.querySelector<HTMLButtonElement>('.send:not(:disabled)'));
 
     step(1);

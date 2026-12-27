@@ -59,3 +59,6 @@ export function statusTone(r: Run): string {
   if (r.status === 'done' && r.outcome !== 'discarded') return 'sage';
   return '';
 }
+
+/** Whether the task works in its own copy and may change it. */
+export const canEdit = (r: Pick<Run, 'mode' | 'allowEdits' | 'worktree'>) => r.allowEdits ?? (r.mode === 'code' || !!r.worktree);

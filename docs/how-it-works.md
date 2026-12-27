@@ -9,4 +9,6 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 You can run tasks in several projects at once; the sidebar lists your projects and what is waiting in each.
 
-**Review** and **Ask** tasks are read-only. **Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
+Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits) or **Edit**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits always works in its own copy.
+
+**Inbox** starts tasks from Linear issues, pull requests and Slack messages. **Routines** start tasks on a schedule or when something new arrives, while the app is open. They never push or post.
