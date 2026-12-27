@@ -3,7 +3,7 @@
 use super::*;
 use super::proposals::tools;
 use tota_lib::desk::{self, Desk, DeskItem};
-use tota_lib::integrations::slack_people;
+use tota_lib::integrations::{slack_people, slack_save, slack_tools};
 
 /// The fake Linear has one list for everybody, so these tests take turns.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -103,6 +103,35 @@ async fn slack_people_are_humans_sorted_by_name() {
     let Some(t) = setup("desk-people") else { return };
     let names: Vec<String> = slack_people(&t.engine).await.unwrap().into_iter().map(|p| format!("{} {}", p.id, p.name)).collect();
     assert_eq!(names, ["U5 ali", "U1 Maya B", "U3 zoe"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_personal_slack_token_also_gives_tasks_its_tools() {
+    let Some(t) = setup("desk-slack") else { return };
+    let e = &t.engine;
+    let saved = || e.secrets().slack_token;
+    assert!(slack_save(e, "xapp-1").await.is_err() && saved().is_empty());
+
+    assert_eq!(slack_save(e, "xoxb-1").await.unwrap(), "");
+    assert!(saved() == "xoxb-1" && e.mcp.preset("slack").is_none());
+    assert!(slack_tools(e).await.unwrap_err().contains("personal token"));
+
+    // Names the user already gave to servers of their own are no problem.
+    for name in ["slack", "Slack tools"] {
+        e.mcp.save(tota_lib::mcp::Server { name: name.into(), url: "https://example.com/mcp".into(), enabled: true, ..Default::default() }, None).await.unwrap();
+    }
+    assert_eq!(slack_save(e, "xoxp-1").await.unwrap(), "U1");
+    let tools = e.mcp.preset("slack").unwrap();
+    assert!(tools.enabled && tools.url.ends_with("/slack/mcp"), "{tools:?}");
+    assert!(e.mcp.list()[2]["hasToken"] == true && !e.mcp.list().to_string().contains("xoxp"));
+
+    // A new token goes to the same service, and disconnecting takes the tools along.
+    slack_save(e, "xoxp-2").await.unwrap();
+    assert_eq!((e.mcp.preset("slack").unwrap().id, e.mcp.names().len()), (tools.id.clone(), 3));
+    // Also when they were given another token in between.
+    e.mcp.save(tools, Some(serde_json::from_value(json!({ "token": "xoxp-3" })).unwrap())).await.unwrap();
+    slack_save(e, "").await.unwrap();
+    assert!(saved().is_empty() && e.mcp.preset("slack").is_none() && e.mcp.names().len() == 2);
 }
 
 #[cfg(unix)]

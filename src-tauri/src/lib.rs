@@ -46,7 +46,7 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
 /// Tokens never go to the UI, only whether they are set.
 fn secret_state(e: &Engine) -> Value {
     let s = e.secrets();
-    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty(), "calendar": !s.calendar_url.is_empty() })
+    json!({ "slack": !s.slack_token.is_empty(), "slackAs": integrations::slack_as(&s.slack_token), "linear": !s.linear_api_key.is_empty(), "calendar": !s.calendar_url.is_empty() })
 }
 
 #[tauri::command]
@@ -65,10 +65,11 @@ async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
     let value = value.trim().to_string();
     match name.as_str() {
         "slack" => {
-            if !value.is_empty() && !value.starts_with("xox") {
-                return Err("That does not look like a Slack bot token. It starts with `xoxb-`.".into());
-            }
-            e.update_secrets(|s| s.slack_token = value)?;
+            let me = integrations::slack_save(&e, &value).await?;
+            connect_slack_tools(&e);
+            let mut v = secret_state(&e);
+            v["slackMe"] = json!(me);
+            return Ok(v);
         }
         "linear" => e.update_secrets(|s| s.linear_api_key = value)?,
         "calendar" => {
@@ -78,6 +79,21 @@ async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
         _ => return Err("Unknown setting.".into()),
     }
     Ok(secret_state(&e))
+}
+
+/// In the background: the page shows how it went.
+fn connect_slack_tools(e: &Arc<Engine>) {
+    if let Some(id) = e.mcp.preset("slack").map(|s| s.id) {
+        let mcp = e.mcp.clone();
+        tauri::async_runtime::spawn(async move { mcp.connect(&id).await });
+    }
+}
+
+#[tauri::command]
+async fn add_slack_tools(e: Eng<'_>) -> Res<()> {
+    integrations::slack_tools(&e).await?;
+    connect_slack_tools(&e);
+    Ok(())
 }
 
 #[tauri::command]
@@ -489,7 +505,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, save_config, save_howto, save_secret, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            boot, save_config, save_howto, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_autopilot, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, post_review,
             discard_run, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,

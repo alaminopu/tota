@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { Check, X } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import Logo from './Logo';
-import { openLink, Setting } from './ui';
+import { openLink, Setting, still } from './ui';
 
 const NAMES: Record<string, string> = {
   anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', openrouter: 'OpenRouter', groq: 'Groq', xai: 'xAI', mistral: 'Mistral',
@@ -23,12 +23,14 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   const [model, setModel] = useState('');
   const [thinking, setThinking] = useState('medium');
   const [key, setKey] = useState('');
+  const keyField = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [signing, setSigning] = useState<string | null>(null);
   const [page, setPage] = useState<{ url: string; instructions: string } | null>(null);
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null);
   useEffect(() => {
-    if (!pi) return;
+    // A key being typed belongs to the provider chosen next to it.
+    if (!pi || key) return;
     setProvider(pi.defaultProvider || Object.keys(pi.recommended)[0] || pi.configuredProviders[0] || 'anthropic');
     setModel(pi.defaultModel);
     setThinking(pi.defaultThinkingLevel);
@@ -73,6 +75,20 @@ export default function AgentTab({ tota }: { tota: Tota }) {
   // Providers added by a pi package come without a recommendation, so the user picks.
   const mustPick = !best && models.length > 0;
 
+  const claudeKey = pi.kinds.anthropic === 'api_key' || (!!pi.recommended.anthropic && !signedIn('anthropic'));
+
+  const addClaudeKey = () => {
+    if (provider !== 'anthropic') setKey('');
+    setProvider('anthropic');
+    setModel('');
+    setTest(null);
+    // The field may only appear with this provider.
+    requestAnimationFrame(() => {
+      keyField.current?.scrollIntoView({ block: 'center', behavior: still() ? 'instant' : 'smooth' });
+      keyField.current?.focus({ preventScroll: true });
+    });
+  };
+
   const save = async (next = { provider, model, key: key.trim() }) => {
     setBusy(true);
     setTest(null);
@@ -108,6 +124,55 @@ export default function AgentTab({ tota }: { tota: Tota }) {
 
   return (
     <>
+      <h2>Claude</h2>
+      <div className="panel">
+        <Setting
+          icon={<Logo id="anthropic" name="Claude" />}
+          title="Claude"
+          help={
+            signedIn('anthropic') ? (
+              <>
+                Signed in through pi. According to pi, Anthropic bills this as{' '}
+                <button className="link" onClick={() => openLink('https://claude.ai/settings/usage')}>
+                  extra usage
+                </button>
+                , per token, and not from your plan’s limits.
+              </>
+            ) : claudeKey ? (
+              'Uses your API key. You pay per use in the Claude Console.'
+            ) : (
+              <>
+                Use a key from the{' '}
+                <button className="link" onClick={() => openLink('https://platform.claude.com/settings/keys')}>
+                  Claude Console
+                </button>
+                . Anthropic doesn’t let other apps sign in to a Claude plan.
+              </>
+            )
+          }
+        >
+          {signedIn('anthropic') || claudeKey ? (
+            <>
+              <span className="plus">{pi.defaultProvider === 'anthropic' ? 'In use' : signedIn('anthropic') ? 'Signed in' : 'Key saved'}</span>
+              {pi.defaultProvider !== 'anthropic' && (
+                <button className="btn" disabled={busy || !!signing} onClick={() => void save({ provider: 'anthropic', model: '', key: '' })}>
+                  Use Claude
+                </button>
+              )}
+              {signedIn('anthropic') && (
+                <button className="btn" onClick={() => forget('anthropic')}>
+                  Sign out
+                </button>
+              )}
+            </>
+          ) : (
+            <button className="btn primary" disabled={busy || !!signing} onClick={addClaudeKey}>
+              Add API key
+            </button>
+          )}
+        </Setting>
+      </div>
+
       <h2>Use a plan you already pay for</h2>
       <div className="panel">
         {PLANS.map((p) => (
@@ -175,26 +240,6 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             </button>
           )}
         </Setting>
-        {signedIn('anthropic') && (
-          <Setting
-            icon={<Logo id="anthropic" name="Claude" />}
-            title="Claude"
-            help={
-              <>
-                Signed in through pi. According to pi, Anthropic bills this as{' '}
-                <button className="link" onClick={() => openLink('https://claude.ai/settings/usage')}>
-                  extra usage
-                </button>
-                , per token, and not from your plan’s limits.
-              </>
-            }
-          >
-            <span className="plus">{pi.defaultProvider === 'anthropic' ? 'In use' : 'Signed in'}</span>
-            <button className="btn" onClick={() => forget('anthropic')}>
-              Sign out
-            </button>
-          </Setting>
-        )}
       </div>
 
       <h2>Model</h2>
@@ -224,7 +269,7 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             title="API key"
             help={signedIn(provider) ? 'Signed in through pi in your terminal. A key entered here replaces that.' : hasKey ? 'A key is saved. Enter a new one to replace it.' : 'Saved in pi’s own auth file, readable only by you.'}
           >
-            <input className="field" type="password" aria-label="API key" autoComplete="off" placeholder={hasKey ? '••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
+            <input ref={keyField} className="field" type="password" aria-label="API key" autoComplete="off" placeholder={hasKey ? '••••••••' : 'Paste key'} value={key} onChange={(e) => setKey(e.target.value)} />
           </Setting>
         )}
         <Setting title="Model" help={model || mustPick ? undefined : best ? 'Picks pi’s recommended model, and moves to newer ones as pi updates.' : 'Chosen for you once this provider is set up.'}>

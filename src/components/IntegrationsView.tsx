@@ -5,7 +5,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { CATALOG, type Preset } from '../lib/catalog';
 import { plural } from '../lib/format';
-import { CalendarSource, GithubSource, ServiceSource } from './InboxSources';
+import { CalendarSource, GithubSource, LinearSource, SlackSource } from './InboxSources';
 import Logo from './Logo';
 import { Menu, openLink, Reveal, still, Toggle } from './ui';
 
@@ -31,6 +31,14 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
   };
 
   const add = (p: Preset) => {
+    // One connection gives tasks Slack's tools and fills the inbox.
+    if (p.id === 'slack') {
+      if (tota.secrets.slackAs === 'user') return void tota.attempt(api.addSlackTools);
+      setDraft(null);
+      onSource('slack');
+      requestAnimationFrame(() => document.getElementById('source-slack')?.scrollIntoView({ block: 'start', behavior: still() ? 'instant' : 'smooth' }));
+      return;
+    }
     if (p.token || p.env) return setDraft({ preset: p });
     setDraft(null);
     void tota.attempt(async () => {
@@ -93,7 +101,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
       )}
 
       <h2>Your day, inbox and routines</h2>
-      <p className="dim">These fill your Today screen and inbox, and start routines. They are set up separately from the tools above.</p>
+      <p className="dim">These fill your Today screen and inbox, and start routines. Slack’s connection also gives tasks its tools. The others are set up separately from the tools above.</p>
       <div className="panel">
         {(['github', 'linear', 'slack', 'calendar'] as const).map((id) => {
           const feed = id === 'calendar' ? { configured: tota.secrets.calendar, error: null } : tota.inbox?.[id];
@@ -109,7 +117,7 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
                 </span>
               </button>
               <Reveal open={open}>
-                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : id === 'calendar' ? <CalendarSource tota={tota} /> : <ServiceSource tota={tota} kind={id} />}</div>
+                <div className="source-body">{id === 'github' ? <GithubSource tota={tota} /> : id === 'calendar' ? <CalendarSource tota={tota} /> : id === 'slack' ? <SlackSource tota={tota} /> : <LinearSource tota={tota} />}</div>
               </Reveal>
             </div>
           );
