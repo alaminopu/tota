@@ -232,6 +232,47 @@ fn looks_secret(path: &str) -> bool {
         || name == "credentials.json"
 }
 
+/// Does this text hold something that looks like a password, key or token?
+/// Talking about them is fine; only values count.
+pub fn has_credential(text: &str) -> bool {
+    const PREFIXES: [(&str, usize); 21] = [
+        ("ghp_", 30), ("gho_", 30), ("ghu_", 30), ("ghs_", 30), ("ghr_", 30), ("github_pat_", 30), ("glpat-", 20),
+        ("xoxb-", 20), ("xoxp-", 20), ("xoxa-", 20), ("xoxe-", 20), ("xapp-", 20), ("sk-", 24), ("sk_live_", 20), ("rk_live_", 20),
+        ("lin_api_", 20), ("npm_", 30), ("hf_", 30), ("AKIA", 20), ("ASIA", 20), ("AIza", 35),
+    ];
+    const NAMES: [&str; 7] = ["password", "passwd", "secret", "token", "api_key", "apikey", "access_key"];
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    // Random values have several digits. Names and placeholders rarely do.
+    let random = |s: &str| s.bytes().filter(u8::is_ascii_digit).count() >= 3 && s.bytes().any(|b| b.is_ascii_alphabetic());
+    // The value a text starts with, unless it goes on as code.
+    let value = |s: &str| {
+        let s = s.trim_start_matches([' ', '"', '\'', '`', '*']);
+        let end = s.find(|c: char| !part(c) && !matches!(c, '+' | '/' | '=')).unwrap_or(s.len());
+        end >= 16 && random(&s[..end]) && !s[end..].starts_with(['(', '['])
+    };
+    if text.contains("PRIVATE KEY-----") {
+        return true;
+    }
+    let token = |w: &str| PREFIXES.iter().any(|(p, min)| w.starts_with(p) && w.len() >= *min && (random(w) || w.starts_with("A")));
+    let jwt = |w: &str| w.starts_with("eyJ") && w.len() > 40 && w.trim_end_matches('.').matches('.').count() == 2;
+    if text.split(|c| !part(c)).any(token) || text.split(|c| !part(c) && c != '.').any(jwt) {
+        return true;
+    }
+    let assigned = text.char_indices().filter(|(_, c)| matches!(c, '=' | ':')).any(|(i, _)| {
+        let before = text[..i].trim_end_matches([' ', '"', '\'', '`', '*']);
+        let name = before.rsplit(|c| !part(c)).next().unwrap_or("").to_lowercase().replace('-', "_");
+        NAMES.iter().any(|n| name.contains(n)) && value(&text[i + 1..])
+    });
+    let bearer = ["Bearer ", "bearer "].iter().any(|b| text.split(b).skip(1).any(value));
+    // https://user:password@host
+    let in_url = text.split("://").skip(1).any(|u| {
+        let host = u.split(|c: char| c == '/' || c.is_whitespace()).next().unwrap_or("");
+        let password = host.rsplit_once('@').and_then(|(who, _)| who.split_once(':')).map_or("", |(_, p)| p);
+        password.len() >= 8 && password.bytes().any(|b| b.is_ascii_digit()) && !password.contains(['$', '{', '<'])
+    });
+    assigned || bearer || in_url
+}
+
 /// Small glob: `**` crosses directories, `*` stays within one. A pattern with
 /// no slash matches a file or directory name at any depth.
 pub fn glob_match(pattern: &str, path: &str) -> bool {
@@ -394,6 +435,37 @@ pub async fn remote_has_branch(repo: &Path, branch: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_in_text() {
+        // Put together here, so scanners don't take these for real ones.
+        let random = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6";
+        for bad in [
+            format!("use ghp_{random} for it"),
+            format!("`sk-ant-api03-{random}`"),
+            format!("(xoxb-{random})"),
+            format!("AKIA{}", "ABCDEFGHIJKLMNOP"),
+            format!("DB_PASSWORD={random}"),
+            format!("\"apiKey\": \"{random}\""),
+            format!("**Token:** `{random}`"),
+            format!("Authorization: Bearer {random}"),
+            "postgres://app:hunter2222@db.internal/x".into(),
+            "-----BEGIN RSA PRIVATE KEY-----".into(),
+            format!("eyJ{random}.{random}.{random}"),
+        ] {
+            assert!(has_credential(&bad), "{bad}");
+        }
+        for fine in [
+            "The token is read from process.env.GITHUB_TOKEN and starts with ghp_.",
+            "`password = get_password_from_request(req)` is never checked. é",
+            "API_KEY=your_api_key_goes_here",
+            "postgres://postgres:postgres@localhost:5432/app",
+            "Fixed in 3419914e8f1b2c3d4e5f60718293a4b5c6d7e8f9, see https://github.com/acme/app/pull/123",
+            "token: src/auth/token.rs:120",
+        ] {
+            assert!(!has_credential(fine), "{fine}");
+        }
+    }
 
     #[test]
     fn globs() {

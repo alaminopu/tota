@@ -32,6 +32,8 @@ To see Slack mentions, connect Slack and tell Tota which person you are. To see 
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Replies, comments and new issues wait as drafts you can edit before sending.
 
+A task can also prepare something to send: a reply in the Slack thread it came from, a comment on its Linear issue, a new Linear or GitHub issue, or a review comment on the pull request it reviewed. You can edit it, and it goes out when you send it. The agent can't choose another thread or issue to write to.
+
 ## Autopilot
 
 On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While the app is open, Tota then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
