@@ -22,7 +22,7 @@ export function pastBrief(day: Day | null, all: Run[]) {
 export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: Day | null; past: boolean; onOpen: (id: string) => void }) {
   if (!day) return null;
   const runs = runsOf(day, tota.runs);
-  if (!runs.length && !day.moments.length) return <Empty title={past ? 'A quiet day' : 'Nothing here yet'}>{past ? 'No task ran on this day.' : 'Your work will show up here on the day itself.'}</Empty>;
+  if (!runs.length && !day.moments.length) return <Empty title={day.spentUsd > 0 ? 'Nothing left to show' : past ? 'A quiet day' : 'Nothing here yet'}>{day.spentUsd > 0 ? 'The tasks from this day were deleted.' : past ? 'No task ran on this day.' : 'Your work will show up here on the day itself.'}</Empty>;
   return (
     <>
       {runs.length > 0 && (
