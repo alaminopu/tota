@@ -8,7 +8,7 @@ import { plural } from '../lib/format';
 import Logo from './Logo';
 import { openLink } from './ui';
 
-const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', jira_issue: 'jira', jira_comment: 'jira', github_issue: 'github', gitlab_issue: 'gitlab', pr_review: 'github' };
+const SERVICE = { slack_reply: 'slack', linear_issue: 'linear', linear_comment: 'linear', jira_issue: 'jira', jira_comment: 'jira', github_issue: 'github', gitlab_issue: 'gitlab', sentry_comment: 'sentry', pr_review: 'github' };
 
 /** Something the task wrote for you to send. You can change every word first. */
 const serviceOf = (p: Proposal, run: Run) => (p.kind === 'pr_review' && run.source?.kind === 'gitlab' ? 'gitlab' : SERVICE[p.kind]);

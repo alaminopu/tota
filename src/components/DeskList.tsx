@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AtSign, CircleDot, ExternalLink, GitPullRequest, SearchCheck, X } from 'lucide-react';
+import { AtSign, Bug, CircleDot, ExternalLink, GitPullRequest, SearchCheck, X } from 'lucide-react';
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -13,8 +13,8 @@ import Logo from './Logo';
 import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
-const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot };
-const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', slack: 'Slack' };
+const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, issue: CircleDot, error: Bug };
+const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', sentry: 'Sentry', slack: 'Slack' };
 const FEW = 5;
 
 type OnPr = (pr: PrPageOf) => void;
@@ -48,7 +48,7 @@ export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; des
         );
       })}
       {desk.errors.map((e) => (
-        <p key={e.source} className="desk-error">
+        <p key={e.source} className="desk-failed">
           <span className="minus">{SERVICES[e.source]} could not be checked.</span> {e.message}
         </p>
       ))}
@@ -66,7 +66,7 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
     i.source.label,
     showRepo && i.workspace && baseName(i.workspace),
     i.kind !== 'pr' && i.who,
-    i.kind === 'issue' && i.state,
+    (i.kind === 'issue' || i.kind === 'error') && i.state,
     i.additions + i.deletions > 0 && `+${i.additions} −${i.deletions}`,
     timeAgo(i.at),
   ].filter(Boolean);

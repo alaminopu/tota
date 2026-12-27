@@ -407,6 +407,7 @@ export default function (pi: any) {
 			jira_comment: "a comment on the Jira issue this task came from,",
 			jira_issue: "a new Jira issue, project",
 			gitlab_issue: "a new GitLab issue in",
+			sentry_comment: "a comment on the Sentry error this task came from,",
 			github_issue: "a new GitHub issue in",
 		};
 		const kinds = policy.proposals.map((o) => `- ${o.kind}: ${about[o.kind]} ${o.target}`).join("\n");

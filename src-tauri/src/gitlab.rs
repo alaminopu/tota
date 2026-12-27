@@ -87,7 +87,7 @@ fn path_in(remote: &str, host: &str) -> Option<String> {
 
 /// Try a token before it is saved. `raw` is the address of a GitLab, or empty for gitlab.com.
 pub async fn check(raw: &str, token: &str) -> Result<GitlabLogin, String> {
-    let mut login = GitlabLogin { host: host(raw)?, token: token.trim().into(), user: String::new() };
+    let mut login = GitlabLogin { host: host(raw, "gitlab.com", "GitLab")?, token: token.trim().into(), user: String::new() };
     if login.token.is_empty() {
         return Err("Enter an access token.".into());
     }
@@ -105,19 +105,20 @@ pub async fn check(raw: &str, token: &str) -> Result<GitlabLogin, String> {
     Ok(login)
 }
 
-fn host(raw: &str) -> Result<String, String> {
+/// The host of an address someone typed, or `usual` if they left it empty.
+pub(crate) fn host(raw: &str, usual: &str, service: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.starts_with("http://") {
         return Err("Tota only connects over https.".into());
     }
     let host = raw.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
-    if host.is_empty() || host == "www.gitlab.com" {
-        return Ok("gitlab.com".into());
+    if host.is_empty() || host.strip_prefix("www.") == Some(usual) {
+        return Ok(usual.into());
     }
     let (name, port) = host.split_once(':').unwrap_or((&host, "443"));
     let ok = name.contains('.') && !name.starts_with(['.', '-']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "-.".contains(c));
     if !ok || port.parse::<u16>().is_err() {
-        return Err("Enter the address of your GitLab, such as gitlab.com or git.acme.com.".into());
+        return Err(format!("Enter the address of your {service}, such as {usual}."));
     }
     Ok(host)
 }
@@ -669,9 +670,9 @@ mod tests {
             assert_eq!(path_in(remote, "gitlab.com").as_deref(), want, "{remote}");
         }
         assert_eq!(path_in("ssh://git@git.acme.com/a/b", "git.acme.com:8443").as_deref(), Some("a/b"));
-        assert_eq!((host("").unwrap(), host("https://Git.acme.com/dash?x").unwrap(), host("git.acme.com:8443").unwrap()), ("gitlab.com".into(), "git.acme.com".into(), "git.acme.com:8443".into()));
+        assert_eq!((host("", "gitlab.com", "").unwrap(), host("https://Git.acme.com/dash?x", "", "").unwrap(), host("git.acme.com:8443", "", "").unwrap()), ("gitlab.com".into(), "git.acme.com".into(), "git.acme.com:8443".into()));
         for bad in ["http://git.acme.com", "localhost", "a b.com", "me@git.acme.com", "git.acme.com:x"] {
-            assert!(host(bad).is_err(), "{bad}");
+            assert!(host(bad, "gitlab.com", "GitLab").is_err(), "{bad}");
         }
     }
 

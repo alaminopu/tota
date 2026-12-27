@@ -164,9 +164,13 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                 })
                 .collect())
         }
-        kind @ ("linear" | "jira") => {
+        kind @ ("linear" | "jira" | "sentry") => {
             let label = t.label.trim().to_lowercase();
-            let (name, (_, issues)) = if kind == "jira" { ("Jira", crate::jira::issues(engine).await?) } else { ("Linear", api::linear_issues(engine).await?) };
+            let (name, (_, issues)) = match kind {
+                "jira" => ("Jira", crate::jira::issues(engine).await?),
+                "sentry" => ("Sentry", crate::sentry::issues(engine).await?),
+                _ => ("Linear", api::linear_issues(engine).await?),
+            };
             let cfg = engine.config();
             Ok(issues
                 .into_iter()
@@ -242,7 +246,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     match t.kind.as_str() {
         "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
-        "slack" | "linear" | "jira" | "github" | "schedule" => Ok(()),
+        "slack" | "linear" | "jira" | "sentry" | "github" | "schedule" => Ok(()),
         _ => Err("Choose a trigger.".into()),
     }
 }

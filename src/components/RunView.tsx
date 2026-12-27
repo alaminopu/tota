@@ -607,7 +607,7 @@ function PrForm({
       ev?.summary,
       ev?.verification && `**Verification**\n${ev.verification}`,
       ev?.untested?.length && `**Not tested**\n${ev.untested.map((u) => `- ${u}`).join('\n')}`,
-      (src?.kind === 'linear' || src?.kind === 'jira') && `${src.kind === 'jira' ? 'Jira' : 'Linear'}: ${src.url || src.label}`,
+      (src?.kind === 'linear' || src?.kind === 'jira' || src?.kind === 'sentry') && `${{ linear: 'Linear', jira: 'Jira', sentry: 'Sentry' }[src.kind]}: ${src.url || src.label}`,
     ]
       .filter(Boolean)
       .join('\n\n'),

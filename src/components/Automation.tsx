@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AtSign, CircleDot, Folder, GitPullRequest, SearchCheck, Sparkles } from 'lucide-react';
+import { AtSign, Bug, CircleDot, Folder, GitPullRequest, SearchCheck, Sparkles } from 'lucide-react';
 import type { DeskConfig, WorkLevels } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -9,10 +9,11 @@ import { homeName, homeOf, projectFor } from '../lib/projects';
 import Picker from './Picker';
 import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
-type Kind = 'reviews' | 'mentions' | 'ownPrs' | 'issues';
+type Kind = keyof WorkLevels;
 export const ROWS: { kind: Kind; title: string; short: string; icon: React.ReactNode }[] = [
   { kind: 'reviews', title: 'Pull requests waiting for your review', short: 'Reviews', icon: <SearchCheck size={15} /> },
   { kind: 'mentions', title: 'Slack messages that mention you', short: 'Mentions', icon: <AtSign size={15} /> },
+  { kind: 'errors', title: 'Errors in Sentry', short: 'Errors', icon: <Bug size={15} /> },
   { kind: 'ownPrs', title: 'Your own pull requests', short: 'Your pull requests', icon: <GitPullRequest size={15} /> },
   { kind: 'issues', title: 'Issues assigned to you', short: 'Issues', icon: <CircleDot size={15} /> },
 ];
@@ -153,7 +154,7 @@ export function ProjectPicker({ tota, home, label }: { tota: Tota; home: string;
 function Projects({ tota }: { tota: Tota }) {
   const c = tota.config!;
   const homes = new Set(Object.keys(c.desk.projects));
-  tota.desk?.items.forEach((i) => ['issue', 'mention'].includes(i.kind) && !projectFor(c.desk.projects, i.source.kind, i.source.label) && homes.add(homeOf(c.desk.projects, i.source.kind, i.source.label)));
+  tota.desk?.items.forEach((i) => ['issue', 'error', 'mention'].includes(i.kind) && !projectFor(c.desk.projects, i.source.kind, i.source.label) && homes.add(homeOf(c.desk.projects, i.source.kind, i.source.label)));
   if (c.recentWorkspaces.length < 2 || homes.size === 0) return null;
   return (
     <>

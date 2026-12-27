@@ -8,6 +8,7 @@ const inbox = (issueAt = '2026-01-02T00:00:00Z') =>
     linear: on([{ id: 'i1', identifier: 'ENG-1', title: 'Issue', description: 'x', url: '', priority: 0, state: 'Todo', labels: [], assignee: '', updatedAt: issueAt }]),
     jira: on([]),
     gitlab: on([]),
+    sentry: on([]),
     github: on([{ number: 7, title: 'PR', branch: 'b', url: 'https://github.com/a/b/pull/7', author: 'me', isDraft: false, checks: 'pass', updatedAt: '2026-01-03T00:00:00Z' }]),
     slack: on([
       { channelId: 'C', channel: 'eng', ts: '1767225600.0001', user: 'Sam', text: 'Hi', isBot: false },
@@ -56,7 +57,7 @@ test('filters by source', () => {
 
 test('a Slack message is dismissed with a whole number, which is all the app can save', () => {
   const off = { configured: false, account: '', items: [] };
-  const [item] = collect({ linear: off, jira: off, github: off, gitlab: off, slack: { ...off, items: [{ channelId: 'C1', channel: 'help', ts: '1767225600.000123', user: 'Sam', text: 'Hi', isBot: false }] } });
+  const [item] = collect({ linear: off, jira: off, github: off, gitlab: off, sentry: off, slack: { ...off, items: [{ channelId: 'C1', channel: 'help', ts: '1767225600.000123', user: 'Sam', text: 'Hi', isBot: false }] } });
   expect(Number.isInteger(dismissItems({}, [item])[item.key])).toBe(true);
   expect(sortInbox([item], [], dismissItems({}, [item])).dismissed).toHaveLength(1);
 });

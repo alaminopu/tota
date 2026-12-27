@@ -13,6 +13,7 @@ pub mod pi_config;
 pub mod pr;
 pub mod proposals;
 pub mod routines;
+pub mod sentry;
 pub mod store;
 pub mod tryout;
 pub mod util;
@@ -48,7 +49,7 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
 /// Tokens never go to the UI, only whether they are set.
 fn secret_state(e: &Engine) -> Value {
     let s = e.secrets();
-    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty(), "jira": !s.jira.token.is_empty(), "gitlab": !s.gitlab.token.is_empty(), "calendar": !s.calendar_url.is_empty() })
+    json!({ "slack": !s.slack_token.is_empty(), "linear": !s.linear_api_key.is_empty(), "jira": !s.jira.token.is_empty(), "gitlab": !s.gitlab.token.is_empty(), "sentry": !s.sentry.token.is_empty(), "calendar": !s.calendar_url.is_empty() })
 }
 
 #[tauri::command]
@@ -81,6 +82,15 @@ async fn save_secret(e: Eng<'_>, name: String, value: String) -> Res<Value> {
                 gitlab::check(&v.host, &v.token).await?
             };
             e.update_secrets(|s| s.gitlab = login)?;
+        }
+        "sentry" => {
+            let login = if value.is_empty() {
+                store::SentryLogin::default()
+            } else {
+                let v: store::SentryLogin = serde_json::from_str(&value).map_err(|e| e.to_string())?;
+                sentry::check(&v.host, &v.org, &v.token).await?
+            };
+            e.update_secrets(|s| s.sentry = login)?;
         }
         "jira" => {
             let login = if value.is_empty() {

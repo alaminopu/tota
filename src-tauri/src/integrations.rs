@@ -1,4 +1,4 @@
-//! Slack, Linear and GitHub, for the inbox and routines. Jira and GitLab have their own files.
+//! Slack, Linear and GitHub, for the inbox and routines. Jira, GitLab and Sentry have their own files.
 
 use crate::gitlab;
 use crate::engine::Engine;
@@ -123,6 +123,7 @@ pub struct Inbox {
     pub jira: Feed<Issue>,
     pub github: Feed<Pr>,
     pub gitlab: Feed<Pr>,
+    pub sentry: Feed<Issue>,
 }
 
 pub(crate) fn client() -> &'static reqwest::Client {
@@ -718,8 +719,14 @@ pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
         };
         Feed::from(items.map(|p| (gitlab::account(e), p)))
     };
-    let (slack, linear, jira, github, gitlab) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed, gitlab_feed);
-    Inbox { slack, linear, jira, github, gitlab }
+    let sentry_feed = async {
+        if !crate::sentry::connected(e) {
+            return Feed::off();
+        }
+        Feed::from(crate::sentry::issues(e).await)
+    };
+    let (slack, linear, jira, github, gitlab, sentry) = tokio::join!(slack_feed, linear_feed, jira_feed, github_feed, gitlab_feed, sentry_feed);
+    Inbox { slack, linear, jira, github, gitlab, sentry }
 }
 
 pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) -> Result<(), String> {
@@ -824,6 +831,7 @@ pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), 
     match src.kind.as_str() {
         "slack" => slack_post(e, &src.channel, &src.ts, message).await,
         "linear" => linear_comment(e, &src.id, message).await.map(|_| ()),
+        "sentry" => crate::sentry::comment(e, &src.id, message).await,
         "jira" => crate::jira::comment(e, &src.id, &src.label, message).await.map(|_| ()),
         _ => Ok(()),
     }
