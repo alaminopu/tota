@@ -164,6 +164,8 @@ export default function (pi: any) {
 
 		const changes = toolName === "bash" || toolName === "write" || toolName === "edit";
 		if (changes && policy.mode !== "code") return { block: true, reason: "This is a read-only task." };
+		// Paths are checked against `root`, so tools working anywhere else must not run.
+		if (ctx.cwd && resolveReal(ctx.cwd) !== root) return { block: true, reason: "This task is not running in its own folder. Start a new task." };
 		if (changes && !planApproved) {
 			return { block: true, reason: "The user wants to approve a plan first. Investigate with read, grep, find, ls and git_read, then call submit_plan." };
 		}
@@ -235,6 +237,11 @@ export default function (pi: any) {
 		use(createReadTool(root, { operations: { readFile, access, detectImageMimeType } }));
 		use(createWriteTool(root, { operations: { writeFile, mkdir } }));
 		use(createEditTool(root, { operations: { readFile, writeFile, access } }));
+	} else {
+		// Bound to the task's folder, wherever the conversation began.
+		use(createReadTool(root));
+		use(createWriteTool(root));
+		use(createEditTool(root));
 	}
 
 	const text = (t: string) => ({ content: [{ type: "text", text: t }], details: {} });

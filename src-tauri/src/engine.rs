@@ -610,6 +610,9 @@ impl Engine {
             r.base_branch = Some(wt.base_branch);
             r.branch = Some(wt.branch);
         });
+        if let Some(f) = r.session_file.as_deref().filter(|f| Path::new(f).exists()) {
+            move_session(Path::new(f), &dest)?;
+        }
 
         let cfg = self.config();
         let setup = cfg.workspaces.get(&r.workspace).map(|w| w.setup_command.trim().to_string()).unwrap_or_default();
@@ -1701,6 +1704,20 @@ pub fn clean_error(raw: &str) -> String {
         }
     }
     text
+}
+
+/// pi works in the folder its conversation began in. Point it at the task's own
+/// copy, or its tools would keep using the user's folder.
+fn move_session(file: &Path, dest: &Path) -> Result<(), String> {
+    let failed = |e: String| format!("Could not move the conversation to the task's copy: {e}");
+    let all = std::fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
+    let (first, rest) = all.split_once('\n').unwrap_or((&all, ""));
+    let mut head: Value = serde_json::from_str(first).map_err(|e| failed(e.to_string()))?;
+    if head["type"] != "session" {
+        return Err(failed("unexpected format".into()));
+    }
+    head["cwd"] = json!(dest);
+    write_atomic(file, &format!("{head}\n{rest}"), true)
 }
 
 /// Changes are made on a branch, so there has to be a commit to start from.

@@ -60,5 +60,7 @@ test('recognizes commands without a language', () => {
   expect(looksLikeShell('make test')).toBe(true);
   expect(looksLikeShell('make -j4 test')).toBe(true);
   expect(looksLikeShell('go env')).toBe(true);
+  expect(looksLikeShell('go version go1.22.1 linux/amd64')).toBe(false);
+  expect(looksLikeShell('go work on the tests')).toBe(false);
   expect(looksLikeShell('go test ./...')).toBe(true);
 });
