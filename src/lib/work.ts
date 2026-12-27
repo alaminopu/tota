@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { dayKey, listFor, sortNeeds, taskOf } from './desk';
+import { dayKey, listFor, reviewsFor, sortNeeds, taskOf } from './desk';
 import { isActive, needsYou } from './format';
 import type { Tota } from './useTota';
 
@@ -12,7 +12,7 @@ export function useWork(tota: Tota, project?: string) {
   runs.forEach((r) => r.status === 'error' && !r.seen && kept.add(r.id));
   const needs = sortNeeds(runs.filter((r) => needsYou(r) || (!r.archived && r.status === 'error' && kept.has(r.id))));
   const working = runs.filter((r) => isActive(r.status) && r.status !== 'waiting');
-  const onDesk = new Set(desk ? listFor('all', desk, tota.runs).flatMap((g) => g.items.map((i) => taskOf(i, tota.runs)?.id)) : []);
+  const onDesk = new Set(desk ? [...reviewsFor(desk, tota.runs), ...listFor('all', desk, tota.runs).flatMap((g) => g.items)].map((i) => taskOf(i, tota.runs)?.id) : []);
   const rest = runs.filter((r) => !r.archived && !needs.includes(r) && !onDesk.has(r.id) && !isActive(r.status));
   const today = dayKey(Date.now());
   return { runs, desk, needs, working, rest, finished: rest.filter((r) => dayKey(r.updatedAt) === today) };

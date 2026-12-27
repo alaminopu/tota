@@ -50,11 +50,14 @@ export const taskOf = (i: DeskItem, runs: Run[]) => runs.find((r) => r.id === i.
 
 export type Whose = 'all' | 'mine' | 'team';
 export type DeskGroup = { kind: DeskItem['kind']; name: string; items: DeskItem[] };
-/** The list for one choice. Reviews asked of you by name are yours, and those asked of a whole team are not. The team's is about pull requests only, from anyone in it, the user included. */
+/** What others wait for you to review. It has a section of its own, so that no choice of list can hide it. */
+export const reviewsFor = (desk: Pick<Desk, 'items'>, runs: Run[]) => deskGroups(desk.items.filter((i) => i.kind === 'review'), runs)[0]?.items ?? [];
+
+/** The list for one choice, without the reviews. The team's is about pull requests only, from anyone in it, the user included. */
 export function listFor(whose: Whose, desk: Pick<Desk, 'items' | 'open'>, runs: Run[]): DeskGroup[] {
-  const fits = (i: DeskItem) => whose === 'all' || (whose === 'team' ? i.team : !i.viaTeam);
+  const fits = (i: DeskItem) => whose === 'all' || (whose === 'team' ? i.team : true);
   const open = whose === 'mine' ? [] : desk.open.filter((i) => fits(i) && isLeft(i, runs));
-  return [...deskGroups(desk.items.filter(fits), runs), ...(open.length ? [{ kind: 'open' as const, name: 'Open pull requests', items: open }] : [])];
+  return [...deskGroups(desk.items.filter((i) => i.kind !== 'review' && fits(i)), runs), ...(open.length ? [{ kind: 'open' as const, name: 'Open pull requests', items: open }] : [])];
 }
 
 const FAR = 9;

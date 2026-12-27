@@ -3,7 +3,7 @@ import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLin
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { KINDS, listFor, taskOf } from '../lib/desk';
+import { KINDS, listFor, reviewsFor, taskOf, type DeskGroup } from '../lib/desk';
 import { agoShort, fullTime, isActive } from '../lib/format';
 import { reviewRequest } from '../lib/inbox';
 import { homeOf } from '../lib/projects';
@@ -31,8 +31,26 @@ export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; des
   const any = listFor('all', desk, tota.runs).length > 0;
   const groups = listFor(whose, desk, tota.runs);
   const many = new Set([...desk.items, ...desk.open].map((i) => i.workspace)).size > 1;
+  const reviews = reviewsFor(desk, tota.runs);
+  const section = (g: DeskGroup) => {
+    const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);
+    return (
+      <div className="group desk-group" key={g.kind}>
+        <Head icon={ICONS[g.kind]} tone={TONES[g.kind]} count={g.items.length}>{g.name}</Head>
+        {shown.map((i) => (
+          <DeskRow key={i.key} item={i} tota={tota} onOpen={onOpen} onPr={onPr} showRepo={many} />
+        ))}
+        {shown.length < g.items.length && (
+          <button className="show-more" onClick={() => setAll([...all, g.kind])}>
+            Show {g.items.length - shown.length} more
+          </button>
+        )}
+      </div>
+    );
+  };
   return (
     <>
+      {reviews.length > 0 && section({ kind: 'review', name: 'Waiting for your review', items: reviews })}
       {any && (
         <div className="desk-bar">
           <h2>To do</h2>
@@ -41,22 +59,7 @@ export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; des
       )}
       {any && groups.length === 0 && <div className="line dim"><span>{whose === 'mine' ? 'Nothing of your own to do.' : <Rich text={desk.teamNote || 'Your team has no open pull requests.'} />}</span></div>}
       {whose === 'team' && groups.length > 0 && desk.teamNote && <div className="line dim"><span><Rich text={desk.teamNote} /></span></div>}
-      {groups.map((g) => {
-        const shown = all.includes(g.kind) ? g.items : g.items.slice(0, FEW);
-        return (
-          <div className="group desk-group" key={g.kind}>
-            <Head icon={ICONS[g.kind]} tone={TONES[g.kind]} count={g.items.length}>{g.name}</Head>
-            {shown.map((i) => (
-              <DeskRow key={i.key} item={i} tota={tota} onOpen={onOpen} onPr={onPr} showRepo={many} />
-            ))}
-            {shown.length < g.items.length && (
-              <button className="show-more" onClick={() => setAll([...all, g.kind])}>
-                Show {g.items.length - shown.length} more
-              </button>
-            )}
-          </div>
-        );
-      })}
+      {groups.map(section)}
       {desk.errors.map((e) => (
         <p key={e.source} className="desk-failed">
           <span className="minus">{SERVICES[e.source]} could not be checked.</span> {e.message}
