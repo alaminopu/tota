@@ -183,6 +183,7 @@ fn script(messages: &[Value]) -> Value {
         "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
         "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
         "BASH" => vec![call("bash", json!({ "command": "echo hi" })), say("Ran it.")],
+        "LOOP_ASK" => (0..5).map(|i| call("read", json!({ "path": format!("f{i}") }))).chain([call("read", json!({ "path": "a" })), call("ask_user", json!({ "question": "Tabs?" })), say("Ok.")]).collect(),
         "LOOP" => (0..20).map(|i| call("read", json!({ "path": format!("f{i}") }))).collect(),
         "FAIL" => return json!({ "error": "bad key" }),
         "SERVICE_TWICE" => {
@@ -506,7 +507,8 @@ async fn autopilot_carries_a_task_to_merge() {
 
     // A failure reported for another commit is ignored; one for this commit is fixed and pushed.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    github("older", "OPEN", "FAILURE");
+    let older = sh(&t.repo, "git rev-parse main");
+    github(&older, "OPEN", "FAILURE");
     t.engine.refresh_prs().await;
     assert_eq!(t.engine.get_run(&id).unwrap().auto_rounds, 0);
     let mut sha = r.published_sha.unwrap();
@@ -537,7 +539,7 @@ async fn autopilot_carries_a_task_to_merge() {
         sha = settled(&id, Some(sha)).await.published_sha.unwrap();
     }
     // Only a failure of the newest commit counts.
-    github("older", "OPEN", "FAILURE");
+    github(&older, "OPEN", "FAILURE");
     for _ in 0..3 {
         t.engine.refresh_prs().await;
     }
@@ -559,7 +561,17 @@ async fn autopilot_carries_a_task_to_merge() {
     cap(0.0);
     t.engine.set_autopilot(&id, true).await.unwrap();
     poll(&id, &|r| r.auto_rounds == 1).await;
-    settled(&id, Some(sha)).await;
+    let sha = settled(&id, Some(sha)).await.published_sha.unwrap();
+
+    // Paused, it waits. A failing commit from someone else is theirs to look at.
+    github(&sha, "OPEN", "FAILURE");
+    t.engine.set_paused(true);
+    t.engine.refresh_prs().await;
+    assert!(t.engine.get_run(&id).unwrap().autopilot);
+    t.engine.set_paused(false);
+    github("0123456789012345678901234567890123456789", "OPEN", "FAILURE");
+    let r = poll(&id, &|r| !r.autopilot).await;
+    assert!(r.messages.last().unwrap().text.contains("Someone pushed another commit"), "{r:#?}");
 
     // Sensitive files never go out without the user.
     let id = t.start_with("AUTO_SENSITIVE", "code", auto).await;
@@ -583,6 +595,12 @@ async fn autopilot_carries_a_task_to_merge() {
     let r = t.until(&id, "step limit", |r| r.gates.iter().any(|g| g.kind == "steps") && !r.autopilot).await;
     assert_eq!(r.status, Status::Waiting);
     t.engine.stop(&id);
+    t.done(&id).await;
+
+    // Once you let it go on you are there, so it asks you again.
+    let id = t.start_with("LOOP_ASK", "code", auto).await;
+    t.gate(&id, "steps", json!({ "approved": true })).await;
+    t.gate(&id, "question", json!({ "answer": "Yes" })).await;
     t.done(&id).await;
 }
 

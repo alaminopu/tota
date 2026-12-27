@@ -160,6 +160,8 @@ export default function (pi: any) {
 				return { block: true, reason: "The user stopped the run at its step limit." };
 			}
 			limit = steps + policy.maxSteps;
+			// The user is here now, so questions and approvals go to them again.
+			policy.autopilot = false;
 		}
 
 		const changes = toolName === "bash" || toolName === "write" || toolName === "edit";
