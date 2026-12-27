@@ -207,7 +207,7 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
   }, [messages]);
 
   // Counted from your last message or decision, not from any earlier turn.
-  const since = [...messages].reverse().find((m) => m.role === 'user' || DECISION.test(m.text))?.at ?? run.createdAt;
+  const since = [...messages].reverse().find((m) => m.role === 'user' || (m.role === 'info' && DECISION.test(m.text)))?.at ?? run.createdAt;
 
   return (
     <div className="transcript">

@@ -340,7 +340,7 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .shelf { margin: 10px var(--pad) 16px; padding: 4px 4px 0; border-radius: 16px; background: var(--tray); box-shadow: inset 0 0 0 1px var(--line); }
 .shelf-foot { display: flex; align-items: center; gap: 16px; min-height: 32px; padding: 0 11px; font-size: 12.5px; color: var(--ink-3); }
 .shelf-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
-.shelf-branch { overflow: hidden; text-overflow: ellipsis; }
+.shelf-text { overflow: hidden; text-overflow: ellipsis; }
 .shelf-foot .check { margin-left: auto; font-size: 12.5px; }
 .composer { padding: 11px 9px 9px 13px; border-radius: 12px; background: var(--sheet); box-shadow: var(--lift); transition: box-shadow 0.15s; }
 .composer:focus-within { box-shadow: 0 0 0 1.5px var(--accent), 0 3px 8px rgba(28, 25, 20, 0.05); }

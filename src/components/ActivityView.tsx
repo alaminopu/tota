@@ -21,7 +21,11 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
     void api.activity().then(setData);
   }, [runs]);
 
-  const since = Date.now() - 30 * 86_400_000;
+  // Today and the 29 days before it, the same days the chart shows.
+  const first = new Date();
+  first.setHours(0, 0, 0, 0);
+  first.setDate(first.getDate() - 29);
+  const since = first.getTime();
   const cutoff = new Date(since).toLocaleDateString('sv');
   const spent = Object.entries(data?.spend ?? {}).reduce((n, [day, usd]) => (day >= cutoff ? n + usd : n), 0);
   const recent = runs.filter((r) => r.createdAt >= since);

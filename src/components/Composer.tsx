@@ -116,12 +116,12 @@ export default function Composer({
       <div className="shelf-foot">
         <span className="shelf-item">
           <Folder size={12} />
-          {run ? baseName(run.workspace) : ws?.name}
+          <span className="shelf-text">{run ? baseName(run.workspace) : ws?.name}</span>
         </span>
         {branch && (
-          <span className="shelf-item shelf-branch">
+          <span className="shelf-item">
             <GitBranch size={12} />
-            {!run && mode === 'code' ? `new branch from ${branch}` : branch}
+            <span className="shelf-text">{!run && mode === 'code' ? `new branch from ${branch}` : branch}</span>
           </span>
         )}
         {!run && mode === 'code' && !!ws?.changedFiles && (
