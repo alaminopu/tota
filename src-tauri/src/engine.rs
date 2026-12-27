@@ -1516,7 +1516,7 @@ impl Engine {
     }
 
     /// Go on with the task behind a pull request, because reviewers commented on it.
-    /// With `act`, what it changes is pushed right away.
+    /// With `act`, what it changes is pushed right away. Otherwise it waits for the user, even if Autopilot was on.
     pub fn take_up(self: &Arc<Self>, id: &str, text: String, act: bool) -> Result<Run, String> {
         self.check_can_run()?;
         // Held throughout, so a message from the user can't slip in between.
@@ -1524,11 +1524,11 @@ impl Engine {
         if live.contains_key(id) || self.get_run(id)?.active() {
             return Err("The task behind this pull request is busy.".into());
         }
-        self.say(id, "info", "Looking at the review comments on the pull request.");
+        let waits = if act { "" } else { " What it changes waits for you." };
+        self.say(id, "info", format!("Looking at the review comments on the pull request.{waits}"));
         self.update(id, |r| {
-            if act {
-                (r.autopilot, r.plan_first) = (true, false);
-            }
+            r.autopilot = act;
+            r.plan_first &= !act;
             (r.auto_rounds, r.auto_sha, r.auto_send, r.heard_others) = (0, None, false, true);
             r.unsent.push(text);
             r.status = Status::Queued;

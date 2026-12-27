@@ -173,11 +173,14 @@ mod tests {
 
     #[test]
     fn later_tasks_are_told_what_is_known() {
-        let r = |mode: &str, untrusted: bool| serde_json::from_value::<Run>(json!({ "id": "r", "title": "", "workspace": "", "status": "done", "createdAt": 0, "updatedAt": 0, "mode": mode, "canEdit": mode == "code", "untrusted": untrusted })).unwrap();
+        let r = |mode: &str, untrusted: bool| serde_json::from_value::<Run>(json!({ "id": "r", "title": "", "workspace": "", "status": "done", "createdAt": 0, "updatedAt": 0, "mode": mode, "canEdit": mode == "code", "untrusted": untrusted, "heardOthers": false })).unwrap();
         let h = HowTo { check: "bun test".into(), url: "http://localhost:3000/admin".into(), ..Default::default() };
         let p = guidance(&r("code", false), &h);
         assert!(p.contains("- Check: bun test\n- It answers at: http://localhost:3000/admin\n") && p.contains("wrong or missing") && !p.contains("Install:"), "{p}");
         assert!(guidance(&r("code", false), &HowTo::default()).contains("Nobody has written down"));
+        let mut old = json!(r("code", false));
+        old.as_object_mut().unwrap().remove("heardOthers");
+        assert!(!may_write(&serde_json::from_value(old).unwrap()), "an older task may have read logs without noting it");
         let mut issue = r("code", false);
         issue.source = Some(crate::store::Source { kind: "linear".into(), ..Default::default() });
         assert!(!may_write(&issue) && !guidance(&issue, &h).contains("save_project_notes"));

@@ -275,12 +275,13 @@ async fn never_starts_twice_but_looks_again_at_new_commits() {
     LINEAR.lock().unwrap().push(issue("ENG", 31, T1));
     d.set(|c| drop(c.desk.projects.insert("ENG".into(), d.web.display().to_string())));
 
-    // A Tota task opened the third one, so it looks after it.
+    // A Tota task on Autopilot opened the third one, so it looks after it.
     let id = d.t.start("ECHO", "ask").await;
     d.t.done(&id).await;
     let home = d.t.engine.paths.home.clone();
     let mut r = d.t.engine.get_run(&id).unwrap();
     r.pr = Some(PullRequest { url: ours.clone(), number: 33, state: "MERGED".into(), ..Default::default() });
+    r.autopilot = true;
     save(&d.t.engine.paths.run(&id), &r, true).unwrap();
     let mut d = D { t: T { engine: Engine::new(home.clone(), Arc::new(|_, _| {})), repo: d.t.repo.clone() }, ..d };
 
@@ -772,14 +773,33 @@ async fn review_comments_are_taken_up() {
     assert_eq!((d.runs().len(), r.published_sha.unwrap()), (1, tip()));
     assert!(!tota_lib::howto::may_write(&d.t.engine.get_run(&id).unwrap()));
 
-    // Two agents don't go on forever.
+    // Back on Prepare, the same task goes on, but its change waits again. Its checks are then for the desk to explain.
     let free = async || {
         // Between finishing and pushing nothing holds it for a moment.
         while d.t.engine.held(&id) || d.t.engine.get_run(&id).unwrap().status != Status::Done {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    for n in 3..=6 {
+    free().await;
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Prepare);
+    let third = tip();
+    show(&[json!([maya("m2", T3)]), json!([maya("m2b", T3)])]);
+    d.t.engine.refresh_prs().await;
+    d.refresh().await;
+    let r = d.t.until(&id, "a change that waits", |r| r.status == Status::Review).await;
+    assert!(!r.autopilot && tip() == third, "nothing is pushed on Prepare");
+    let c = d.t.engine.changes(&id, true).await.unwrap();
+    d.t.engine.publish(PublishRequest { run_id: id.clone(), tree: c.tree, title: "Again".into(), ..Default::default() }).await.unwrap();
+    free().await;
+    // The newer talk is settled. The older one was taken up already.
+    show(&[json!([maya("m2", T3)])]);
+    d.t.engine.refresh_prs().await;
+    let all = d.refresh().await;
+    assert_eq!((item(&all, &key).comments, d.t.engine.get_run(&id).unwrap().status), (0, Status::Done));
+    d.levels(Level::Off, Level::Off, Level::Off, Level::Do);
+
+    // Two agents don't go on forever.
+    for n in 3..=5 {
         free().await;
         show(&[json!([maya(&format!("m{n}"), T3)])]);
         d.t.engine.refresh_prs().await;

@@ -369,6 +369,10 @@ pub struct PullRequest {
     pub checked_at: u64,
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
@@ -409,8 +413,8 @@ pub struct Run {
     /// The pull request's commit when its review started.
     #[serde(default)]
     pub reviewed_sha: Option<String>,
-    /// It was given logs or comments along the way, which others wrote.
-    #[serde(default)]
+    /// It was given logs or comments along the way, which others wrote. Older tasks did not note it, so they count as if.
+    #[serde(default = "yes")]
     pub heard_others: bool,
     /// It works on a pull request the user opened, and pushes there.
     #[serde(default)]

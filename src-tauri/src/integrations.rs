@@ -466,8 +466,9 @@ pub struct MyPr {
 #[derive(Debug, Clone, Default)]
 pub struct Comments {
     pub open: u32,
-    /// The newest one, to tell whether anything was said since.
-    pub newest: String,
+    /// The last word of each, to tell whether anything was said since.
+    pub ids: Vec<String>,
+    /// When the newest was said.
     pub at: String,
     pub text: String,
 }
@@ -522,10 +523,8 @@ fn waiting(pr: &Value, me: &str) -> Comments {
     let list = |v: &Value| v["nodes"].as_array().cloned().unwrap_or_default();
     let mut out = Comments::default();
     let mut heard = |c: &Value| {
-        let at = text(&c["createdAt"]);
-        if at >= out.at {
-            (out.at, out.newest) = (at, text(&c["id"]));
-        }
+        out.at = text(&c["createdAt"]).max(std::mem::take(&mut out.at));
+        out.ids.push(text(&c["id"]));
     };
     let mut parts = vec![];
     for t in list(&pr["reviewThreads"]).iter().filter(|t| t["isResolved"] != true) {

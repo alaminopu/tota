@@ -91,9 +91,9 @@ struct Found {
     head: String,
     /// Pull requests: the branch is in another repository.
     fork: bool,
-    /// The user's own pull requests: what reviewers wait for, the newest of it, and when that was said.
+    /// The user's own pull requests: what reviewers wait for, the id of each, and when the newest was said.
     asked: String,
-    asked_id: String,
+    asked_ids: Vec<String>,
     asked_at: u64,
 }
 
@@ -102,8 +102,8 @@ struct Found {
 struct Started {
     at: u64,
     head: String,
-    /// The newest review comment it was given.
-    asked_id: String,
+    /// The review comments it was given.
+    asked_ids: Vec<String>,
     /// How often it took up comments by itself since the user last did.
     rounds: u32,
 }
@@ -279,14 +279,15 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
 }
 
 /// The checks of the user's own pull request fail on a commit no task has looked at.
+/// Only a task on Autopilot follows the checks of what it published.
 fn fails(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     let new = before.is_none_or(|b| b.head != f.head);
-    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| opened(r, f) || pushed(r, f))
+    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| r.autopilot && (opened(r, f) || pushed(r, f)))
 }
 
 /// Reviewers said something on the user's own pull request since a task last looked.
 fn unanswered(f: &Found, before: Option<&Started>) -> bool {
-    f.item.comments > 0 && before.is_none_or(|b| b.asked_id != f.asked_id)
+    f.asked_ids.iter().any(|id| before.is_none_or(|b| !b.asked_ids.contains(id)))
 }
 
 /// The task whose work is the pull request's newest commit, to go on with.
@@ -483,7 +484,7 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
         head,
         fork,
         asked: comments.text,
-        asked_id: comments.newest,
+        asked_ids: comments.ids,
         asked_at: iso_time(&comments.at),
         item: DeskItem {
             key: format!("{kind}:{}", pr.url),
@@ -638,7 +639,7 @@ async fn launch(e: &Arc<Engine>, f: &Found, req: StartRequest) -> Result<Run, St
 /// Take up the review comments on the user's own pull request.
 async fn answer(e: &Arc<Engine>, runs: &[Run], f: &Found, level: Level, workspace: String, rounds: u32, by_itself: bool) -> Result<Run, String> {
     let act = level == Level::Do;
-    let mark = Started { at: now_ms(), asked_id: f.asked_id.clone(), rounds, ..mark_of(e, f) };
+    let mark = Started { at: now_ms(), asked_ids: f.asked_ids.clone(), rounds, ..mark_of(e, f) };
     noting(e, &f.item.key, Some(mark), async {
         if let Some(r) = behind(runs, f) {
             return e.take_up(&r.id, answer_prompt(f), act);
@@ -931,7 +932,18 @@ mod tests {
         let failing = found("pr", "fail", "b");
         assert!(is_due(&failing, &[], None) && !is_due(&failing, &[], before("b").as_ref()));
         let pr = PullRequest { url: failing.item.url.clone(), ..Default::default() };
-        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr }))], None));
+        assert!(!is_due(&failing, &[task("done", json!({ "pr": pr, "autopilot": true }))], None));
+        assert!(is_due(&failing, &[task("done", json!({ "pr": pr }))], None), "nobody else looks at these checks");
+    }
+
+    #[test]
+    fn comments_are_taken_up_once() {
+        let mut f = found("pr", "pass", "b");
+        let given = |ids: &[&str]| Started { asked_ids: ids.iter().map(|i| i.to_string()).collect(), ..Default::default() };
+        (f.item.comments, f.asked_ids) = (1, given(&["old"]).asked_ids);
+        assert!(unanswered(&f, None) && !unanswered(&f, Some(&given(&["old", "settled"]))));
+        f.asked_ids.push("new".into());
+        assert!(unanswered(&f, Some(&given(&["old", "settled"]))));
     }
 
     #[test]
