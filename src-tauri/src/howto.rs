@@ -53,11 +53,11 @@ impl HowTo {
 
 /// By project folder.
 #[derive(Default)]
-pub struct Notes(Mutex<BTreeMap<String, HowTo>>);
+pub struct Notes(Mutex<BTreeMap<String, HowTo>>, tokio::sync::Mutex<()>);
 
 impl Notes {
     pub fn load(file: &Path) -> Self {
-        Notes(Mutex::new(load(file).unwrap_or_default()))
+        Notes(Mutex::new(load(file).unwrap_or_default()), Default::default())
     }
 }
 
@@ -84,6 +84,8 @@ Don't change any files of the project. End with two to four lines for the user: 
 /// Let a task find out how a project runs. By itself (`auto`) only once for a project that
 /// is new here, and only where the sandbox holds what the project's own scripts do.
 pub async fn begin(e: &Arc<Engine>, workspace: &str, auto: bool) -> Result<Option<Run>, String> {
+    // One at a time, so that two clicks don't start two.
+    let _one = e.howto.1.lock().await;
     let ws = git::inspect(workspace).await;
     let before: Vec<Run> = e.list_runs().into_iter().filter(|r| r.sets_up && r.workspace == ws.path).collect();
     if let Some(busy) = before.iter().find(|r| r.active()) {

@@ -501,7 +501,7 @@ impl Engine {
             Some(Owner::Worker(tx)) => {
                 self.say(id, "user", text);
                 // The user is here now, so what it prepares waits for them.
-                self.update(id, |r| r.auto_send = false);
+                self.update(id, |r| (r.auto_send, r.sets_up) = (false, false));
                 let _ = tx.send(Cmd::Steer(text.into()));
                 return Ok(());
             }
@@ -513,6 +513,8 @@ impl Engine {
             r.auto_rounds = 0;
             r.auto_sha = None;
             r.auto_send = false;
+            // From here on it is a task like any other, whose changes are kept.
+            r.sets_up = false;
             r.unsent.push(text.into());
             r.status = Status::Queued;
         });
@@ -1226,7 +1228,8 @@ impl Engine {
                 Err(why) => self.say(id, "info", format!("Its copy of the project could not be removed: {why}")),
             }
         }
-        let learned = crate::howto::of(self, &r.workspace).run_id.as_deref() == Some(id);
+        // The user may have edited the notes since, so they don't say who wrote them.
+        let learned = r.messages.iter().any(|m| m.tool.as_deref() == Some("save_project_notes") && m.ok == Some(true));
         let (status, note) = match end {
             End::Finished if r.sets_up && !learned => (Some(Status::Error), Some(("error", "It could not find out how this project runs. Its last message says why. Try again once that is solved, or write the commands down in the project's settings.".to_string()))),
             End::Finished => (None, None),

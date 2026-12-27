@@ -159,6 +159,8 @@ async fn a_new_project_is_set_up_without_anyone_watching() {
         Some(r) => r,
         None => howto::begin(&t.engine, &ws, false).await.unwrap().unwrap(),
     };
+    let (a, b) = tokio::join!(howto::begin(&t.engine, &ws, false), howto::begin(&t.engine, &ws, false));
+    assert_eq!(a.unwrap().unwrap().id, b.unwrap().unwrap().id, "two clicks start one");
     let r = t.done(&r.id).await;
     assert!(r.status == Status::Error && r.title == "Set up app" && r.worktree.is_none(), "{r:#?}");
     assert!(howto::begin(&t.engine, &ws, true).await.unwrap().is_none(), "it is not paid for again by itself");
@@ -176,6 +178,12 @@ async fn a_new_project_is_set_up_without_anyone_watching() {
     assert_eq!(tool(&r, "save_project_notes").iter().map(|m| m.ok.unwrap()).collect::<Vec<_>>(), [false, true]);
     assert!(!tool(&r, "bash")[0].ok.unwrap());
     assert_eq!((sh(&t.repo, "git branch --list"), sh(&t.repo, "git status --porcelain")), (before, String::new()));
+
+    // Going on with it makes it a task like any other.
+    t.engine.send(&id, &tools(&[bash("echo x > kept.txt")])).unwrap();
+    let r = t.done(&id).await;
+    assert!(r.status == Status::Review && !r.sets_up && r.files_changed > 0, "{r:#?}");
+    t.engine.delete(&id).await.unwrap();
 
     // Later tasks start with it installed. One that stopped working doesn't hold them up.
     let made = |r: &Run| Path::new(r.worktree.as_ref().unwrap()).join("installed.txt").exists();

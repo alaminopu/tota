@@ -208,7 +208,7 @@ export function useTota() {
   const settingUp = useRef(new Set<string>()).current;
   const canWork = !!pi?.binaryPath && !pi.outdated && pi.configuredProviders.length > 0 && !paused;
   useEffect(() => {
-    if (!config || !canWork) return;
+    if (!config?.setUpProjects || !canWork) return;
     for (const path of config.recentWorkspaces.filter((p) => config.workspaces[p]?.setUpDue && !settingUp.has(p))) {
       settingUp.add(path);
       void attempt(async () => {

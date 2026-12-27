@@ -175,7 +175,7 @@ export function Board({
         />
       )}
 
-      {project && ws?.isGit && ws.hasCommits && !setup && !tota.howto[project] && !runs.some((r) => r.setsUp && isActive(r.status)) && !tota.config!.workspaces[project]?.setUpDue && (
+      {project && ws?.isGit && ws.hasCommits && !setup && !tota.howto[project] && !runs.some((r) => r.setsUp && isActive(r.status)) && !(tota.config!.setUpProjects && tota.config!.workspaces[project]?.setUpDue) && (
         <div className="notice">
           <div>
             <strong>{ws.name} isn’t set up yet</strong>
