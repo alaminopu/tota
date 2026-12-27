@@ -203,6 +203,7 @@ async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<()
             prompt,
             title,
             mode: r.mode.clone(),
+            autopilot: r.autopilot && r.mode == "code",
             workspace: r.workspace.clone(),
             source,
             untrusted,

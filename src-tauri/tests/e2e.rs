@@ -82,7 +82,9 @@ fn fake_gh(bin: &Path) {
         assert!(Command::new("rustc").arg(&src).arg("-o").arg(bin.join("gh.exe")).status().unwrap().success());
     } else {
         let gh = bin.join("gh");
-        std::fs::write(&gh, format!("#!/bin/sh\ncase \"$2\" in\ncreate) echo {create};;\nview) echo '{view}';;\nesac\n")).unwrap();
+        // A test can say what GitHub reports in ../gh.json, and read what was asked in ../gh.log.
+        let script = format!("#!/bin/sh\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
+        std::fs::write(&gh, script).unwrap();
         assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
     }
 }
@@ -119,6 +121,16 @@ fn script(messages: &[Value]) -> Value {
             evidence,
             say("All done."),
         ],
+        // Autopilot: a question, a refused command and a sensitive file must not stop it.
+        "AUTO" => vec![
+            call("ask_user", json!({ "question": "Tabs?" })),
+            call("bash", json!({ "command": "sudo true" })),
+            call("write", json!({ "path": "auto.txt", "content": "one\n" })),
+            evidence,
+            say("Done."),
+        ],
+        "AUTO_SENSITIVE" => vec![call("write", json!({ "path": "src/auth/login.ts", "content": "x" })), say("Done.")],
+        "The" if prompt.contains("assert failed: boom") => vec![call("write", json!({ "path": "auto.txt", "content": format!("fix {users}\n") })), say("Fixed.")],
         "MORE" => vec![call("write", json!({ "path": "more.txt", "content": "more\n" })), say(&format!("users={users}"))],
         "COMMIT" => vec![
             call("write", json!({ "path": "c.txt", "content": "c\n" })),
@@ -454,6 +466,81 @@ async fn ask_mode_cannot_write() {
     assert!(tool(&r, "git_read")[0].output.as_ref().unwrap().contains("+changed"));
 }
 
+/// From a task to a merged pull request with nobody answering anything.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn autopilot_carries_a_task_to_merge() {
+    let Some(t) = setup("autopilot") else { return };
+    if live_repo().is_some() {
+        return;
+    }
+    sh(&t.repo, "git init -q --bare ../remote.git && git remote add origin \"$PWD/../remote.git\" && git push -q origin main");
+    let github = |head: &str, state: &str, conclusion: &str| {
+        let v = json!({ "url": "https://github.com/acme/app/pull/7", "number": 7, "state": state, "isDraft": true, "reviewDecision": "", "headRefOid": head,
+            "statusCheckRollup": [{ "name": "test", "conclusion": conclusion, "detailsUrl": "https://github.com/acme/app/actions/runs/1/job/2" }] });
+        std::fs::write(t.repo.join("../gh.json"), v.to_string()).unwrap();
+    };
+    let asked = || std::fs::read_to_string(t.repo.join("../gh.log")).unwrap_or_default();
+    github("", "OPEN", "");
+    let auto = |r: &mut StartRequest| r.autopilot = true;
+    let settled = async |id: &str, sha: Option<String>| t.until(id, "pull request", |r| r.pr.is_some() && r.status == Status::Done && r.published_sha.is_some() && r.published_sha != sha).await;
+
+    let id = t.start_with("AUTO it", "code", auto).await;
+    let r = settled(&id, None).await;
+    assert!(r.messages.iter().all(|m| !m.text.starts_with("You answered") && !m.text.starts_with("Approved")), "{r:#?}");
+    assert!(tool(&r, "bash")[0].output.as_ref().unwrap().contains("nobody is watching"));
+    assert!(asked().contains("--title Add hello"));
+
+    // A failure reported for another commit is ignored; one for this commit is fixed and pushed.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    github("older", "OPEN", "FAILURE");
+    t.engine.refresh_prs().await;
+    assert_eq!(t.engine.get_run(&id).unwrap().auto_rounds, 0);
+    let mut sha = r.published_sha.unwrap();
+    for round in 1..=3 {
+        github(&sha, "OPEN", "FAILURE");
+        t.engine.refresh_prs().await;
+        let r = settled(&id, Some(sha)).await;
+        assert_eq!(r.auto_rounds, round);
+        sha = r.published_sha.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(sh(&t.repo, &format!("git --git-dir ../remote.git rev-parse {}", t.engine.get_run(&id).unwrap().branch.unwrap())), sha);
+
+    // It merges only where the project allows it, and only the commit it checked.
+    github(&sha, "OPEN", "SUCCESS");
+    t.engine.refresh_prs().await;
+    assert!(!asked().contains("pr merge"));
+    let mut c = t.engine.config();
+    let ws = t.engine.get_run(&id).unwrap().workspace;
+    c.workspaces.insert(ws, WorkspaceConfig { auto_merge: true, ..Default::default() });
+    t.engine.save_config(c).unwrap();
+    t.engine.refresh_prs().await;
+    assert!(asked().contains(&format!("--squash --match-head-commit {sha}")), "{}", asked());
+    assert_eq!(t.engine.get_run(&id).unwrap().pr.unwrap().state, "MERGED");
+
+    // It gives up after three attempts.
+    let id = t.start_with("AUTO again", "code", auto).await;
+    let mut sha = settled(&id, None).await.published_sha.unwrap();
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        github(&sha, "OPEN", "FAILURE");
+        t.engine.refresh_prs().await;
+        sha = settled(&id, Some(sha)).await.published_sha.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    github(&sha, "OPEN", "FAILURE");
+    t.engine.refresh_prs().await;
+    let r = t.engine.get_run(&id).unwrap();
+    assert!(!r.autopilot && r.messages.last().unwrap().text.contains("after 3 attempts"), "{r:#?}");
+
+    // Sensitive files never go out without the user.
+    let id = t.start_with("AUTO_SENSITIVE", "code", auto).await;
+    let r = t.until(&id, "hand back", |r| !r.autopilot).await;
+    assert_eq!(r.status, Status::Review);
+    assert!(r.pr.is_none());
+}
+
 /// Every kind of task can be read-only or allowed to edit, and only ever edits its own copy.
 #[tokio::test(flavor = "multi_thread")]
 async fn access_can_be_chosen() {
@@ -473,7 +560,7 @@ async fn access_can_be_chosen() {
     t.engine.send(&id, "MORE still read-only").unwrap();
     t.done(&id).await;
     assert!(!t.repo.join("more.txt").exists());
-    t.engine.allow_edits(&id, false, true).await.unwrap();
+    t.engine.allow_edits(&id, false, false, true).await.unwrap();
     t.engine.send(&id, "BUILD now").unwrap();
     let r = t.done(&id).await;
     assert_eq!(r.status, Status::Review, "{r:#?}");
@@ -485,7 +572,7 @@ async fn access_can_be_chosen() {
     // A review that may edit, with a plan first when switched on later.
     let id = t.start("READONLY", "review").await;
     t.done(&id).await;
-    t.engine.allow_edits(&id, true, false).await.unwrap();
+    t.engine.allow_edits(&id, true, false, false).await.unwrap();
     t.engine.send(&id, "PLAN it").unwrap();
     t.gate(&id, "plan", json!({ "approved": true })).await;
     let r = t.done(&id).await;
@@ -665,7 +752,7 @@ async fn uncommitted_work_and_setup_command() {
         "cat base.txt new.txt && test -d \"$TOTA_WORKSPACE\""
     };
     let mut c = t.engine.config();
-    c.workspaces.insert(ws, WorkspaceConfig { setup_command: command.into() });
+    c.workspaces.insert(ws, WorkspaceConfig { setup_command: command.into(), ..Default::default() });
     t.engine.save_config(c).unwrap();
     let id = t.start_with("BUILD it", "code", |r| r.include_uncommitted = true).await;
     let r = t.done(&id).await;

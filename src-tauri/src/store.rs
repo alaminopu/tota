@@ -61,6 +61,8 @@ impl Default for Config {
 pub struct WorkspaceConfig {
     /// Shell command run in each new worktree, e.g. `bun install`.
     pub setup_command: String,
+    /// Merge Autopilot's pull requests once their checks pass.
+    pub auto_merge: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +99,8 @@ pub struct Routine {
     pub trigger: Trigger,
     pub instruction: String,
     pub mode: String,
+    /// For Code: open and look after the pull request without asking.
+    pub autopilot: bool,
     pub created_at: u64,
     pub last_fired_at: Option<u64>,
     pub last_checked_at: Option<u64>,
@@ -206,6 +210,15 @@ pub struct Run {
     /// Whether it may change files. Unset on tasks from older versions.
     #[serde(default)]
     pub allow_edits: Option<bool>,
+    /// Works without approvals, then opens and looks after the pull request.
+    #[serde(default)]
+    pub autopilot: bool,
+    /// Attempts to fix failing checks since the user's last message, and the
+    /// commit the last one was for.
+    #[serde(default)]
+    pub auto_rounds: u32,
+    #[serde(default)]
+    pub auto_sha: Option<String>,
     #[serde(default)]
     pub plan_first: bool,
     #[serde(default)]
