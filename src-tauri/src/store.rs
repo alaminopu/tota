@@ -229,6 +229,9 @@ pub struct Run {
     pub applied_tree: Option<String>,
     #[serde(default)]
     pub published_sha: Option<String>,
+    /// The user has seen that this task failed.
+    #[serde(default)]
+    pub seen: bool,
     /// Messages the agent has not been given yet.
     #[serde(default)]
     pub unsent: Vec<String>,

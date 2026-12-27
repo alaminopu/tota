@@ -254,6 +254,15 @@ impl Engine {
         self.runs.lock().unwrap().get(id).cloned().ok_or_else(|| "That task no longer exists.".into())
     }
 
+    /// The user looked at these failed tasks, so they no longer need attention.
+    pub fn mark_seen(&self, ids: &[String]) {
+        for id in ids {
+            if self.get_run(id).is_ok_and(|r| r.status == Status::Error && !r.seen) {
+                self.update(id, |r| r.seen = r.status == Status::Error);
+            }
+        }
+    }
+
     /// Change a run, save it, and tell the UI. `None` if it was deleted.
     fn update<T>(&self, id: &str, f: impl FnOnce(&mut Run) -> T) -> Option<T> {
         // Taken first so that saves reach the disk in the order they happened.
@@ -261,8 +270,11 @@ impl Engine {
         let (out, summary, full) = {
             let mut runs = self.runs.lock().unwrap();
             let r = runs.get_mut(id)?;
+            let (before, seen, at) = (r.status, r.seen, r.updated_at);
             let out = f(r);
-            r.updated_at = now_ms();
+            // Looking at a task is not activity, and a new failure is news again.
+            r.updated_at = if r.seen && !seen { at } else { now_ms() };
+            r.seen &= r.status == Status::Error && before == Status::Error;
             (out, r.summary(), r.clone())
         };
         if let Err(e) = save(&self.paths.run(id), &full, true) {
@@ -341,6 +353,7 @@ impl Engine {
             outcome: None,
             settled_tree: None,
             applied_tree: None,
+            seen: false,
             published_sha: None,
             unsent: vec![prompt.clone()],
             cost_usd: 0.0,

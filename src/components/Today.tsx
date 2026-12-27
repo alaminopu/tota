@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, isActive, modeName, money, needsYou, plural, timeAgo } from '../lib/format';
 import GateCard from './GateCard';
+import { useSeen } from '../lib/useTota';
 import { Empty, ModeIcon, StatusTag } from './ui';
 
 export function RunRow({ run, onOpen, showRepo }: { run: Run; onOpen: (id: string) => void; showRepo?: boolean }) {
@@ -42,9 +43,14 @@ export default function Today({
 }) {
   const { runs, workspace: ws, pi } = tota;
   const midnight = new Date().setHours(0, 0, 0, 0);
-  const needs = runs.filter(needsYou);
+  // Seeing a failure here clears its badge. It keeps its place until you leave, so nothing jumps.
+  const failed = runs.filter((r) => r.status === 'error' && !r.seen).map((r) => r.id);
+  useSeen(failed);
+  const kept = useRef(new Set<string>()).current;
+  failed.forEach((id) => kept.add(id));
+  const needs = runs.filter((r) => needsYou(r) || (r.status === 'error' && kept.has(r.id)));
   const working = runs.filter((r) => isActive(r.status) && r.status !== 'waiting');
-  const finished = runs.filter((r) => !needsYou(r) && !isActive(r.status) && r.updatedAt >= midnight);
+  const finished = runs.filter((r) => !needs.includes(r) && !isActive(r.status) && r.updatedAt >= midnight);
   const multi = new Set(runs.map((r) => r.workspace)).size > 1;
 
   const start = (prompt: string, title: string, mode: 'review' | 'ask') =>

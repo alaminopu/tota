@@ -66,6 +66,8 @@ export interface Run {
   settledTree?: string;
   appliedTree?: string;
   outcome?: 'applied' | 'discarded' | 'pr';
+  /** The user has seen that this task failed. */
+  seen?: boolean;
   costUsd: number;
   steps: number;
   filesChanged: number;

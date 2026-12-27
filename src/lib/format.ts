@@ -15,7 +15,8 @@ export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ??
 export const modeName: Record<Mode, string> = { code: 'Code', review: 'Review', ask: 'Ask' };
 
 export const isActive = (s: Status) => s === 'queued' || s === 'running' || s === 'waiting';
-export const needsYou = (r: Run) => r.status === 'waiting' || r.status === 'review' || r.status === 'error';
+/** Decisions count until they are made. A failure is only news, so it counts until it is seen. */
+export const needsYou = (r: Run) => r.status === 'waiting' || r.status === 'review' || (r.status === 'error' && !r.seen);
 
 const GATES: Record<string, string> = {
   plan: 'Plan to approve',

@@ -210,3 +210,15 @@ export function useMessages(id: string | null): Message[] | null {
   }, [id]);
   return messages;
 }
+
+/** Marks failed tasks as seen once they are on screen in the focused window. */
+export function useSeen(ids: string[]) {
+  const key = ids.join(' ');
+  useEffect(() => {
+    if (!key) return;
+    const mark = () => document.hasFocus() && void api.markSeen(key.split(' ')).catch(() => {});
+    mark();
+    window.addEventListener('focus', mark);
+    return () => window.removeEventListener('focus', mark);
+  }, [key]);
+}

@@ -29,6 +29,7 @@ export const api = {
   }) => invoke<{ pr: T.PullRequest; warning?: string | null }>('publish_run', { req }),
   postReview: (id: string, body: string) => invoke<void>('post_review', { id, body }),
   discard: (id: string) => invoke<void>('discard_run', { id }),
+  markSeen: (ids: string[]) => invoke<void>('mark_seen', { ids }),
   remove: (id: string) => invoke<void>('delete_run', { id }),
   refreshPrs: () => invoke<void>('refresh_prs'),
   open: (id: string, target: 'editor' | 'terminal' | 'folder') =>

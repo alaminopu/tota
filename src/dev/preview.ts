@@ -150,6 +150,10 @@ mockIPC(
         void emit('tota:run', { ...r, status: 'running', gates: [] });
         return;
       }
+      case 'mark_seen': {
+        for (const r of boot.runs.filter((x) => args.ids.includes(x.id))) void emit('tota:run', Object.assign(r, { seen: true }));
+        return;
+      }
       default: console.info('preview:', cmd, args);
     }
   },

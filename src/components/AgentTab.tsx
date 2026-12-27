@@ -175,21 +175,26 @@ export default function AgentTab({ tota }: { tota: Tota }) {
             </button>
           )}
         </Setting>
-        <Setting
-          icon={<Logo id="anthropic" name="Claude" />}
-          title="Claude"
-          help={
-            <>
-              Anthropic{' '}
-              <button className="link" onClick={() => openLink('https://code.claude.com/docs/en/legal-and-compliance')}>
-                doesn’t let other apps
-              </button>{' '}
-              sign in with a Pro, Max or Ultra plan. Use an Anthropic API key below.
-            </>
-          }
-        >
-          <span className="tag">API key only</span>
-        </Setting>
+        {signedIn('anthropic') && (
+          <Setting
+            icon={<Logo id="anthropic" name="Claude" />}
+            title="Claude"
+            help={
+              <>
+                Signed in through pi. According to pi, Anthropic bills this as{' '}
+                <button className="link" onClick={() => openLink('https://claude.ai/settings/usage')}>
+                  extra usage
+                </button>
+                , per token, and not from your plan’s limits.
+              </>
+            }
+          >
+            <span className="plus">{pi.defaultProvider === 'anthropic' ? 'In use' : 'Signed in'}</span>
+            <button className="btn" onClick={() => forget('anthropic')}>
+              Sign out
+            </button>
+          </Setting>
+        )}
       </div>
 
       <h2>Model</h2>
