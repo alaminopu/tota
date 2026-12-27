@@ -112,6 +112,28 @@ async fn claude_code_says_when_it_can_not_be_used() {
     assert_eq!(r.steps, 0);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_can_be_let_to_edit_and_a_plan_has_no_spending_limit() {
+    let Some(b) = setup("claude-edit") else { return };
+    let id = b.start_with("MORE first", "ask", |r| r.model = Some("claude-code/opus".into())).await;
+    assert!(b.done(&id).await.worktree.is_none());
+
+    // pi used up the day's money, which the plan does not need.
+    let paid = b.start("MORE of pi", "ask").await;
+    assert!(b.done(&paid).await.cost_usd > 0.0);
+    let mut c = b.engine.config();
+    c.daily_cap_usd = 0.0001;
+    b.engine.save_config(c).unwrap();
+    assert!(b.engine.send(&paid, "MORE").unwrap_err().contains("spending limit"));
+
+    b.engine.allow_edits(&id, false, false, false).await.unwrap();
+    b.engine.send(&id, "BUILD it").unwrap();
+    let r = b.done(&id).await;
+    assert!(r.status == Status::Review && r.files_changed == 1, "{r:#?}");
+    assert!(started(&r)["args"].as_array().unwrap().contains(&json!("--resume")));
+    assert!(started(&r)["prompt"].as_str().unwrap().contains(r.worktree.as_ref().unwrap().as_str()));
+}
+
 /// Uses the Claude Code on this computer, and a little of the account it is signed in with.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]

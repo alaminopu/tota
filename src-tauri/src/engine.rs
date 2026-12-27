@@ -358,7 +358,6 @@ impl Engine {
         if !matches!(req.mode.as_str(), "code" | "review" | "ask") {
             return Err(format!("Unknown task type: {}", req.mode));
         }
-        self.check_can_run()?;
         let ws = git::inspect(&req.workspace).await;
         if !ws.exists {
             return Err(format!("Folder not found: {}", req.workspace));
@@ -371,6 +370,8 @@ impl Engine {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
         let own = self.config().workspaces.get(&ws.path).map(|w| w.model.clone());
+        let model = req.model.or(own).filter(|m| !m.trim().is_empty());
+        self.check_can_run_with(model.as_deref())?;
         let now = now_ms();
         let id = format!("run-{now}-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let mut r = Run {
@@ -381,7 +382,7 @@ impl Engine {
             status: Status::Queued,
             created_at: now,
             updated_at: now,
-            model: req.model.or(own).filter(|m| !m.trim().is_empty()),
+            model,
             plan_first: req.plan_first && edits && !req.autopilot,
             autopilot: req.autopilot && edits,
             auto_rounds: 0,
@@ -438,14 +439,37 @@ impl Engine {
     }
 
     pub(crate) fn check_can_run(&self) -> Result<(), String> {
+        self.check_can_run_with(None)
+    }
+
+    /// With a model that is not billed, the spending limit is no reason to wait.
+    fn check_can_run_with(&self, model: Option<&str>) -> Result<(), String> {
         if self.paused() {
             return Err("Tota is paused. Resume it first.".into());
         }
         let cap = self.config().daily_cap_usd;
-        if cap > 0.0 && self.spent_today() >= cap {
+        if cap > 0.0 && self.spent_today() >= cap && !self.on_plan(model) {
             return Err(format!("Today's ${cap:.2} spending limit is used up. Raise it in Settings → Limits."));
         }
         Ok(())
+    }
+
+    /// The model Claude Code should use, if it does the work.
+    fn claude_model(&self, model: Option<&str>) -> Option<String> {
+        let cfg = self.config();
+        match model {
+            Some(m) => m.strip_prefix(claude_code::PREFIX).map(str::to_string),
+            None => (cfg.agent == "claude-code").then_some(cfg.claude_model),
+        }
+    }
+
+    /// Work on a plan costs nothing, so it does not count toward the spending limit.
+    fn on_plan(&self, model: Option<&str>) -> bool {
+        claude_code::on_plan() && self.claude_model(model).is_some()
+    }
+
+    fn check_task(&self, id: &str) -> Result<(), String> {
+        self.check_can_run_with(self.get_run(id)?.model.as_deref())
     }
 
     /// Let a finished read-only task make changes from its next message on. It gets its
@@ -456,7 +480,7 @@ impl Engine {
         if r.edits() {
             return Ok(());
         }
-        self.check_can_run()?;
+        self.check_task(id)?;
         can_branch(&git::inspect(&r.workspace).await)?;
         self.update(id, |r| {
             r.allow_edits = Some(true);
@@ -509,7 +533,7 @@ impl Engine {
             }
             None => {}
         }
-        self.check_can_run()?;
+        self.check_task(id)?;
         self.say(id, "user", text);
         self.update(id, |r| {
             r.auto_rounds = 0;
@@ -615,7 +639,7 @@ impl Engine {
                     Cmd::Answer { .. } => {}
                 }
             }
-            let blocked = self.check_can_run().err();
+            let blocked = self.check_task(&id).err();
             if more && blocked.is_none() {
                 self.update(&id, |r| r.status = Status::Queued);
                 continue;
@@ -953,10 +977,7 @@ impl Engine {
         }
         let prompt = system_prompt(r, &cfg, &services, offers) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
         let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
-        let claude = match &r.model {
-            Some(m) => m.strip_prefix(claude_code::PREFIX).map(str::to_string),
-            None => (cfg.agent == "claude-code").then(|| cfg.claude_model.clone()),
-        };
+        let claude = self.claude_model(r.model.as_deref());
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
         let mut cmd = if let Some(model) = claude {
             claude_code::worker(claude_code::Job {
@@ -972,7 +993,7 @@ impl Engine {
                 context: place.is_none(),
                 model: &model,
                 effort: &cfg.claude_effort,
-                budget: (cfg.daily_cap_usd > 0.0).then(|| (cfg.daily_cap_usd - self.spent_today()).max(0.01)),
+                budget: (cfg.daily_cap_usd > 0.0).then(|| cfg.daily_cap_usd - self.spent_today()),
             })
             .await?
         } else {
@@ -1032,6 +1053,7 @@ impl Engine {
             crate::job::hold(pid, h);
         }
         self.pids.lock().unwrap().insert(id.into(), pid);
+        let free = self.on_plan(r.model.as_deref());
         let mut stdin = child.stdin.take();
         let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
         let mut stderr = child.stderr.take().expect("piped");
@@ -1129,7 +1151,7 @@ impl Engine {
                         }
                         if stopping.is_none() {
                             let cap = self.config().daily_cap_usd;
-                            if cap > 0.0 && self.spent_today() >= cap && w.running {
+                            if cap > 0.0 && self.spent_today() >= cap && w.running && !free {
                                 send(&mut stdin, json!({ "type": "abort" })).await;
                                 break End::Failed(format!("Stopped at today's ${cap:.2} spending limit. Raise it in Settings → Limits, then send a message to continue."));
                             }
@@ -1621,7 +1643,7 @@ impl Engine {
                 if now.auto_rounds >= MAX_FIXES {
                     return self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
                 }
-                if let Err(why) = self.check_can_run() {
+                if let Err(why) = self.check_task(id) {
                     return self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
                 }
                 let round = now.auto_rounds + 1;
@@ -1666,7 +1688,7 @@ impl Engine {
     /// Go on with the task behind a pull request, because reviewers commented on it.
     /// With `act`, what it changes is pushed right away. Otherwise it waits for the user, even if Autopilot was on.
     pub fn take_up(self: &Arc<Self>, id: &str, text: String, act: bool) -> Result<Run, String> {
-        self.check_can_run()?;
+        self.check_task(id)?;
         // Held throughout, so a message from the user can't slip in between.
         let mut live = self.live.lock().unwrap();
         if live.contains_key(id) || self.get_run(id)?.active() {
@@ -2081,6 +2103,10 @@ pub fn clean_error(raw: &str) -> String {
 /// pi works in the folder its conversation began in. Point it at the task's own
 /// copy, or its tools would keep using the user's folder.
 fn move_session(file: &Path, dest: &Path) -> Result<(), String> {
+    // Claude Code never works in the project itself, and is told where it is each time.
+    if file.to_string_lossy().ends_with(claude_code::SESSION) {
+        return Ok(());
+    }
     let failed = |e: String| format!("Could not move the conversation to the task's copy: {e}");
     let all = std::fs::read_to_string(file).map_err(|e| failed(e.to_string()))?;
     let (first, rest) = all.split_once('\n').unwrap_or((&all, ""));

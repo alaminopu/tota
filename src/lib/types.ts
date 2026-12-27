@@ -392,7 +392,7 @@ export interface PiConfig {
   kinds: Record<string, 'api_key' | 'oauth'>;
   outdated: boolean;
   /** The Claude Code on this computer. `plan` is null when Anthropic bills its use. */
-  claudeCode: { installed: boolean; signedIn: boolean; plan: string | null };
+  claudeCode: { installed: boolean; signedIn: boolean; /** It gave no answer. */ unknown?: boolean; plan: string | null };
 }
 
 export interface Integration {
