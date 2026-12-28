@@ -343,6 +343,13 @@ button.feed-title:hover { color: var(--accent-ink); }
 .run-head p { font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabs { position: relative; display: flex; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
 .tabs::after { content: ''; position: absolute; left: 0; bottom: -1px; width: var(--w, 0); height: 2px; border-radius: 1px; background: var(--ink); transform: translateX(var(--x, 0)); transition: transform 0.26s var(--ease), width 0.26s var(--ease); }
+.term { margin-top: 2px; }
+.term-bar { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-bottom: 6px; }
+.term-where { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+.term-screen { padding: 10px 4px 8px 12px; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; }
+.term-screen:focus-within { border-color: var(--accent); }
+.term-screen .xterm { height: 100%; }
+.term-screen .xterm-viewport { background: transparent !important; }
 .tab-body { animation: fade 0.18s ease-out; }
 .tabs button { display: flex; align-items: center; gap: 6px; padding: 7px 0 8px; color: var(--ink-2); font-weight: 500; transition: color 0.15s; }
 .tabs button:hover { color: var(--ink); }

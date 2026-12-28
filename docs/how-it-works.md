@@ -13,6 +13,8 @@
 
 **Pictures:** paste or drop a screenshot into the message box, or choose one with the picture button, up to 8 at a time. It goes to the model you use, and Tota says so if that model can't see pictures. Large ones are made smaller first. They are kept with the task and deleted with it.
 
+**Terminal:** each task has a **Terminal** tab with your own shell, in the folder the task works in. For a task that edits, that is its own copy. For one that only reads, it is your project itself, and the tab says so. It keeps running while you look at other things, and ends when you delete the task or close Tota.
+
 **Threads:** a task can hand work to others. Ask for it ("check in the api project which sizes it accepts") and the agent starts a thread there, or messages one that exists. You see what it wants to send before it goes, unless the task doesn't ask. The result comes back by itself and the task goes on with it, so nothing sits waiting. A task and its sub-threads show as a tree beside the conversation, with how each is doing. Click one to open it there. **New sub-thread** starts one yourself, in any of your projects. What a sub-thread changes stays in its own copy until you decide on it there.
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.

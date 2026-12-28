@@ -488,6 +488,23 @@ export interface Activity {
   spentToday: number;
 }
 
+/** A task's terminal. Pieces up to `n` are in `text`. */
+export interface TermShown {
+  key: number;
+  text: string;
+  n: number;
+  ended: boolean;
+  /** In the task's own copy, not the project itself. */
+  copy: boolean;
+}
+export interface TermPiece {
+  id: string;
+  key: number;
+  n: number;
+  text: string;
+  ended: boolean;
+}
+
 export interface StartRequest {
   prompt: string;
   /** As data addresses. */
