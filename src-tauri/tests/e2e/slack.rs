@@ -1,0 +1,307 @@
+//! Direct messages and threads, next to mentions.
+
+use super::*;
+use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use tota_lib::integrations::{inbox, slack_post};
+use tota_lib::slack::FRESH_MS;
+
+/// What each conversation holds, oldest first: `D…` and `G…` are direct messages, `C1/ts` is a thread.
+static TALK: Mutex<BTreeMap<String, Vec<Value>>> = Mutex::new(BTreeMap::new());
+static SCOPES: AtomicBool = AtomicBool::new(true);
+static FAILS: AtomicBool = AtomicBool::new(false);
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+/// What Slack adds to the message a thread is under. It names the first few people only.
+fn as_root(root: &mut Value, t: &[Value]) {
+    let mut who: Vec<&Value> = t[1..].iter().map(|m| &m["user"]).collect();
+    who.dedup();
+    let n = who.len();
+    who.truncate(5);
+    (root["reply_count"], root["reply_users"], root["reply_users_count"], root["latest_reply"]) = (json!(t.len() - 1), json!(who), json!(n), t[t.len() - 1]["ts"].clone());
+}
+
+pub fn service(path: &str) -> Option<Value> {
+    let arg = |k: &str| path.split(['?', '&']).find_map(|p| p.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
+    let (channel, talk) = (arg("channel"), TALK.lock().unwrap());
+    if path.contains("conversations.list") && path.contains("im") && arg("types").contains("mpim") {
+        if !SCOPES.load(Ordering::SeqCst) {
+            return Some(json!({ "ok": false, "error": "missing_scope", "needed": "im:read" }));
+        }
+        let mut all: Vec<Value> = talk.keys().filter(|k| !k.contains('/') && k.starts_with('D')).map(|k| json!({ "id": k, "is_im": true, "user": "U9" })).collect();
+        all.extend(talk.keys().filter(|k| !k.contains('/') && k.starts_with('G')).map(|k| json!({ "id": k, "is_mpim": true })));
+        all.push(json!({ "id": "DBOT", "is_im": true, "user": "USLACKBOT" }));
+        return Some(json!({ "ok": true, "channels": all }));
+    }
+    if path.contains("users.info") && arg("user") == "U8" {
+        return Some(json!({ "ok": true, "user": { "id": "U8", "name": "sam", "real_name": "Sam" } }));
+    }
+    if path.contains("conversations.replies") && FAILS.load(Ordering::SeqCst) {
+        return Some(json!({ "ok": false, "error": "internal_error" }));
+    }
+    if path.contains("conversations.replies") {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        // In parts, each with the first message on top.
+        let after: f64 = arg("oldest").parse().unwrap_or(0.0);
+        let mut all = talk.get(&format!("{channel}/{}", arg("ts"))).cloned().unwrap_or_default();
+        all.retain(|m| m["ts"] == arg("ts").as_str() || m["ts"].as_str().unwrap().parse::<f64>().unwrap() > after);
+        let from = arg("cursor").parse().unwrap_or(1);
+        let part: Vec<&Value> = all.iter().take(1).chain(all.iter().skip(from).take(20)).collect();
+        let next = if from + 20 < all.len() { (from + 20).to_string() } else { String::new() };
+        return Some(json!({ "ok": true, "messages": part, "response_metadata": { "next_cursor": next } }));
+    }
+    if path.contains("conversations.history") && !channel.starts_with('C') {
+        assert_ne!(channel, "DBOT");
+        if channel == "DGONE" {
+            return Some(json!({ "ok": false, "error": "channel_not_found" }));
+        }
+        let mut all = talk[&channel].clone();
+        all.iter_mut().for_each(|m| {
+            if let Some(t) = talk.get(&format!("{channel}/{}", m["ts"].as_str().unwrap())) {
+                as_root(m, t);
+            }
+        });
+        all.reverse();
+        return Some(json!({ "ok": true, "messages": all }));
+    }
+    if path.contains("conversations.history") && channel == "C2" {
+        return Some(json!({ "ok": true, "messages": [] }));
+    }
+    // The first messages of threads stand in the channel, with who answered.
+    if path.contains("conversations.history") {
+        let mut all: Vec<Value> = SLACK.lock().unwrap().iter().map(|(ts, t)| json!({ "ts": ts, "text": t, "user": "U1" })).collect();
+        for (k, t) in talk.iter().filter(|(k, _)| k.starts_with("C1/")) {
+            let mut root = t[0].clone();
+            as_root(&mut root, t);
+            assert!(k.ends_with(root["ts"].as_str().unwrap()));
+            all.push(root);
+        }
+        // Replies that were sent to the channel too.
+        all.extend(talk.get("C1+").into_iter().flatten().cloned());
+        all.reverse();
+        return Some(json!({ "ok": true, "messages": all }));
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_messages_and_threads_wait_until_they_are_answered() {
+    let Some(t) = setup("slack-direct") else { return };
+    FRESH_MS.store(0, Ordering::SeqCst);
+    let now = tota_lib::util::now_ms() / 1000;
+    let at = |ago: u64| format!("{}.000100", now - ago);
+    let m = |who: &str, ago: u64, text: &str| json!({ "user": who, "ts": at(ago), "text": text });
+    let put = |k: &str, all: Vec<Value>| drop(TALK.lock().unwrap().insert(k.into(), all));
+    let read = || async {
+        let feed = inbox(&t.engine, &t.repo.display().to_string()).await.slack;
+        assert!(feed.error.is_none(), "{feed:?}");
+        let ours = feed.items.into_iter().filter(|m| m.why != "mention" || m.text.contains("UME")).map(|m| (m.why.clone(), m.channel_id.clone(), m.text.clone(), m)).collect::<Vec<_>>();
+        (ours, feed.note)
+    };
+    let mut bot = m("UBOT", 5, "Build done");
+    bot["bot_id"] = json!("B1");
+    // Slack lists it, but won't show it. The others still get their turn.
+    put("DGONE", vec![]);
+    put("D1", vec![m("U9", 90, "old question"), m("UME", 80, "old answer"), m("U9", 70, "hey"), m("U9", 60, "can you look?"), bot]);
+    put("D2", vec![m("U9", 50, "done?"), m("UME", 40, "yes")]);
+    put("D3", vec![m("U9", 20 * 86_400, "from long ago")]);
+    put("G1", vec![m("U9", 30, "lunch?")]);
+    // One the user started, one they wrote in, one of others, and one with more people than Slack names.
+    let (a, b, c, d) = (at(1000), at(1001), at(1002), at(1003));
+    put(&format!("C1/{a}"), vec![m("UME", 1000, "mine"), m("U9", 20, "nice one")]);
+    put(&format!("C1/{b}"), vec![m("U9", 1001, "theirs"), m("UME", 900, "hm"), m("U9", 25, "still broken")]);
+    put(&format!("C1/{c}"), vec![m("U9", 1002, "others"), m("U8", 10, "not for you")]);
+    let crowd = ["U2", "U3", "U4", "U5", "U6", "UME", "U7"].iter().enumerate().map(|(i, u)| m(u, 500 - i as u64, "more"));
+    put(&format!("C1/{d}"), std::iter::once(m("U9", 1003, "crowd")).chain(crowd).collect());
+
+    let mut cfg = t.engine.config();
+    cfg.desk.slack_user = "UME".into();
+    t.engine.save_config(cfg).unwrap();
+    // A bot has no direct messages of the user's.
+    assert!(read().await.0.iter().all(|(why, ..)| why == "thread"));
+    t.engine.update_secrets(|s| s.slack_token = "xoxp-1".into()).unwrap();
+
+    let (all, note) = read().await;
+    let short: Vec<(&str, &str, &str)> = all.iter().map(|(w, c, t, _)| (w.as_str(), c.as_str(), t.as_str())).collect();
+    assert_eq!(short, [("thread", "C1", "nice one"), ("thread", "C1", "still broken"), ("direct", "G1", "lunch?"), ("direct", "D1", "hey\ncan you look?"), ("thread", "C1", "more")], "{note}");
+    assert!(note.is_empty());
+    // An answer goes where the message is: under a direct one, and in the thread it belongs to.
+    assert_eq!((all[3].3.thread.as_str(), &all[3].3.ts, &all[3].3.latest, &all[0].3.thread), ("", &at(70), &at(60), &a));
+
+    // Threads are read again only when something was said.
+    let asked = ASKED.load(Ordering::SeqCst);
+    read().await;
+    assert_eq!(ASKED.load(Ordering::SeqCst), asked);
+
+    // Answered, they go. Named in a thread is a mention.
+    TALK.lock().unwrap().get_mut("D1").unwrap().push(m("UME", 4, "on it"));
+    TALK.lock().unwrap().get_mut(&format!("C1/{a}")).unwrap().push(m("UME", 3, "thanks"));
+    TALK.lock().unwrap().get_mut(&format!("C1/{b}")).unwrap().push(m("U9", 2, "<@UME> UME?"));
+    let (all, _) = read().await;
+    let short: Vec<(&str, &str)> = all.iter().map(|(w, c, ..)| (w.as_str(), c.as_str())).collect();
+    assert_eq!(short, [("mention", "C1"), ("direct", "G1"), ("thread", "C1")]);
+
+    // A reply sent from here counts at once, even when everything was just read.
+    FRESH_MS.store(60_000, Ordering::SeqCst);
+    read().await;
+    TALK.lock().unwrap().get_mut("G1").unwrap().push(m("UME", 1, "sure"));
+    assert!(read().await.0.iter().any(|x| x.1 == "G1"), "not read again so soon");
+    slack_post(&t.engine, "G1", "", "sure").await.unwrap();
+    assert!(!read().await.0.iter().any(|x| x.1 == "G1"));
+    TALK.lock().unwrap().get_mut("G1").unwrap().push(m("U9", 0, "great"));
+    FRESH_MS.store(0, Ordering::SeqCst);
+
+    // A message that names the user, answered in its thread: what came after is one line, not two.
+    let f = at(1004);
+    put(&format!("C1/{f}"), vec![m("U9", 1004, "<@UME> UME, a look?"), m("U8", 11, "me too")]);
+    let of = |all: &[(String, String, String, tota_lib::integrations::SlackMessage)]| all.iter().filter(|x| x.3.thread == f).map(|x| (x.0.clone(), x.2.contains("a look?"))).collect::<Vec<_>>();
+    assert_eq!(of(&read().await.0), [("mention".to_string(), true)]);
+    // Who follows it without a word sees the replies too, on the same line.
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap()[0]["subscribed"] = json!(true);
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U8", 9, "any news?"));
+    let (all, _) = read().await;
+    let line = all.iter().find(|x| x.3.thread == f).unwrap();
+    // With who said what, because the question and the replies are from different people.
+    let said: Vec<(&str, &str)> = line.2.lines().filter_map(|l| l.split_once(": ")).collect();
+    assert!(said.len() == 3 && said[0].1.contains("a look?") && said[0].0 != said[1].0 && said[1].0 == said[2].0 && line.3.user == said[2].0, "{line:?}");
+    assert!(of(&all).len() == 1 && line.0 == "mention" && line.3.latest == at(9), "{line:?}");
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("UME", 8, "looking"));
+    assert!(of(&read().await.0).is_empty());
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U9", 7, "thanks"));
+    assert_eq!(of(&read().await.0), [("thread".to_string(), false)]);
+    TALK.lock().unwrap().remove(&format!("C1/{f}"));
+
+    // A long one is cut, but not what it began with, nor what names the user.
+    let long = at(1005);
+    let mut all: Vec<Value> = std::iter::once(m("U9", 1005, "<@UME> the question")).chain((0..30).map(|i| m("U8", 400 - i, &format!("reply {i}.")))).collect();
+    all[0]["subscribed"] = json!(true);
+    all[12]["text"] = json!("<@UME> in the middle");
+    put(&format!("C1/{long}"), all);
+    let (all, _) = read().await;
+    let text = &all.iter().find(|x| x.3.thread == long).unwrap().2;
+    assert!(["the question", "in the middle", "reply 29."].iter().all(|w| text.contains(w)) && !text.contains("reply 5.") && text.matches('…').count() == 2, "{text}");
+    TALK.lock().unwrap().remove(&format!("C1/{long}"));
+
+    // Slack can't give the thread for a moment. What was known of it stays, a mention sent to the channel too joins it,
+    // and after that everything is read again.
+    let g = at(1006);
+    let say = |v: Value| TALK.lock().unwrap().get_mut(&format!("C1/{g}")).unwrap().push(v);
+    let line = || async { read().await.0.into_iter().filter(|x| x.3.thread == at(1006)).map(|x| (x.0, x.2)).collect::<Vec<_>>() };
+    put(&format!("C1/{g}"), vec![m("UME", 1006, "mine"), m("U9", 6, "first reply")]);
+    assert_eq!(line().await, [("thread".to_string(), "first reply".to_string())]);
+    FAILS.store(true, Ordering::SeqCst);
+    let mut also = m("U9", 5, "<@UME> UME, second");
+    also["thread_ts"] = json!(g);
+    say(also.clone());
+    assert_eq!(line().await, [("thread".to_string(), "first reply".to_string())]);
+    TALK.lock().unwrap().insert("C1+".into(), vec![also]);
+    let l = line().await;
+    assert!(l.len() == 1 && l[0].0 == "mention" && l[0].1.contains("first reply") && l[0].1.contains("second"), "{l:?}");
+    FAILS.store(false, Ordering::SeqCst);
+    say(m("U9", 4, "third"));
+    let l = line().await;
+    assert!(l.len() == 1 && l[0].1.lines().count() == 3 && l[0].1.ends_with("third"), "{l:?}");
+    TALK.lock().unwrap().retain(|k, _| k != "C1+" && *k != format!("C1/{g}"));
+
+    // A direct message answered in a thread below it is answered, also when many wrote there. The next one is not.
+    let h = at(300);
+    put("D4", vec![m("U9", 300, "in a thread, please"), m("U9", 299, "and this?")]);
+    let crowd = ["U2", "U3", "U4", "U5", "U6", "UME"].iter().enumerate().map(|(i, u)| m(u, 200 - i as u64, "ok"));
+    put(&format!("D4/{h}"), std::iter::once(m("U9", 300, "in a thread, please")).chain(crowd).collect());
+    let four = || async { read().await.0.into_iter().filter(|x| x.1 == "D4").map(|x| (x.0, x.2)).collect::<Vec<_>>() };
+    assert_eq!(four().await, [("direct".to_string(), "and this?".to_string())]);
+    // What others add there is a line of its own.
+    TALK.lock().unwrap().get_mut(&format!("D4/{h}")).unwrap().push(m("U9", 100, "great"));
+    assert_eq!(four().await, [("thread".to_string(), "great".to_string()), ("direct".to_string(), "and this?".to_string())]);
+    // Someone goes on after the user answered, and Slack can't give it for a moment: better to list it than to lose it.
+    put(&format!("D4/{h}"), vec![m("U9", 300, "in a thread, please"), m("UME", 200, "ok")]);
+    t.engine.update_secrets(|s| s.slack_token = "xoxp-2".into()).unwrap();
+    assert_eq!(four().await.len(), 1);
+    TALK.lock().unwrap().get_mut(&format!("D4/{h}")).unwrap().push(m("U9", 90, "one more thing"));
+    FAILS.store(true, Ordering::SeqCst);
+    assert_eq!(four().await, [("direct".to_string(), "in a thread, please\nand this?".to_string())]);
+    FAILS.store(false, Ordering::SeqCst);
+    assert_eq!(four().await, [("thread".to_string(), "one more thing".to_string()), ("direct".to_string(), "and this?".to_string())]);
+    TALK.lock().unwrap().retain(|k, _| !k.starts_with("D4"));
+
+    // A very long thread is read in turns, and then only again for something new.
+    let long = at(1007);
+    put(&format!("C1/{long}"), std::iter::once(m("UME", 1007, "long")).chain((0..250).map(|i| m("U9", 900 - i, &format!("no {i}.")))).collect());
+    for _ in 0..3 {
+        read().await;
+    }
+    let ends = |all: Vec<(String, String, String, tota_lib::integrations::SlackMessage)>, with: &str| all.iter().any(|x| x.3.thread == long && x.2.ends_with(with));
+    let count = || ASKED.swap(0, Ordering::SeqCst);
+    count();
+    assert!(ends(read().await.0, "no 249."));
+    // Only the ones that are no longer among the channel's newest messages.
+    let idle = count();
+    assert!(idle <= 2, "{idle}");
+    TALK.lock().unwrap().get_mut(&format!("C1/{long}")).unwrap().push(m("U9", 3, "news"));
+    assert!(ends(read().await.0, "news"));
+    assert_eq!(count(), idle + 1);
+    TALK.lock().unwrap().remove(&format!("C1/{long}"));
+
+    // Two in the same thousandth of a second are two. A deleted one goes, and is not asked for again.
+    let i = at(1008);
+    let exact = |micros: &str, text: &str| json!({ "user": "U9", "ts": format!("{}.{micros}", now - 50), "text": text });
+    put(&format!("C1/{i}"), vec![m("UME", 1008, "mine"), exact("123456", "one")]);
+    let line = || async { read().await.0.into_iter().find(|x| x.3.thread == at(1008)).map(|x| x.2).unwrap_or_default() };
+    let edit = |f: &dyn Fn(&mut Vec<Value>)| f(TALK.lock().unwrap().get_mut(&format!("C1/{i}")).unwrap());
+    assert_eq!(line().await, "one");
+    edit(&|t| t.push(exact("123789", "two")));
+    assert_eq!(line().await, "one\ntwo");
+    edit(&|t| drop(t.pop()));
+    assert_eq!(line().await, "one");
+    count();
+    line().await;
+    // The long thread is now one of those that left the channel.
+    assert_eq!(count(), idle + 1);
+    TALK.lock().unwrap().remove(&format!("C1/{i}"));
+
+    // At a start with more threads than one look can read, what the user answered stays away.
+    for n in 0..30 {
+        put(&format!("C1/{}", at(2000 + n)), vec![m("U9", 2000 + n, "<@UME> UME, old question"), m("UME", 1900, "answer")]);
+    }
+    t.engine.update_secrets(|s| s.slack_token = "xoxp-3".into()).unwrap();
+    assert!(read().await.0.iter().all(|x| !x.2.contains("old question")));
+    TALK.lock().unwrap().retain(|_, t| !t.iter().any(|m| m["text"].as_str().unwrap().contains("old question")));
+
+    // Nothing from a channel that was taken off the list, also when its threads are known.
+    let only = |list: &str| {
+        let mut cfg = t.engine.config();
+        cfg.slack_channels = list.into();
+        t.engine.save_config(cfg).unwrap();
+    };
+    only("#quiet");
+    let (all, _) = read().await;
+    assert!(all.iter().any(|x| x.1 == "G1") && all.iter().all(|x| x.1 != "C1"), "{all:?}");
+    only("");
+    assert!(read().await.0.iter().any(|x| x.1 == "C1"));
+
+    // On Today they are listed, and nothing starts by itself, however far Tota may go with mentions.
+    let mut cfg = t.engine.config();
+    (cfg.desk.on, cfg.desk.mentions) = (true, tota_lib::store::Level::Do);
+    cfg.desk.projects.insert("slack".into(), t.repo.display().to_string());
+    t.engine.save_config(cfg).unwrap();
+    TALK.lock().unwrap().remove(&format!("C1/{b}"));
+    tota_lib::desk::refresh(&t.engine).await;
+    let desk = tota_lib::desk::current(&t.engine);
+    let g = desk.items.iter().find(|i| i.source.channel == "G1").unwrap();
+    assert_eq!((g.kind.as_str(), g.source.label.as_str(), g.held.is_none()), ("message", "Group message", true));
+    assert!(t.engine.list_runs().iter().all(|r| r.source.as_ref().is_none_or(|s| s.channel != "G1")));
+    // Started by the user, the reply it writes waits for them.
+    let r = tota_lib::desk::start(&t.engine, &g.key).await.unwrap();
+    let r = t.done(&r.id).await;
+    assert!(!r.auto_send && r.untrusted && r.messages[0].text.contains("wrote to the user"), "{r:#?}");
+
+    // Without the permission the rest still works, and it says what is missing. Switched off, nobody asks.
+    SCOPES.store(false, Ordering::SeqCst);
+    let (all, note) = read().await;
+    assert!(note.contains("im:read") && all.iter().any(|x| x.0 == "thread"), "{note}");
+    let mut cfg = t.engine.config();
+    (cfg.desk.slack_direct, cfg.desk.slack_threads) = (false, false);
+    t.engine.save_config(cfg).unwrap();
+    let (all, note) = read().await;
+    assert!(note.is_empty() && all.is_empty(), "{all:?}");
+}

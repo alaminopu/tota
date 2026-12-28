@@ -379,6 +379,30 @@ export default function (pi: any) {
 		return text(r.text);
 	};
 
+	if (policy.pages) {
+		pi.registerTool({
+			name: "show_page",
+			label: "Show a page",
+			description: `Show the user a page that explains something, with diagrams. It opens inside the task. Calling it again with the same title replaces the page.
+Write the body as HTML. It already has a clean look for light and dark, so write no colors, fonts or <style> unless you must. Nothing runs or loads: no scripts, links, forms or outside pictures.
+Diagrams: <pre class="mermaid">flowchart LR ...</pre>. Use Mermaid's flowchart, sequenceDiagram, stateDiagram-v2, erDiagram or classDiagram, with short labels in quotes when they hold brackets or punctuation, at most about 15 boxes each, and no colors of your own. Prefer LR for up to 5 steps in a row, else TD. Put one in <figure> with a <figcaption> that says what to see in it.
+Also there: <p class="lead">, <div class="grid"> with <div class="card">, <div class="note good|warn|bad">, <span class="tag good|warn|bad">, <ol class="steps">, <details>, tables, and <pre><code> for short code, with < written as &lt;.
+A good page starts with the answer in one or two sentences, then the one diagram that matters most, then the details in the order they are best understood. For a pull request: what changes for people, how it worked before and works now, the path through the code with file names, and what to watch out for. Leave out what does not help.`,
+			parameters: Type.Object({
+				title: Type.String({ description: "A few words. Don't repeat it as a heading" }),
+				html: Type.String({ description: "The body of the page" }),
+			}),
+			async execute(id: string, p: any) {
+				const html = String(p.html ?? "").trim();
+				if (!String(p.title ?? "").trim() || !html) throw new Error("A page needs a title and its html.");
+				if (html.length > 300_000) throw new Error("The page is too long. Keep to what helps the user understand it.");
+				fs.mkdirSync(policy.shots, { recursive: true, mode: 0o700 });
+				fs.writeFileSync(path.join(policy.shots, `${id.replace(/[^\w-]/g, "_").slice(0, 120)}.html`), html, { mode: 0o600 });
+				return text("The user sees the page. Don't repeat it in your answer.");
+			},
+		});
+	}
+
 	if (policy.threads) {
 		pi.registerTool({
 			name: "threads",

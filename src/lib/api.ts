@@ -6,6 +6,7 @@ export const api = {
   saveConfig: (config: T.Config) => invoke<{ saved: boolean; value: T.Config }>('save_config', { config }),
   undoChange: (id: string, message: string) => invoke<void>('undo_change', { id, message }),
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
+  page: (id: string, message: string) => invoke<string>('get_page', { id, message }),
   /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */
   setUpProject: (workspace: string, auto = false) => invoke<T.Run | null>('set_up_project', { workspace, auto }),
   saveHowto: (workspace: string, change: Partial<T.HowTo>) => invoke<void>('save_howto', { workspace, change }),

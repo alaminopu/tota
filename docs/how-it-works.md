@@ -7,6 +7,8 @@
 
 **Pull requests:** choose **Open pull request** on a finished task, or just write "open a pull request". The agent then shows you the title, where it goes and what is in it, and it opens once you agree. If the branch you started from is not on GitHub or GitLab, the pull request goes to the main branch instead. Earlier commits of yours that would be in it are listed first.
 
+**Pages:** ask for an explanation, an overview or a comparison, and the agent can make a page with diagrams. It opens in the task's **Page** tab, and you can ask for changes to it like to anything else. On a pull request, **Explain** starts a task that makes one, to understand a change before you review it. Diagrams also show in answers and pull request descriptions that have Mermaid in them.
+
 **Threads:** a task can hand work to others. Ask for it ("check in the api project which sizes it accepts") and the agent starts a thread there, or messages one that exists. You see what it wants to send before it goes, unless the task doesn't ask. The result comes back by itself and the task goes on with it, so nothing sits waiting. A task and its sub-threads show as a tree beside the conversation, with how each is doing. Click one to open it there. **New sub-thread** starts one yourself, in any of your projects. What a sub-thread changes stays in its own copy until you decide on it there.
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
@@ -17,7 +19,7 @@ Every task has an access level, next to its type: **Read only**, **Plan first** 
 
 ## Projects
 
-**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear and Jira issues, Sentry errors, pull requests and Slack messages that mention you, to hand to an agent. The message box on a project's page always works in that project.
+**Today** covers every project. Pick a project in the sidebar to see only that one: what needs you there, its tasks and routines, and its **Inbox** of Linear and Jira issues, Sentry errors, pull requests and Slack messages for you, to hand to an agent. The message box on a project's page always works in that project.
 
 Each project has its own **Settings**. What you don't set there follows the general settings.
 
@@ -41,7 +43,7 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 ## Your day
 
-**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages that mention you, errors in Sentry, your own pull requests, Linear and Jira issues assigned to you, and every other open pull request. Pull requests that wait for your review have a section of their own, first the ones that ask for you by name, then the ones that ask your team. Below it, **Mine** shows your own work, and **Team** the pull requests of everyone in your GitHub teams, you included. On GitLab, Team is everyone else. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
+**Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages for you, errors in Sentry, your own pull requests, Linear and Jira issues assigned to you, and every other open pull request. Pull requests that wait for your review have a section of their own, first the ones that ask for you by name, then the ones that ask your team. Below it, **Mine** shows your own work, and **Team** the pull requests of everyone in your GitHub teams, you included. On GitLab, Team is everyone else. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
 
 Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 
@@ -56,7 +58,7 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 
 Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
-To see Slack mentions, connect Slack and tell Tota which person you are. Only messages that mention you by name show up, on Today and in the inbox: other channel messages and `@channel` don't. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira or Sentry project or Slack belongs to, and you can set it in each project's settings.
+To see Slack mentions, connect Slack and tell Tota which person you are. On Today and in the inbox you see messages that mention you by name, direct messages you have not answered, and new replies in threads you wrote in. Other channel messages and `@channel` don't show. Each conversation is one line, which goes once you answer. Direct messages and thread replies are only listed: Tota never starts work on them or answers them by itself, unless a reply in a thread mentions you. You can switch both off in **Integrations → Slack**. Tota looks back 14 days, reads up to 15 channels, and checks direct messages you used recently more often than old ones. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira or Sentry project or Slack belongs to, and you can set it in each project's settings.
 
 A review opens on its report: the verdict, the findings with a fix for each, and a walkthrough of the change in reading order. Click a finding's place to see it in the code. Replies, comments and new issues wait as drafts you can edit before sending.
 

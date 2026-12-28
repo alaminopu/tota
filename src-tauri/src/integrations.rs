@@ -19,6 +19,9 @@ pub struct Channel {
     pub id: String,
     pub name: String,
     pub is_member: bool,
+    /// `direct` for one of the user's direct messages.
+    #[serde(skip)]
+    pub why: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -60,6 +63,12 @@ pub struct SlackMessage {
     pub user: String,
     pub text: String,
     pub is_bot: bool,
+    /// The newest message, when this is several.
+    pub latest: String,
+    /// Where an answer goes. Empty: into the conversation itself.
+    pub thread: String,
+    /// mention | direct | thread. Empty when read for a routine.
+    pub why: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -104,18 +113,23 @@ pub struct Feed<T> {
     pub items: Vec<T>,
     /// Why nothing can be told to be the team's.
     pub team_note: String,
+    /// What could not be looked at, when the rest could.
+    pub note: String,
 }
 
 impl<T> Feed<T> {
+    fn noted(self, note: String) -> Self {
+        Feed { note, ..self }
+    }
     fn off() -> Self {
-        Feed { configured: false, account: String::new(), error: None, items: vec![], team_note: String::new() }
+        Feed { configured: false, account: String::new(), error: None, items: vec![], team_note: String::new(), note: String::new() }
     }
     fn from(r: Result<(String, Vec<T>), String>) -> Self {
         let (account, items, error) = match r {
             Ok((a, i)) => (a, i, None),
             Err(e) => (String::new(), vec![], Some(e)),
         };
-        Feed { configured: true, account, error, items, team_note: String::new() }
+        Feed { configured: true, account, error, items, team_note: String::new(), note: String::new() }
     }
 }
 
@@ -141,7 +155,7 @@ pub(crate) fn client() -> &'static reqwest::Client {
     })
 }
 
-struct Endpoint {
+pub(crate) struct Endpoint {
     url: String,
     token: String,
 }
@@ -153,7 +167,7 @@ pub(crate) fn emulated() -> Option<String> {
     Some(url.trim_end_matches('/').to_string())
 }
 
-fn slack(e: &Engine) -> Option<Endpoint> {
+pub(crate) fn slack(e: &Engine) -> Option<Endpoint> {
     if let Some(base) = emulated() {
         return Some(Endpoint { url: format!("{base}/slack/api"), token: EMULATOR_TOKEN.into() });
     }
@@ -230,7 +244,7 @@ pub(crate) fn net_error(service: &str, e: reqwest::Error) -> String {
 }
 
 impl Endpoint {
-    async fn slack_get(&self, method: &str, query: &[(&str, &str)]) -> Result<Value, String> {
+    pub(crate) async fn slack_get(&self, method: &str, query: &[(&str, &str)]) -> Result<Value, String> {
         let req = client().get(format!("{}/{method}", self.url)).query(query);
         self.slack_send(req).await
     }
@@ -290,7 +304,7 @@ pub async fn slack_channels(e: &Engine) -> Result<Vec<Channel>, String> {
         }
         let v = ep.slack_get("conversations.list", &q).await?;
         for c in v["channels"].as_array().into_iter().flatten() {
-            out.push(Channel { id: text(&c["id"]), name: text(&c["name"]), is_member: c["is_member"] == true });
+            out.push(Channel { id: text(&c["id"]), name: text(&c["name"]), is_member: c["is_member"] == true, why: String::new() });
         }
         cursor = text(&v["response_metadata"]["next_cursor"]);
         if cursor.is_empty() {
@@ -309,25 +323,7 @@ pub fn parse_channels(raw: &str) -> Vec<String> {
 }
 
 pub async fn slack_messages(e: &Engine, from: &Channels) -> Result<Vec<SlackMessage>, String> {
-    slack_history(e, from, "15", |_| true).await
-}
-
-/// Older Slack mentions are history, not work.
-const MENTION_DAYS: u64 = 14;
-
-/// What people wrote to the user by name, for Today and the inbox alike: everything else said in a channel would
-/// bury it. Until the user says who they are, nothing is theirs.
-pub async fn slack_mentions(e: &Engine) -> Result<Vec<SlackMessage>, String> {
-    let cfg = e.config();
-    let user = cfg.desk.slack_user.trim();
-    if user.is_empty() {
-        return Ok(vec![]);
-    }
-    let since = crate::util::now_ms().saturating_sub(MENTION_DAYS * 24 * 3_600_000);
-    // Bots are left out so that two agents can't keep each other busy.
-    let mut all = slack_history(e, &cfg.channels(), "100", |m| !m["bot_id"].is_string() && m["user"] != user && mentions(m["text"].as_str().unwrap_or(""), user)).await?;
-    all.retain(|m| slack_time(&m.ts) >= since);
-    Ok(all)
+    slack_history(e, from, "15").await
 }
 
 /// Slack counts in seconds with a fraction.
@@ -336,7 +332,7 @@ pub fn slack_time(ts: &str) -> u64 {
 }
 
 /// Looks at Slack's own text, where a mention is `<@U123>` or `<@U123|name>`.
-fn mentions(raw: &str, user: &str) -> bool {
+pub(crate) fn mentions(raw: &str, user: &str) -> bool {
     !user.is_empty() && (raw.contains(&format!("<@{user}>")) || raw.contains(&format!("<@{user}|")))
 }
 
@@ -346,14 +342,15 @@ pub async fn slack_site(e: &Engine) -> Option<String> {
     who["url"].as_str().map(|u| u.trim_end_matches('/').to_string())
 }
 
-async fn slack_history(e: &Engine, from: &Channels, limit: &str, keep: impl Fn(&Value) -> bool) -> Result<Vec<SlackMessage>, String> {
+/// The newest messages of the chosen channels, as Slack gives them.
+pub(crate) async fn slack_raw(e: &Engine, from: &Channels, limit: &str) -> Result<Vec<(Channel, Vec<Value>)>, String> {
     let ep = slack(e).ok_or("Slack is not connected.")?;
     let all = slack_channels(e).await?;
     let demo = emulated().is_some();
     let Channels { only, also } = from;
     let (own, rest): (Vec<Channel>, Vec<Channel>) = all.iter().cloned().partition(|c| also.contains(&c.name) && !only.contains(&c.name));
     let picked: Vec<Channel> = if only.is_empty() {
-        rest.into_iter().filter(|c| c.is_member || demo).take(8).collect()
+        rest.into_iter().filter(|c| c.is_member || demo).take(15).collect()
     } else {
         let missing: Vec<&String> = only.iter().filter(|n| !all.iter().any(|c| &c.name == *n)).collect();
         if !missing.is_empty() {
@@ -370,7 +367,16 @@ async fn slack_history(e: &Engine, from: &Channels, limit: &str, keep: impl Fn(&
             Err(_) if i >= must => continue,
             Err(why) => return Err(why),
         };
-        for m in v["messages"].as_array().into_iter().flatten().filter(|m| keep(m)) {
+        out.push((c, v["messages"].as_array().cloned().unwrap_or_default()));
+    }
+    Ok(out)
+}
+
+async fn slack_history(e: &Engine, from: &Channels, limit: &str) -> Result<Vec<SlackMessage>, String> {
+    let ep = slack(e).ok_or("Slack is not connected.")?;
+    let mut out = vec![];
+    for (c, messages) in slack_raw(e, from, limit).await? {
+        for m in &messages {
             let body = text(&m["text"]);
             if body.trim().is_empty() || matches!(m["subtype"].as_str(), Some("channel_join" | "channel_leave")) {
                 continue;
@@ -386,6 +392,7 @@ async fn slack_history(e: &Engine, from: &Channels, limit: &str, keep: impl Fn(&
                 user,
                 text: readable(e, &body),
                 is_bot: m["bot_id"].is_string(),
+                ..Default::default()
             });
         }
     }
@@ -397,7 +404,7 @@ fn person_name(user: &Value) -> Option<String> {
     [&user["profile"]["display_name"], &user["real_name"], &user["name"]].iter().map(|x| text(x)).find(|s| !s.is_empty())
 }
 
-async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
+pub(crate) async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
     if let Some(n) = e.slack_names.lock().unwrap().get(id) {
         return n.clone();
     }
@@ -410,7 +417,7 @@ async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
 }
 
 /// Turn Slack markup (`<@U1>`, `<url|label>`, `&amp;`) into plain text.
-fn readable(e: &Engine, raw: &str) -> String {
+pub(crate) fn readable(e: &Engine, raw: &str) -> String {
     let mut out = String::new();
     let mut rest = raw;
     while let Some(i) = rest.find('<') {
@@ -856,13 +863,19 @@ pub async fn merge(e: &Engine, pr: &PullRequest, sha: &str, cwd: &Path) -> Resul
 pub async fn inbox(e: &Engine, workspace: &str) -> Inbox {
     let slack_feed = async {
         let Some(ep) = slack(e) else { return Feed::off() };
+        let mut note = String::new();
         Feed::from(
             async {
                 let who = ep.slack_get("auth.test", &[]).await?;
-                Ok((text(&who["team"]), slack_mentions(e).await?))
+                Ok((text(&who["team"]), crate::slack::for_user(e).await?))
             }
-            .await,
+            .await
+            .map(|(team, (all, left_out))| {
+                note = left_out;
+                (team, all)
+            }),
         )
+        .noted(note)
     };
     let linear_feed = async {
         if linear(e).is_none() {
@@ -922,7 +935,9 @@ pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) 
     if !thread.is_empty() {
         body["thread_ts"] = json!(thread);
     }
-    ep.slack_send(client().post(format!("{}/chat.postMessage", ep.url)).json(&body)).await.map(|_| ())
+    ep.slack_send(client().post(format!("{}/chat.postMessage", ep.url)).json(&body)).await?;
+    e.slack_answered.lock().unwrap().insert(channel.into());
+    Ok(())
 }
 
 pub fn slack_connected(e: &Engine) -> bool {

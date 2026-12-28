@@ -66,7 +66,7 @@ const LEVELS: [Key; 5] = [
     key("issues", "Issues assigned to you", "/issues", Kind::Level),
 ];
 
-const GENERAL: [Key; 11] = [
+const GENERAL: [Key; 13] = [
     key("theme", "Theme", "/theme", Kind::Theme),
     key("notifications", "Notifications", "/notifications", Kind::Flag(None)),
     key("draft_pull_requests", "Open pull requests as drafts", "/githubDraftDefault", Kind::Flag(Some(false))),
@@ -78,6 +78,8 @@ const GENERAL: [Key; 11] = [
     key("ask_before_sensitive_files", "Ask before editing sensitive files", "/planGateSensitive", Kind::Flag(Some(false))),
     key("sensitive_files", "Sensitive files", "/sensitivePaths", Kind::Paths),
     key("set_up_new_projects", "Set up new projects", "/setUpProjects", Kind::Flag(Some(true))),
+    key("slack_direct_messages", "List Slack direct messages", "/desk/slackDirect", Kind::Flag(None)),
+    key("slack_thread_replies", "List replies in Slack threads you wrote in", "/desk/slackThreads", Kind::Flag(None)),
 ];
 
 const PROJECT: [Key; 5] = [

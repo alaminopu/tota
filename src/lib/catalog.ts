@@ -40,13 +40,13 @@ export const CATALOG: Preset[] = [
   { id: 'stripe', name: 'Stripe', about: 'Payments, customers and subscriptions', url: 'https://mcp.stripe.com' },
 ];
 
-/** What Tota asks for in Slack: public and private channels the user is in, but not their direct messages. */
+/** What Tota asks for in Slack: the channels the user is in, and their direct messages. */
 const SLACK_APP = {
   display_information: { name: 'Tota', description: 'Your messages and channels in Tota, on your computer.' },
   oauth_config: {
     scopes: {
       user: [
-        'channels:read', 'channels:history', 'groups:read', 'groups:history', 'users:read', 'chat:write', 'files:read',
+        'channels:read', 'channels:history', 'groups:read', 'groups:history', 'im:read', 'im:history', 'mpim:read', 'mpim:history', 'users:read', 'chat:write', 'files:read',
         'search:read.public', 'search:read.private', 'search:read.files', 'search:read.users',
       ],
     },

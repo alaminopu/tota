@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { AlertTriangle, AtSign, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
+import { AlertTriangle, AtSign, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
 import type { DeskItem, PrTarget, Run } from '../lib/types';
 import { itemState, type BriefKind, type BriefPart } from '../lib/desk';
 import { baseName, isActive, plural, statusText } from '../lib/format';
@@ -182,7 +182,7 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, setup: Hammer,
-  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText,
+  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, show_page: Presentation, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText,
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { Diagram } from './Page';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck, type LucideIcon } from 'lucide-react';
 import type { Mode } from '../lib/types';
@@ -32,13 +33,14 @@ export const Md = React.memo(function Md({ text }: { text: string }) {
             const code = React.isValidElement<{ className?: string; children?: React.ReactNode }>(children) ? children.props : {};
             const text = String(code.children ?? '').replace(/\n$/, '');
             const language = /language-(\S+)/.exec(code.className ?? '')?.[1] ?? (looksLikeShell(text) ? 'bash' : undefined);
-            return (
+            const shown = (
               <pre>
                 <code>
                   <Code text={text} language={language} />
                 </code>
               </pre>
             );
+            return language === 'mermaid' ? <Diagram text={text}>{shown}</Diagram> : shown;
           },
           // Remote images would let model output call out to other servers.
           img: ({ alt }) => <em>[image: {alt || 'no description'}]</em>,

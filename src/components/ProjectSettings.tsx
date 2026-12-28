@@ -128,7 +128,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             {tota.secrets.linear && tie('team', 'Linear teams', 'ENG, WEB', single ? 'With one project, every team belongs here. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its team.')}
             {tota.secrets.jira && tie('jira', 'Jira projects', 'SHOP, WEB', single ? 'With one project here, every Jira project belongs to it. Fill this in before you add another.' : 'Their issues show here, and new issues from this project go to its Jira project.')}
             {tota.secrets.sentry && tie('sentry', 'Sentry projects', 'storefront', single ? 'With one project here, every Sentry project belongs to it. Fill this in before you add another.' : 'Their errors show here. Today also shows urgent ones that nobody has taken.')}
-            {tota.secrets.slack && tie('channel', 'Slack channels', '#storefront', single ? 'With one project, every channel belongs here.' : 'Messages that mention you in these channels show here. The Tota bot has to be in them.')}
+            {tota.secrets.slack && tie('channel', 'Slack channels', '#storefront', single ? 'With one project, every channel belongs here.' : 'Messages for you in these channels show here. The Tota bot has to be in them.')}
           </div>
         </>
       )}
