@@ -34,7 +34,8 @@ struct Direct {
     checked_at: u64,
     /// The newest message, by anyone.
     latest: u64,
-    item: Option<SlackMessage>,
+    /// What the user has not answered, as Slack gave it.
+    open: Vec<Value>,
     roots: Vec<Value>,
 }
 
@@ -93,12 +94,11 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
     let direct = cfg.desk.slack_direct && slack_as(&token) == "user";
     seen.note.clear();
     if direct {
-        if let Err(why) = look_at_dms(e, &ep, &mut seen, &me, since).await {
+        if let Err(why) = look_at_dms(&ep, &mut seen, &me, since).await {
             seen.note = why;
         }
         for c in &seen.dms {
             let Some(d) = seen.direct.get(&c.id) else { continue };
-            all.extend(d.item.clone().filter(|m| recent(&m.latest)));
             roots.extend(d.roots.iter().map(|m| (c.clone(), m.clone())));
         }
     }
@@ -126,6 +126,18 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
                 let why = if mention { "mention" } else { "thread" };
                 all.push(SlackMessage { why: why.into(), thread: key.1.clone(), ..said(e, &ep, &t.channel, &open.iter().collect::<Vec<_>>()).await });
             }
+        }
+    }
+    for c in seen.dms.iter().filter(|_| direct) {
+        let Some(d) = seen.direct.get(&c.id) else { continue };
+        // One can be answered in a thread below it. A reply that was sent here too is on the thread's line.
+        let open: Vec<&Value> = d.open.iter().filter(|m| {
+            let thread = seen.threads.get(&(c.id.clone(), root_of(m).to_string())).filter(|_| cfg.desk.slack_threads);
+            let reply = m["ts"] != root_of(m);
+            ts(m) >= since && !has(m, &me) && !thread.is_some_and(|t| if reply { t.mine } else { t.wrote })
+        }).collect();
+        if !open.is_empty() {
+            all.push(said(e, &ep, c, &open).await);
         }
     }
     for (c, m) in &named {
@@ -194,7 +206,7 @@ async fn said(e: &Engine, ep: &Endpoint, c: &Channel, all: &[&Value]) -> SlackMe
     }
 }
 
-async fn look_at_dms(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, since: u64) -> Result<(), String> {
+async fn look_at_dms(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64) -> Result<(), String> {
     let now = now_ms();
     if now.saturating_sub(seen.listed_at) >= LIST_MS || crate::integrations::emulated().is_some() {
         seen.dms = conversations(ep, me).await?;
@@ -234,11 +246,10 @@ async fn look_at_dms(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, since
         };
         let mut messages: Vec<Value> = v["messages"].as_array().cloned().unwrap_or_default();
         messages.reverse();
-        let open = unanswered(&messages, me);
-        let item = if open.is_empty() { None } else { Some(said(e, ep, &c, &open).await) };
+        let open = unanswered(&messages, me).into_iter().cloned().collect();
         let latest = messages.last().map_or(0, |m| slack_time(m["ts"].as_str().unwrap_or("")));
         messages.retain(|m| m["reply_count"].as_u64() > Some(0));
-        seen.direct.insert(c.id.clone(), Direct { checked_at: now_ms(), latest, item, roots: messages });
+        seen.direct.insert(c.id.clone(), Direct { checked_at: now_ms(), latest, open, roots: messages });
     }
     note
 }
@@ -294,9 +305,8 @@ async fn look_at_threads(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, r
     due.truncate(THREADS_AT_ONCE);
     due.extend(further_up.take(THREADS_AT_ONCE));
     for (c, ts, latest) in due {
-        let oldest = format!("{}", since / 1000);
-        let v = match ep.slack_get("conversations.replies", &[("channel", &c.id), ("ts", &ts), ("limit", "200"), ("oldest", &oldest)]).await {
-            Ok(v) => v,
+        let messages = match replies(ep, &c.id, &ts, since).await {
+            Ok(all) => all,
             // Gone, or not for the user anymore. Asked again when something is said in it.
             Err(why) if why.contains("not_found") || why.contains("permission") || why.contains("won't show that channel") => {
                 seen.threads.insert((c.id.clone(), ts), Thread { channel: c, latest, mine: false, wrote: false, open: vec![] });
@@ -306,7 +316,6 @@ async fn look_at_threads(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, r
             Err(why) if about_one(&why) => continue,
             Err(_) => break,
         };
-        let messages: Vec<Value> = v["messages"].as_array().cloned().unwrap_or_default();
         let root = messages.iter().find(|m| m["ts"] == ts.as_str());
         let wrote = messages.iter().any(|m| m["user"] == me) || root.is_some_and(|r| has(r, me));
         let mine = wrote || root.is_some_and(|r| r["subscribed"] == true);
@@ -321,6 +330,31 @@ async fn look_at_threads(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, r
         let open = open.into_iter().cloned().collect();
         seen.threads.insert((c.id.clone(), ts), Thread { channel: c, latest, mine, wrote, open });
     }
+}
+
+/// A thread, oldest first. Slack gives the newest last, so all of it is needed.
+async fn replies(ep: &Endpoint, channel: &str, thread: &str, since: u64) -> Result<Vec<Value>, String> {
+    let oldest = format!("{}", since / 1000);
+    let mut all: Vec<Value> = vec![];
+    let mut cursor = String::new();
+    for _ in 0..10 {
+        let mut q = vec![("channel", channel), ("ts", thread), ("limit", "200"), ("oldest", &oldest)];
+        if !cursor.is_empty() {
+            q.push(("cursor", &cursor));
+        }
+        let v = ep.slack_get("conversations.replies", &q).await?;
+        for m in v["messages"].as_array().into_iter().flatten() {
+            // Each part begins with the first message again.
+            if !all.iter().any(|a| a["ts"] == m["ts"]) {
+                all.push(m.clone());
+            }
+        }
+        cursor = text(&v["response_metadata"]["next_cursor"]);
+        if cursor.is_empty() {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 fn has(root: &Value, me: &str) -> bool {

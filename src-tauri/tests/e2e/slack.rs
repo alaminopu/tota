@@ -12,6 +12,15 @@ static SCOPES: AtomicBool = AtomicBool::new(true);
 static FAILS: AtomicBool = AtomicBool::new(false);
 static ASKED: AtomicUsize = AtomicUsize::new(0);
 
+/// What Slack adds to the message a thread is under. It names the first few people only.
+fn as_root(root: &mut Value, t: &[Value]) {
+    let mut who: Vec<&Value> = t[1..].iter().map(|m| &m["user"]).collect();
+    who.dedup();
+    let n = who.len();
+    who.truncate(5);
+    (root["reply_count"], root["reply_users"], root["reply_users_count"], root["latest_reply"]) = (json!(t.len() - 1), json!(who), json!(n), t[t.len() - 1]["ts"].clone());
+}
+
 pub fn service(path: &str) -> Option<Value> {
     let arg = |k: &str| path.split(['?', '&']).find_map(|p| p.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
     let (channel, talk) = (arg("channel"), TALK.lock().unwrap());
@@ -19,8 +28,8 @@ pub fn service(path: &str) -> Option<Value> {
         if !SCOPES.load(Ordering::SeqCst) {
             return Some(json!({ "ok": false, "error": "missing_scope", "needed": "im:read" }));
         }
-        let mut all: Vec<Value> = talk.keys().filter(|k| k.starts_with('D')).map(|k| json!({ "id": k, "is_im": true, "user": "U9" })).collect();
-        all.extend(talk.keys().filter(|k| k.starts_with('G')).map(|k| json!({ "id": k, "is_mpim": true })));
+        let mut all: Vec<Value> = talk.keys().filter(|k| !k.contains('/') && k.starts_with('D')).map(|k| json!({ "id": k, "is_im": true, "user": "U9" })).collect();
+        all.extend(talk.keys().filter(|k| !k.contains('/') && k.starts_with('G')).map(|k| json!({ "id": k, "is_mpim": true })));
         all.push(json!({ "id": "DBOT", "is_im": true, "user": "USLACKBOT" }));
         return Some(json!({ "ok": true, "channels": all }));
     }
@@ -32,14 +41,26 @@ pub fn service(path: &str) -> Option<Value> {
     }
     if path.contains("conversations.replies") {
         ASKED.fetch_add(1, Ordering::SeqCst);
-        return Some(json!({ "ok": true, "messages": talk.get(&format!("{channel}/{}", arg("ts"))) }));
+        // In parts, each with the first message on top.
+        let all = talk.get(&format!("{channel}/{}", arg("ts"))).cloned().unwrap_or_default();
+        let from = arg("cursor").parse().unwrap_or(1);
+        let part: Vec<&Value> = all.iter().take(1).chain(all.iter().skip(from).take(20)).collect();
+        let next = if from + 20 < all.len() { (from + 20).to_string() } else { String::new() };
+        return Some(json!({ "ok": true, "messages": part, "response_metadata": { "next_cursor": next } }));
     }
     if path.contains("conversations.history") && !channel.starts_with('C') {
         assert_ne!(channel, "DBOT");
         if channel == "DGONE" {
             return Some(json!({ "ok": false, "error": "channel_not_found" }));
         }
-        return Some(json!({ "ok": true, "messages": talk[&channel].iter().rev().collect::<Vec<_>>() }));
+        let mut all = talk[&channel].clone();
+        all.iter_mut().for_each(|m| {
+            if let Some(t) = talk.get(&format!("{channel}/{}", m["ts"].as_str().unwrap())) {
+                as_root(m, t);
+            }
+        });
+        all.reverse();
+        return Some(json!({ "ok": true, "messages": all }));
     }
     if path.contains("conversations.history") && channel == "C2" {
         return Some(json!({ "ok": true, "messages": [] }));
@@ -49,11 +70,7 @@ pub fn service(path: &str) -> Option<Value> {
         let mut all: Vec<Value> = SLACK.lock().unwrap().iter().map(|(ts, t)| json!({ "ts": ts, "text": t, "user": "U1" })).collect();
         for (k, t) in talk.iter().filter(|(k, _)| k.starts_with("C1/")) {
             let mut root = t[0].clone();
-            let mut who: Vec<&Value> = t[1..].iter().map(|m| &m["user"]).collect();
-            who.dedup();
-            let n = who.len();
-            who.truncate(5);
-            (root["reply_count"], root["reply_users"], root["reply_users_count"], root["latest_reply"]) = (json!(t.len() - 1), json!(who), json!(n), t[t.len() - 1]["ts"].clone());
+            as_root(&mut root, t);
             assert!(k.ends_with(root["ts"].as_str().unwrap()));
             all.push(root);
         }
@@ -134,7 +151,7 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
 
     // A message that names the user, answered in its thread: what came after is one line, not two.
     let f = at(1004);
-    put(&format!("C1/{f}"), vec![m("U9", 1004, "<@UME> UME, a look?"), m("U8", 9, "me too")]);
+    put(&format!("C1/{f}"), vec![m("U9", 1004, "<@UME> UME, a look?"), m("U8", 11, "me too")]);
     let of = |all: &[(String, String, String, tota_lib::integrations::SlackMessage)]| all.iter().filter(|x| x.3.thread == f).map(|x| (x.0.clone(), x.2.contains("a look?"))).collect::<Vec<_>>();
     assert_eq!(of(&read().await.0), [("mention".to_string(), true)]);
     // Who follows it without a word sees the replies too, on the same line.
@@ -183,6 +200,18 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     let l = line().await;
     assert!(l.len() == 1 && l[0].1.lines().count() == 3 && l[0].1.ends_with("third"), "{l:?}");
     TALK.lock().unwrap().retain(|k, _| k != "C1+" && *k != format!("C1/{g}"));
+
+    // A direct message answered in a thread below it is answered, also when many wrote there. The next one is not.
+    let h = at(300);
+    put("D4", vec![m("U9", 300, "in a thread, please"), m("U9", 299, "and this?")]);
+    let crowd = ["U2", "U3", "U4", "U5", "U6", "UME"].iter().enumerate().map(|(i, u)| m(u, 200 - i as u64, "ok"));
+    put(&format!("D4/{h}"), std::iter::once(m("U9", 300, "in a thread, please")).chain(crowd).collect());
+    let four = || async { read().await.0.into_iter().filter(|x| x.1 == "D4").map(|x| (x.0, x.2)).collect::<Vec<_>>() };
+    assert_eq!(four().await, [("direct".to_string(), "and this?".to_string())]);
+    // What others add there is a line of its own.
+    TALK.lock().unwrap().get_mut(&format!("D4/{h}")).unwrap().push(m("U9", 100, "great"));
+    assert_eq!(four().await, [("thread".to_string(), "great".to_string()), ("direct".to_string(), "and this?".to_string())]);
+    TALK.lock().unwrap().retain(|k, _| !k.starts_with("D4"));
 
     // Nothing from a channel that was taken off the list, also when its threads are known.
     let only = |list: &str| {
