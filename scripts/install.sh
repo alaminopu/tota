@@ -174,7 +174,9 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/C
 say "Installed Tota $version in $apps"
 # Spotlight can be a moment behind, so only what is really there counts.
 others=$(mdfind "kMDItemCFBundleIdentifier == 'com.tota.app'" 2>/dev/null | while read -r path; do
-  [ "$path" = "$app" ] || [ ! -d "$path" ] || echo "$path"
+  # The one from before is removed in a moment.
+  case $path in "$app" | "$old") continue ;; esac
+  [ ! -d "$path" ] || echo "$path"
 done)
 [ -z "$others" ] || printf 'There are other copies of Tota on this Mac. Delete them if you do not need them:\n%s\n' "$others"
 [ -n "${TOTA_NO_OPEN:-}" ] || open "$app"
