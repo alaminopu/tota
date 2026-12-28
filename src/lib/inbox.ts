@@ -40,6 +40,14 @@ export const reviewRequest = (number: string, title: string, url: string): Omit<
   prompt: `Review pull request #${number}. Read its description and diff with pr_read. The checked-out branch may differ from the PR's, so trust the diff.`,
 });
 
+/** What to ask for to understand one without judging it. */
+export const explainRequest = (number: string, title: string, url: string): Omit<StartRequest, 'workspace'> => ({
+  ...reviewRequest(number, title, url),
+  mode: 'ask',
+  title: `Explain ${prLabel(url, number)}: ${title}`,
+  prompt: `Explain pull request #${number} to me on a page with diagrams, made with show_page. Read its description and diff with pr_read, and the code around it. The checked-out branch may differ from the PR's, so trust the diff. I want to understand what it changes and how it works, not a review.`,
+});
+
 /** A project's code is in one place, so the other is not worth offering. A server of one's own can be either. */
 export function otherHost(remote?: string): 'github' | 'gitlab' | null {
   if (!remote || /(^|[@/.])github\.com[:/]/i.test(remote)) return 'gitlab';

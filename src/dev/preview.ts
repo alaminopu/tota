@@ -101,6 +101,7 @@ const runs: Run[] = [
     pr: { url: 'https://github.com/you/storefront/pull/212', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
   run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' }, reviewedSha: HEAD, report,
     proposals: [{ id: 'p2', kind: 'pr_review', target: 'PR #209', title: '', state: 'ready', url: '', body: reviewText }] }),
+  ...(import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('page') ? [run({ id: 'ex', title: 'Explain PR #209: Add saved carts', mode: 'ask', updatedAt: now - 9e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' } })] : []),
 ];
 const transcript: Record<string, Message[]> = {
   go: [
@@ -122,6 +123,7 @@ const transcript: Record<string, Message[]> = {
     msg('b4', 'tool', 'The same cart on a phone', { tool: 'look', ok: true, output: 'http://localhost:51840/cart · Cart\nNo errors in its console.' }),
     msg('3', 'assistant', 'The total now applies each line’s discount.\n\n- `total()` rounds **once per line**\n- Added a test that failed before the change\n\n```ts\nconst line = Math.round(item.price * item.qty * (1 - item.discount));\n```'),
   ],
+  ex: [msg('1', 'user', 'Explain pull request #209 to me on a page with diagrams.'), msg('pr', 'tool', '#209 diff', { tool: 'pr_read', ok: true }), msg('pg2', 'tool', 'Ways to keep a cart', { tool: 'show_page', ok: true }), msg('pg1', 'tool', 'How saved carts work', { tool: 'show_page', ok: true }), msg('2', 'assistant', 'The page shows how it works. In short:\n\n```mermaid\nstateDiagram-v2\n  [*] --> Open\n  Open --> Saved: save\n  Saved --> Open: reopen\n  Saved --> [*]: 90 days\n```\n\nThe owner is never checked.')],
   err: [msg('1', 'user', 'Summarize this repository'), msg('2', 'error', 'google/gemini-3.1-pro-preview: API key not valid. Please pass a valid API key.')],
   rv: [msg('1', 'user', 'Review pull request #209.'), msg('b5', 'tool', 'A saved cart, reopened', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('b4', 'tool', 'The same page on a phone', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('2', 'assistant', '**Critical** `src/cart/save.ts:42` Saved carts are looked up by id alone, so any signed-in user can open another user’s cart. Check the owner too.\n\nTo try it:\n\n```bash\n# start with a clean copy\ncd ~/projects/storefront\nfor w in cart api; do cmp .env "../$w/.env"; done\ngit branch -d feat/saved-carts \\\n  perf/faster-carts\n```\n\n```\ngit worktree list --porcelain\n```\n\n**Nit** `src/cart/save.ts:60` Unused import.')],
 };
@@ -180,7 +182,9 @@ const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
 if (site) {
-  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv'].includes(r.id));
+  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv', 'ex'].includes(r.id));
+  // The one with a diagram that can't be drawn is for testing.
+  transcript.ex = transcript.ex.filter((m) => m.id !== 'pg2');
   changes.warnings = [];
 }
 
@@ -242,6 +246,8 @@ const day = (date: string) => {
 
 const sim = simulate({ boot, transcript, changes, integrations, desk });
 
+const PAGE = "<p class=\"lead\">A cart can now be saved and opened again later. Before, it was gone when the browser closed.</p>\n<figure><pre class=\"mermaid\">flowchart LR\n  A[\"Cart page\"] -->|\"Save\"| B[\"save()\"]\n  B --> C{\"Signed in?\"}\n  C -->|yes| D[(\"saved_carts\")]\n  C -->|no| E[\"Ask to sign in\"]\n  D -->|\"Reopen\"| F[\"load(id)\"]\n  F --> A</pre><figcaption>Saving goes through one function. Reopening does not check whose cart it is.</figcaption></figure>\n<div class=\"grid\"><div class=\"card\"><h3>Before</h3><p>The cart lives in the browser. Closing it loses everything.</p></div><div class=\"card\"><h3>Now</h3><p>The cart is a row in <code>saved_carts</code>, and any device can open it.</p></div></div>\n<div class=\"note warn\"><strong>Watch out:</strong> <code>load(id)</code> looks a cart up by id alone, so anyone signed in can open it.</div>\n<h2>How a saved cart is opened</h2>\n<pre class=\"mermaid\">sequenceDiagram\n  actor U as Shopper\n  participant P as Cart page\n  participant S as save.ts\n  participant D as Database\n  U->>P: Opens /saved-carts/1\n  P->>S: load(1)\n  S->>D: find by id\n  D-->>S: cart\n  Note over S: No check of the owner\n  S-->>P: cart\n  P-->>U: Shows the items</pre>\n<h2>The path through the code</h2>\n<ol class=\"steps\"><li><strong>The button</strong> in <code>src/cart/page.tsx</code> calls <code>save()</code>.</li><li><strong>Saving</strong> in <code>src/cart/save.ts</code> writes the items as JSON.</li><li><strong>Opening</strong> reads them back and refreshes the prices.</li></ol>\n<details><summary>The new table</summary><table><tr><th>Column</th><th>Holds</th></tr><tr><td><code>id</code></td><td>A counting number</td></tr><tr><td><code>items</code></td><td>The cart as JSON</td></tr></table></details>\n<script>document.body.textContent = 'a script ran'<\/script><img src=\"https://example.com/x.png\" onerror=\"document.body.textContent = 'a handler ran'\">";
+
 /** What the agent would see: a small shop page. */
 const cart = (w: number) => {
   const row = (y: number, name: string, price: string, was = '') =>
@@ -254,6 +260,7 @@ mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
       case 'boot': return structuredClone(boot);
+      case 'get_page': return args.message === 'pg2' ? '<p class="lead">Two ways to keep a cart.</p><table><tr><th></th><th>Browser</th><th>Database</th></tr><tr><td>Survives closing</td><td><span class="tag bad">No</span></td><td><span class="tag good">Yes</span></td></tr></table><pre class="mermaid">flowchart LR\n A --> [</pre>' : PAGE;
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
       case 'pick_folder': return '/Users/you/projects/website';
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });

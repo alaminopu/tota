@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ExternalLink, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, RefreshCw, SearchCheck, User } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, RefreshCw, Presentation, SearchCheck, User } from 'lucide-react';
 import type { FileChange, Finding, Proposal, PrView, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { canComment, useComments, type Draft } from '../lib/comments';
 import { baseName, isActive, plural } from '../lib/format';
-import { fileLink, findFile, hostOf, isMr, isPr, reviewOf } from '../lib/pr';
+import { explainRequest } from '../lib/inbox';
+import { fileLink, findFile, hostOf, isMr, isPr, explainedBy, reviewOf } from '../lib/pr';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { parseDiff, type Focus, type Note, type Row } from './Diff';
 import Logo from './Logo';
@@ -234,6 +235,14 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
     await tota.attempt(async () => onOpen((await of.start()).id));
     setBusy(false);
   };
+  const told = explainedBy(tota.runs, of.url);
+  const explain = async () => {
+    if (told) return onOpen(told.id);
+    setBusy(true);
+    const number = /(\d+)\/?$/.exec(of.url)?.[1] ?? '';
+    await tota.attempt(async () => onOpen((await api.start({ ...explainRequest(number, pr?.title ?? of.title, of.url), workspace: of.workspace })).id));
+    setBusy(false);
+  };
   const state = pr && (pr.state === 'MERGED' ? (['Merged', 'violet', GitMerge] as const) : pr.state === 'CLOSED' ? (['Closed', 'coral', GitPullRequestClosed] as const) : pr.isDraft ? (['Draft', '', GitPullRequestDraft] as const) : (['Open', 'sage', GitPullRequest] as const));
   const StateIcon = state ? state[2] : GitPullRequest;
   return (
@@ -268,6 +277,10 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
         <button className="btn" title={`Open on ${hostOf(of.url)}`} aria-label={`Open on ${hostOf(of.url)}`} onClick={() => openLink(of.url)}>
           <Logo id={isMr(of.url) ? 'gitlab' : 'github'} name={hostOf(of.url)} size={17} />
           <ExternalLink size={13} />
+        </button>
+        <button className="btn" disabled={busy} title={told ? 'Open the explanation' : 'An agent explains the change on a page with diagrams'} onClick={() => void explain()}>
+          <Presentation size={14} className="ink-blue" />
+          {told ? 'Explanation' : 'Explain'}
         </button>
         {run ? (
           <button className="btn" onClick={() => onOpen(run.id)}>
