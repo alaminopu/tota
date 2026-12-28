@@ -242,6 +242,31 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     assert_eq!(count(), idle + 1);
     TALK.lock().unwrap().remove(&format!("C1/{long}"));
 
+    // Two in the same thousandth of a second are two. A deleted one goes, and is not asked for again.
+    let i = at(1008);
+    let exact = |micros: &str, text: &str| json!({ "user": "U9", "ts": format!("{}.{micros}", now - 50), "text": text });
+    put(&format!("C1/{i}"), vec![m("UME", 1008, "mine"), exact("123456", "one")]);
+    let line = || async { read().await.0.into_iter().find(|x| x.3.thread == at(1008)).map(|x| x.2).unwrap_or_default() };
+    let edit = |f: &dyn Fn(&mut Vec<Value>)| f(TALK.lock().unwrap().get_mut(&format!("C1/{i}")).unwrap());
+    assert_eq!(line().await, "one");
+    edit(&|t| t.push(exact("123789", "two")));
+    assert_eq!(line().await, "one\ntwo");
+    edit(&|t| drop(t.pop()));
+    assert_eq!(line().await, "one");
+    count();
+    line().await;
+    // The long thread is now one of those that left the channel.
+    assert_eq!(count(), idle + 1);
+    TALK.lock().unwrap().remove(&format!("C1/{i}"));
+
+    // At a start with more threads than one look can read, what the user answered stays away.
+    for n in 0..30 {
+        put(&format!("C1/{}", at(2000 + n)), vec![m("U9", 2000 + n, "<@UME> UME, old question"), m("UME", 1900, "answer")]);
+    }
+    t.engine.update_secrets(|s| s.slack_token = "xoxp-3".into()).unwrap();
+    assert!(read().await.0.iter().all(|x| !x.2.contains("old question")));
+    TALK.lock().unwrap().retain(|_, t| !t.iter().any(|m| m["text"].as_str().unwrap().contains("old question")));
+
     // Nothing from a channel that was taken off the list, also when its threads are known.
     let only = |list: &str| {
         let mut cfg = t.engine.config();
