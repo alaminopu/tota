@@ -5,7 +5,7 @@ use crate::engine::Engine;
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,9 +17,20 @@ const KEPT: usize = 400_000;
 /// Output goes to the window in pieces of at most this, this often. A command that says more has to wait.
 const PIECE: usize = 64 * 1024;
 const EVERY: Duration = Duration::from_millis(12);
+/// How far to look for the start of a line when old output is dropped.
+const LINE: usize = 4096;
 
 #[derive(Default)]
-pub struct Terms(Mutex<HashMap<String, Term>>, AtomicU64);
+pub struct Terms(Mutex<HashMap<String, Term>>, AtomicU64, Mutex<HashSet<String>>);
+
+/// While this is held, the task gets no new terminal.
+pub(crate) struct Closed<'a>(&'a Engine, String);
+
+impl Drop for Closed<'_> {
+    fn drop(&mut self) {
+        self.0.terms.2.lock().unwrap().remove(&self.1);
+    }
+}
 
 struct Term {
     key: u64,
@@ -29,6 +40,8 @@ struct Term {
     keys: mpsc::Sender<Vec<u8>>,
     master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// The shell, after the ones before it in this task: what they left in the background may still run.
+    shells: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -102,7 +115,9 @@ fn text_of(fresh: &mut Vec<u8>, all: bool) -> String {
 fn trim(kept: &mut String) {
     if kept.len() > KEPT {
         let at = kept.len() - KEPT * 3 / 4;
-        let cut = kept.bytes().enumerate().skip(at).find(|(_, b)| *b == b'\n').map_or(kept.len(), |(i, _)| i + 1);
+        let cut = kept.bytes().enumerate().skip(at).take(LINE).find(|(_, b)| *b == b'\n').map(|(i, _)| i + 1);
+        // A very long line is cut in the middle, or nothing would be left of it.
+        let cut = cut.unwrap_or_else(|| (at..).find(|i| kept.is_char_boundary(*i)).unwrap_or(kept.len()));
         kept.drain(..cut);
     }
 }
@@ -110,11 +125,15 @@ fn trim(kept: &mut String) {
 impl Engine {
     /// The task's terminal, started if there is none. `again` starts a new one after the last has ended.
     pub fn term_open(self: &Arc<Self>, id: &str, cols: u16, rows: u16, again: bool) -> Result<Shown, String> {
+        // Held throughout, so the task can't be deleted in between.
+        let mut terms = self.terms.0.lock().unwrap();
+        if self.terms.2.lock().unwrap().contains(id) {
+            return Err("This task's folder is being removed.".into());
+        }
         let r = self.get_run(id)?;
         if r.outcome.as_deref() == Some("discarded") {
             return Err("This task's changes were discarded, and its copy is gone.".into());
         }
-        let mut terms = self.terms.0.lock().unwrap();
         if let Some(t) = terms.get(id) {
             let said = t.out.0.lock().unwrap();
             if !(again && said.ended) {
@@ -138,7 +157,9 @@ impl Engine {
         let (keys, typed) = mpsc::channel::<Vec<u8>>();
         let (reader, writer) = (pair.master.try_clone_reader().map_err(failed)?, pair.master.take_writer().map_err(failed)?);
         let master = Arc::new(Mutex::new(Some(pair.master)));
-        let term = Term { key, copy, out: out.clone(), keys, master: master.clone(), killer: child.clone_killer() };
+        let mut shells = terms.get(id).map(|t| t.shells.clone()).unwrap_or_default();
+        shells.extend(child.process_id());
+        let term = Term { key, copy, shells, out: out.clone(), keys, master: master.clone(), killer: child.clone_killer() };
         self.pass_keys(typed, writer);
         listen(reader, out.clone());
         wait(child, master, out.clone());
@@ -161,10 +182,17 @@ impl Engine {
     fn show(self: &Arc<Self>, id: &str, key: u64, out: Arc<Out>) {
         let (me, id) = (Arc::downgrade(self), id.to_string());
         std::thread::spawn(move || {
+            // The start of a letter whose rest has not come yet.
+            let mut part = 0;
             loop {
-                let mut said = out.1.wait_while(out.0.lock().unwrap(), |s| s.fresh.is_empty() && !s.ended).unwrap();
+                let mut said = out.1.wait_while(out.0.lock().unwrap(), |s| s.fresh.len() <= part && !s.ended).unwrap();
                 let ended = said.ended;
                 let text = text_of(&mut said.fresh, ended);
+                if text.is_empty() && !ended {
+                    part = said.fresh.len();
+                    continue;
+                }
+                part = 0;
                 said.kept.push_str(&text);
                 trim(&mut said.kept);
                 said.n += 1;
@@ -200,31 +228,86 @@ impl Engine {
     }
 
     /// End the task's terminal and what runs in it, before its folder goes.
-    pub(crate) async fn term_close(&self, id: &str) {
-        let Some(mut t) = self.terms.0.lock().unwrap().remove(id) else { return };
-        let _ = t.killer.kill();
-        for _ in 0..100 {
-            if t.out.0.lock().unwrap().ended {
-                return;
-            }
+    pub(crate) async fn term_close(&self, id: &str) -> Closed<'_> {
+        let (term, closed) = {
+            let mut terms = self.terms.0.lock().unwrap();
+            self.terms.2.lock().unwrap().insert(id.into());
+            (terms.remove(id), Closed(self, id.into()))
+        };
+        let Some(mut t) = term else { return closed };
+        t.hang_up();
+        for i in 0..100 {
             tokio::time::sleep(Duration::from_millis(20)).await;
+            // It had a moment to end by itself.
+            if i >= 10 && i % 5 == 0 && t.end() == 0 && t.has_ended() {
+                break;
+            }
         }
+        closed
     }
 
     /// When the app closes.
     pub(crate) fn close_terms(&self) {
-        for (_, mut t) in self.terms.0.lock().unwrap().drain() {
-            let _ = t.killer.kill();
+        let mut all: Vec<Term> = self.terms.0.lock().unwrap().drain().map(|(_, t)| t).collect();
+        if all.is_empty() {
+            return;
+        }
+        all.iter_mut().for_each(Term::hang_up);
+        std::thread::sleep(Duration::from_millis(200));
+        for t in &all {
+            t.end();
         }
     }
 }
 
 impl Term {
+    fn has_ended(&self) -> bool {
+        self.out.0.lock().unwrap().ended
+    }
+
+    /// As closing the window of a terminal does.
+    fn hang_up(&mut self) {
+        if !self.has_ended() {
+            let _ = self.killer.kill();
+        }
+    }
+
+    /// Stops what did not listen to that, such as what was started with `nohup`. How many there were.
+    fn end(&self) -> usize {
+        let ended = self.has_ended();
+        let last = self.shells.len().saturating_sub(1);
+        self.shells.iter().enumerate().map(|(i, shell)| end_session(*shell, ended || i < last)).sum()
+    }
+
     fn resize(&self, cols: u16, rows: u16) {
         if let Some(m) = self.master.lock().unwrap().as_ref() {
             let _ = m.resize(size(cols, rows));
         }
     }
+}
+
+/// Every shell has a session of its own, and what it starts stays in it, also in the background.
+#[cfg(unix)]
+fn end_session(shell: u32, ended: bool) -> usize {
+    let shell = shell as i32;
+    let session = |pid: i32| unsafe { libc::getsid(pid) };
+    // The number of a shell that has ended is only given to another program once nothing is left of its session.
+    if shell <= 1 || (ended && session(shell) == shell) {
+        return 0;
+    }
+    let Ok(all) = std::process::Command::new("ps").args(["-axo", "pid="]).output() else { return 0 };
+    let all = String::from_utf8_lossy(&all.stdout).into_owned();
+    let left: Vec<i32> = all.split_whitespace().filter_map(|p| p.parse().ok()).filter(|p| session(*p) == shell).collect();
+    for p in &left {
+        unsafe { libc::kill(*p, libc::SIGKILL) };
+    }
+    left.len()
+}
+
+/// Windows ends them with the terminal.
+#[cfg(not(unix))]
+fn end_session(_: u32, _: bool) -> usize {
+    0
 }
 
 fn listen(mut from: Box<dyn Read + Send>, out: Arc<Out>) {
@@ -291,6 +374,12 @@ mod tests {
         let mut kept = "héllo wörld\n".repeat(KEPT / 8);
         trim(&mut kept);
         assert!(kept.len() < KEPT && kept.starts_with("héllo") && kept.ends_with("wörld\n"));
+        // One line that is too long loses its start, not everything before the next line.
+        for end in ["", "\n"] {
+            let mut kept = format!("old\n{}€end{end}", "€".repeat(KEPT / 3));
+            trim(&mut kept);
+            assert!(kept.len() < KEPT && kept.len() > KEPT / 2 && kept.starts_with('€') && kept.ends_with(&format!("end{end}")));
+        }
         let mut short = "one\n".to_string();
         trim(&mut short);
         assert_eq!(short, "one\n");

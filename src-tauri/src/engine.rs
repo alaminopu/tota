@@ -1636,7 +1636,7 @@ impl Engine {
         if r.sets_up {
             // What it installed was only to try it out.
             match self.remove_files(&r).await {
-                Ok(()) => drop(self.update(id, |r| (r.worktree, r.branch) = (None, None))),
+                Ok(_closed) => drop(self.update(id, |r| (r.worktree, r.branch) = (None, None))),
                 Err(why) => self.say(id, "info", format!("Its copy of the project could not be removed: {why}")),
             }
         }
@@ -1939,7 +1939,7 @@ impl Engine {
     pub async fn discard(&self, id: &str) -> Result<(), String> {
         let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
-        self.remove_files(&r).await?;
+        let _closed = self.remove_files(&r).await?;
         self.audit("discard", &r.title, Some(id));
         self.update(id, |r| {
             r.worktree = None;
@@ -1951,8 +1951,9 @@ impl Engine {
         Ok(())
     }
 
-    async fn remove_files(&self, r: &Run) -> Result<(), String> {
-        self.term_close(&r.id).await;
+    /// No terminal is opened there until the answer is dropped.
+    async fn remove_files(&self, r: &Run) -> Result<crate::term::Closed<'_>, String> {
+        let closed = self.term_close(&r.id).await;
         if let Some(wt) = &r.worktree {
             let wt = Path::new(wt);
             let ours = real_path(&self.paths.worktrees()).is_ok_and(|w| wt.starts_with(w));
@@ -1961,13 +1962,13 @@ impl Engine {
                 git::remove_worktree(repo, wt, r.branch.as_deref()).await?;
             }
         }
-        Ok(())
+        Ok(closed)
     }
 
     pub async fn delete(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
-        self.remove_files(&r).await?;
+        let _closed = self.remove_files(&r).await?;
         self.runs.lock().unwrap().remove(id);
         let _g = self.io.lock().unwrap();
         let _ = std::fs::remove_file(self.paths.run(id));

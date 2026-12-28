@@ -70,13 +70,29 @@ async fn the_user_has_a_terminal_in_the_tasks_copy() {
     // With the task goes its terminal, and what still runs in it.
     let wt = PathBuf::from(r.worktree.unwrap());
     if !cfg!(windows) {
-        e.term_write(&id, c.key, "sleep 4242 & echo pid=$!=; wait\r").unwrap();
+        e.term_write(&id, c.key, "nohup sleep 4242 >/dev/null 2>&1 & echo pid=$!=\r").unwrap();
         let pid = || shown().text.split("pid=").filter_map(|s| s.split('=').next()?.parse::<i32>().ok()).next();
         until("the program", || pid().is_some()).await;
         let pid = pid().unwrap();
         let runs = || Command::new("ps").args(["-p", &pid.to_string()]).output().unwrap().status.success();
         assert!(runs());
-        e.delete(&id).await.unwrap();
+        // Also when the shell it came from is not the last one.
+        // Asked to `exit`, some shells first warn about what still runs.
+        e.term_write(&id, c.key, "exec true\r").unwrap();
+        until("the end", || shown().ended).await;
+        assert!(runs());
+        let d = e.term_open(&id, 100, 30, true).unwrap();
+        // Nobody can open another one while the task goes.
+        let (gone, opened) = tokio::join!(e.delete(&id), async {
+            let mut opened = 0;
+            for _ in 0..200 {
+                opened += usize::from(e.term_open(&id, 80, 24, false).is_ok_and(|s| s.key != d.key));
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            opened
+        });
+        gone.unwrap();
+        assert_eq!(opened, 0);
         until("it to stop", || !runs()).await;
     } else {
         e.delete(&id).await.unwrap();
@@ -98,6 +114,13 @@ async fn a_loud_terminal_waits_and_a_read_only_task_is_in_the_project() {
     let kept = e.term_open(&id, 80, 24, false).unwrap();
     assert!(kept.text.len() < 500_000 && !kept.text.contains("line 17 of"), "only the end is kept");
     assert!(heard.lock().unwrap().iter().all(|v| v["text"].as_str().unwrap().len() <= 3 * 64 * 1024));
+
+    // A letter whose second half is late does not make it send nothing, over and over.
+    if !cfg!(windows) {
+        e.term_write(&id, a.key, "printf '\\342'; sleep 1; printf '\\202\\254=late'; echo $((40+2))\r").unwrap();
+        until("the whole letter", || e.term_open(&id, 80, 24, false).unwrap().text.contains("€=late42")).await;
+        assert!(heard.lock().unwrap().iter().all(|v| v["ended"] == true || v["text"] != ""));
+    }
 
     // After its changes were thrown away there is no place for one.
     let id = t.start("BUILD it", "code").await;
