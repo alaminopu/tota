@@ -97,11 +97,13 @@ export default function Today({
   onSettings,
   onCalendar,
   onPr,
+  onAll,
 }: {
   tota: Tota;
   onOpen: (id: string) => void;
   onSettings: () => void;
   onCalendar: () => void;
+  onAll: () => void;
   onPr: (pr: PrPageOf) => void;
 }) {
   const now = useNow();
@@ -133,7 +135,7 @@ export default function Today({
       <div className="day-grid" key={day}>
         <Schedule events={data.day?.events ?? null} error={data.day?.calendarError} live={day === today} connected={tota.secrets.calendar} onConnect={onCalendar} />
         <div className="day-main">
-          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} /> : <PastDay tota={tota} day={data.day} past={day < today} onOpen={onOpen} />}
+          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} onAll={onAll} /> : <PastDay tota={tota} day={data.day} past={day < today} onOpen={onOpen} />}
         </div>
       </div>
     </section>
@@ -243,7 +245,7 @@ export function Board({
         <div className="group">
           <div className="group-head">
             {project ? <Head icon={History} tone="violet">Recent tasks</Head> : <Head icon={CheckCheck} tone="sage" count={done.length}>Finished today</Head>}
-            {project && work.rest.length > done.length && (
+            {(!project || work.rest.length > done.length) && (
               <button className="link-btn" onClick={onAll}>
                 <ListTree size={13} />
                 All tasks

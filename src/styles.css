@@ -147,13 +147,9 @@ button.stop-all { display: inline-flex; align-items: center; gap: 4px; font-size
 .nav-today { color: #d98a12; }
 .nav-inbox { color: #2c6bed; }
 .nav-routines { color: #8a5bd6; }
-.nav-integrations { color: #1f9168; }
-.nav-activity { color: #cf4a70; }
 [data-theme='dark'] .nav-today { color: #f0b34d; }
 [data-theme='dark'] .nav-inbox { color: #7ba6fb; }
 [data-theme='dark'] .nav-routines { color: #b795f2; }
-[data-theme='dark'] .nav-integrations { color: #62c79c; }
-[data-theme='dark'] .nav-activity { color: #f08cab; }
 
 /* ---- logos and tiles ---- */
 .logo, .tile { display: inline-grid; place-items: center; flex-shrink: 0; }
@@ -612,6 +608,8 @@ button.feed-title:hover { color: var(--accent-ink); }
 .form .field { font-size: 13.5px; font-weight: 400; color: var(--ink); }
 .form-row { display: flex; gap: 12px; }
 .form-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+/* Seven of them fit in the smallest window. */
+.settings > .tabs { gap: 15px; }
 .settings h2 { margin: 28px 0 8px; }
 .settings > p.dim { margin-bottom: 10px; }
 .panel { border-radius: 12px; box-shadow: var(--lift); }

@@ -209,7 +209,7 @@ pub async fn create(e: &Engine, chosen: &str, title: &str, body: &str) -> Result
         match &keys[..] {
             [one] => one.clone(),
             [] => return Err("Your Jira account has no project to create issues in.".into()),
-            many => return Err(format!("Choose which Jira project gets new issues first, on the Integrations page. Yours: {}.", many.iter().take(8).cloned().collect::<Vec<_>>().join(", "))),
+            many => return Err(format!("Choose which Jira project gets new issues first, in Settings under Integrations. Yours: {}.", many.iter().take(8).cloned().collect::<Vec<_>>().join(", "))),
         }
     } else {
         chosen.to_string()

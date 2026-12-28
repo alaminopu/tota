@@ -62,11 +62,8 @@ export default function IntegrationsView({ tota, source, onSource }: { tota: Tot
 
   return (
     <section className="settings">
-      <header className="page-head">
-        <div>
-          <h1>Integrations</h1>
-          <p>Connect the services your tasks need to look things up and act on them.</p>
-        </div>
+      <header className="tab-head">
+        <p>Connect the services your tasks need to look things up and act on them.</p>
         {!(draft && !draft.edit && !draft.preset) && (
           <button className="btn" onClick={() => setDraft({})}>
             <Plus size={14} />

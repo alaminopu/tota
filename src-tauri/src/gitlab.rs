@@ -55,7 +55,7 @@ pub fn at(e: &Engine, url: &str) -> Result<Option<Request>, String> {
     let Some((project, rest)) = url.split_once(MR) else { return Ok(None) };
     let login = e.secrets().gitlab;
     if login.token.is_empty() {
-        return Err("GitLab is not connected. Connect it on the Integrations page.".into());
+        return Err("GitLab is not connected. Connect it in Settings under Integrations.".into());
     }
     let path = project.strip_prefix("https://").and_then(|p| p.strip_prefix(login.host.as_str())).and_then(|p| p.strip_prefix('/'));
     let path = path.filter(|p| is_path(p)).ok_or("That merge request is on another GitLab than the connected one.")?.to_string();

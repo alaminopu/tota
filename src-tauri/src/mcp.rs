@@ -287,7 +287,7 @@ impl Mcp {
                 Ok(c)
             }
             Err(f) => {
-                let text = if f.signin { format!("{} needs you to sign in, on the Integrations page.", s.name) } else { f.text };
+                let text = if f.signin { format!("{} needs you to sign in, in Settings under Integrations.", s.name) } else { f.text };
                 self.set_state(&s.id, State { status: if f.signin { "signin" } else { "error" }, error: Some(text.clone()), ..Default::default() });
                 Err(text)
             }

@@ -1,24 +1,48 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Layers, Monitor, Moon, Palette, Repeat, ScrollText, ShieldCheck, Sun, Zap, type LucideIcon } from 'lucide-react';
+import { Activity, Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Layers, Monitor, Moon, Palette, Plug, Repeat, ScrollText, ShieldCheck, Sun, Zap, type LucideIcon } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { money } from '../lib/format';
 import { setTheme, theme, type Theme } from '../lib/theme';
+import ActivityView from './ActivityView';
 import AgentTab from './AgentTab';
 import AutomationTab from './Automation';
+import IntegrationsView, { type InboxSource } from './IntegrationsView';
 import { Head, type Tone } from './marks';
 import { Rules } from './ProjectSettings';
 import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
 
-export type SettingsTab = 'agent' | 'automation' | 'rules' | 'limits' | 'appearance';
+export type SettingsTab = 'agent' | 'automation' | 'integrations' | 'rules' | 'limits' | 'appearance' | 'activity';
 const TABS: [SettingsTab, string, LucideIcon, Tone][] = [
   ['agent', 'Agent', Bot, 'blue'],
   ['automation', 'Automation', Zap, 'violet'],
-  ['rules', 'Rules', ScrollText, 'sage'],
+  ['integrations', 'Integrations', Plug, 'sage'],
+  ['rules', 'Rules', ScrollText, 'blue'],
   ['limits', 'Limits', ShieldCheck, 'coral'],
   ['appearance', 'Appearance', Palette, 'amber'],
+  ['activity', 'Activity', Activity, 'violet'],
 ];
 
-export default function SettingsView({ tota, tab, onTab, onProject }: { tota: Tota; tab: SettingsTab; onTab: (t: SettingsTab) => void; onProject: (path: string) => void }) {
+/** Services that can't be used until the user signs in again. */
+export const signIns = (tota: Tota) => tota.integrations.filter((s) => s.enabled && s.status === 'signin').length;
+
+export default function SettingsView({
+  tota,
+  tab,
+  onTab,
+  source,
+  onSource,
+  onOpen,
+  onProject,
+}: {
+  tota: Tota;
+  tab: SettingsTab;
+  onTab: (t: SettingsTab) => void;
+  /** What to show first under Integrations. */
+  source: InboxSource | null;
+  onSource: (s: InboxSource | null) => void;
+  onOpen: (run: string) => void;
+  onProject: (path: string) => void;
+}) {
   const tabs = useMarker<HTMLDivElement>();
   return (
     <section className="settings">
@@ -30,14 +54,17 @@ export default function SettingsView({ tota, tab, onTab, onProject }: { tota: To
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => onTab(id)}>
             <Icon size={14} className={`ink-${tone || 'plain'}`} />
             {name}
+            {id === 'integrations' && signIns(tota) > 0 && <span className="nav-count">{signIns(tota)}</span>}
           </button>
         ))}
       </div>
       {tab === 'agent' && <AgentTab tota={tota} />}
       {tab === 'automation' && <AutomationTab tota={tota} onProject={onProject} />}
+      {tab === 'integrations' && <IntegrationsView tota={tota} source={source} onSource={onSource} />}
       {tab === 'rules' && <RulesTab tota={tota} />}
       {tab === 'limits' && <LimitsTab tota={tota} />}
       {tab === 'appearance' && <AppearanceTab tota={tota} />}
+      {tab === 'activity' && <ActivityView tota={tota} onOpen={onOpen} />}
     </section>
   );
 }

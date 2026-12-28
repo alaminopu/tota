@@ -107,4 +107,4 @@ Merging is up to you, unless you turn on **Let Autopilot merge** in a project's 
 
 ## Clearing out tasks
 
-The **⋯** next to a finished task archives or deletes it. An archived task keeps its conversation and changes, under **Activity** or its project's **Tasks**, and comes back when it goes on. Deleting also removes its copy of the project and any changes you did not apply. The **⋯** above the list does the same for every finished task shown, and leaves out those that still wait for you.
+The **⋯** next to a finished task archives or deletes it. An archived task keeps its conversation and changes, under **Activity** in Settings or its project's **Tasks**, and comes back when it goes on. Deleting also removes its copy of the project and any changes you did not apply. The **⋯** above the list does the same for every finished task shown, and leaves out those that still wait for you.
