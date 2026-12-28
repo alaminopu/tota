@@ -224,6 +224,7 @@ async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<()
             title,
             mode: r.mode.clone(),
             autopilot: r.autopilot && r.mode == "code",
+            no_ask: r.starts_work && r.mode == "ask",
             workspace: r.workspace.clone(),
             source,
             untrusted,
@@ -246,7 +247,7 @@ pub async fn run_now(engine: &Arc<Engine>, id: &str) -> Result<(), String> {
 
 /// Whether they are the same to the user, whatever happened since.
 pub fn alike(a: &Routine, b: &Routine) -> bool {
-    let own = |r: &Routine| serde_json::json!([r.title, r.enabled, r.workspace, r.trigger, r.instruction, r.mode, r.autopilot]);
+    let own = |r: &Routine| serde_json::json!([r.title, r.enabled, r.workspace, r.trigger, r.instruction, r.mode, r.autopilot, r.starts_work]);
     own(a) == own(b)
 }
 

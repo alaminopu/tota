@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, ListChecks, Pencil, Rocket } from 'lucide-react';
+import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, Pencil, Rocket } from 'lucide-react';
 import type { Access, Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { plansDay } from '../lib/plan';
 import { baseName, canEdit, isActive, plural } from '../lib/format';
 import { blindModel, MAX_PICTURES, ONLY_PICTURES, picturesIn, readPicture, type Picture } from '../lib/pictures';
 import Picker from './Picker';
@@ -225,6 +226,19 @@ export default function Composer({
               disabled={busy}
               options={(edits ? (['edit', 'free', 'auto'] as Access[]) : (Object.keys(ACCESS) as Access[])).map((a) => ({ value: a, label: ACCESS[a].label, icon: ACCESS[a].icon, note: ACCESS[a].note[run?.mode ?? mode] }))}
               onChange={(a) => edits ? void tota.attempt(() => api.setAccess(run.id, a as 'edit' | 'free' | 'auto')) : drafts.setAccess((all) => ({ ...all, [slot]: a }))}
+            />
+          )}
+          {run && access === 'read' && plansDay(run) && (
+            <Picker
+              label="Work from your day"
+              className={`access ${run.noAsk ? 'free' : 'edit'}`}
+              value={run.noAsk ? 'free' : 'edit'}
+              disabled={busy}
+              options={[
+                { value: 'edit', label: 'Asks first', icon: <Hand size={14} />, note: 'You agree before it starts work from your day' },
+                { value: 'free', label: 'Starts work', icon: <Rocket size={14} />, note: 'Starts up to 5 things from your day without asking' },
+              ]}
+              onChange={(a) => void tota.attempt(() => api.setAccess(run.id, a as 'edit' | 'free'))}
             />
           )}
           {blind && (

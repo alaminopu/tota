@@ -3,6 +3,7 @@ import { AlertTriangle, CalendarCheck, Check, CheckCheck, CircleHelp, ClipboardL
 import type { Change, DeskItem, Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { plansDay, STARTS } from '../lib/plan';
 import { KINDS } from '../lib/desk';
 import { canEdit, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
@@ -210,7 +211,16 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
           ))}
         </div>
         {noteField('If you decline, say why (optional)')}
-        {buttons('Start', 'Decline')}
+        {buttons(
+          'Start',
+          'Decline',
+          plansDay(run) && !run.noAsk && (run.dayStarted ?? 0) + items.length <= STARTS && (
+            <button className="btn" disabled={busy} title="Starts these, and up to 5 things in all, without asking in this task" onClick={() => void tota.attempt(() => api.setAccess(run.id, 'free'))}>
+              <CheckCheck size={14} className="ink-sage" />
+              Don’t ask again
+            </button>
+          ),
+        )}
       </Shell>
     );
   }

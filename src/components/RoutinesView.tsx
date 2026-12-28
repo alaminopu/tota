@@ -302,6 +302,12 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
           Autopilot: open the pull request and fix failing checks without asking
         </label>
       )}
+      {r.mode === 'ask' && t.kind === 'schedule' && (
+        <label className="check" title="For a routine that plans your day">
+          <input type="checkbox" checked={!!r.startsWork} onChange={(e) => setR({ ...r, startsWork: e.target.checked })} />
+          If it plans your day, also start up to 5 things without asking
+        </label>
+      )}
       <Need kind={t.kind} known={known} onConnect={(s) => onConnect(s, now())} />
       <div className="form-foot">
         <span className="dim">

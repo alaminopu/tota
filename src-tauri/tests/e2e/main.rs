@@ -613,9 +613,13 @@ async fn a_running_task_can_be_told_to_stop_asking() {
     let r = t.done(&id).await;
     assert!(Path::new(r.worktree.as_ref().unwrap()).join("late.txt").exists(), "{r:#?}");
 
-    // A task that only reads has nothing to choose.
-    let id = t.start("LOOP_ASK", "ask").await;
+    // A review that only reads has nothing to choose. A question can start work from the user's day, but not edit.
+    let id = t.start("LOOP_ASK", "review").await;
     assert!(t.engine.set_access(&id, false, true).await.unwrap_err().contains("read-only"));
+    t.engine.stop(&id);
+    t.done(&id).await;
+    let id = t.start("LOOP_ASK", "ask").await;
+    assert!(t.engine.set_access(&id, true, true).await.unwrap_err().contains("read-only"));
     t.engine.stop(&id);
     t.done(&id).await;
 }
