@@ -51,7 +51,7 @@ fn related(a: &Run, b: &Run) -> bool {
 }
 
 /// The project the agent means: its name, or its whole path when two are called the same.
-fn project(e: &Engine, r: &Run, name: &str) -> Result<String, String> {
+pub(crate) fn project(e: &Engine, r: &Run, name: &str) -> Result<String, String> {
     let name = name.trim();
     let mut all = e.config().recent_workspaces;
     if !all.contains(&r.workspace) {

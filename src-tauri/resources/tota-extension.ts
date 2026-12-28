@@ -36,6 +36,8 @@ interface Policy {
 	notes: boolean;
 	/** It may start threads and message them. */
 	threads: boolean;
+	/** The user talks to it, so it may change Tota's settings, routines and rules for them. */
+	own: boolean;
 	/** Where pictures of the running app are kept for the user. */
 	shots: string;
 	/** Set when a review runs a pull request's code: all that the code gets to see of the environment. */
@@ -400,6 +402,58 @@ export default function (pi: any) {
 				return handIn(ctx, "thread_do", p);
 			},
 		});
+	}
+
+	if (policy.own) {
+		const own = (name: string, label: string, description: string, parameters: any) =>
+			pi.registerTool({
+				name,
+				label,
+				description,
+				parameters,
+				async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+					const args = { ...p, tool: name };
+					const may = await ask(ctx, { kind: "own_ask", args });
+					if (!may.ok) throw new Error(may.text ?? "Stopped.");
+					if (may.text) return text(may.text);
+					if (may.gate) {
+						const no = await approve(ctx, [], may.gate);
+						if (no) throw new Error(no.reason);
+					}
+					return handIn(ctx, "own_do", args);
+				},
+			});
+		const some = (type: any, description: string) => Type.Optional(type(description));
+		const words = (description: string) => Type.String({ description });
+		const yes = (description: string) => Type.Boolean({ description });
+		const one = (values: string[], description?: string) => Type.Union(values.map((v) => Type.Literal(v)), description ? { description } : {});
+		own("tota_settings", "Tota's settings", "The settings of Tota, the app you run in. 'get' lists them with their values and what is possible, so call it first. 'set' changes one or more.", Type.Object({
+			op: one(["get", "set"]),
+			project: some(words, "A project's name, for settings that belong to one. Default: this one. 'all' for the general ones"),
+			changes: Type.Optional(Type.Array(Type.Object({ name: words("As get lists it"), value: words("The new value, as text") }))),
+		}));
+		own("tota_routines", "Tota's routines", "Tasks that Tota starts by itself, every day, every few minutes or when something new arrives, while the app is open. 'save' makes a new one, or changes the one with this id: give only what changes.", Type.Object({
+			op: one(["list", "save", "remove"]),
+			id: some(words, "For changing or removing one"),
+			title: some(words, "A few words"),
+			instruction: some(words, "What the task should do. It knows nothing of this conversation"),
+			project: some(words, "The project's name. Default: this one"),
+			mode: Type.Optional(one(["ask", "review", "code"], "ask and review only read, code makes a change that waits for the user")),
+			autopilot: some(yes, "For code: also open the pull request and fix its checks without asking. Only if the user wants that"),
+			enabled: some(yes, "Whether it is switched on"),
+			starts_from: Type.Optional(one(["schedule", "github", "linear", "jira", "sentry", "slack"], "github is a new pull request")),
+			daily_at: some(words, "For schedule: the local time, such as 09:00. It runs every day of the week"),
+			every_minutes: Type.Optional(Type.Integer({ minimum: 5, description: "For schedule, instead of daily_at" })),
+			channel: some(words, "For slack: such as #engineering"),
+			keyword: some(words, "For slack: only messages with this"),
+			label: some(words, "For linear and jira: only issues with this label"),
+		}));
+		own("tota_rules", "Tota's rules", "What the user wants every later task to keep to, such as 'never edit old migrations'. Write a rule so that it makes sense without this conversation.", Type.Object({
+			op: one(["list", "add", "edit", "remove"]),
+			id: some(words, "For edit and remove"),
+			rule: some(words, "For add and edit"),
+			project: some(words, "For add: the project's name, or 'all'. Default: this one"),
+		}));
 	}
 
 	if (policy.review) {

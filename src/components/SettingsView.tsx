@@ -37,7 +37,7 @@ export default function SettingsView({ tota, tab, onTab, onProject }: { tota: To
       {tab === 'automation' && <AutomationTab tota={tota} onProject={onProject} />}
       {tab === 'rules' && <RulesTab tota={tota} />}
       {tab === 'limits' && <LimitsTab tota={tota} />}
-      {tab === 'appearance' && <AppearanceTab />}
+      {tab === 'appearance' && <AppearanceTab tota={tota} />}
     </section>
   );
 }
@@ -48,8 +48,8 @@ const THEMES: { id: Theme; name: string; icon: React.ReactNode }[] = [
   { id: 'dark', name: 'Dark', icon: <Moon size={14} /> },
 ];
 
-function AppearanceTab() {
-  const [picked, setPicked] = useState(theme);
+function AppearanceTab({ tota }: { tota: Tota }) {
+  const picked = tota.config!.theme || theme();
   const marker = useMarker<HTMLDivElement>();
   return (
     <div className="panel">
@@ -61,7 +61,7 @@ function AppearanceTab() {
               {...radio(picked === t.id)}
               onClick={() => {
                 setTheme(t.id);
-                setPicked(t.id);
+                void tota.updateConfig({ theme: t.id });
               }}
             >
               {t.icon}

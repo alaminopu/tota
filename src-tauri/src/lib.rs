@@ -16,6 +16,7 @@ pub mod proposals;
 pub mod routines;
 pub mod sentry;
 pub mod store;
+pub mod own;
 pub mod threads;
 pub mod tryout;
 pub mod util;
@@ -55,9 +56,14 @@ fn secret_state(e: &Engine) -> Value {
 }
 
 #[tauri::command]
-async fn save_config(e: Eng<'_>, config: Config) -> Res<Config> {
-    e.save_config(config)?;
-    Ok(e.config())
+async fn save_config(e: Eng<'_>, config: Config) -> Res<Value> {
+    let (saved, value) = e.offer_config(config)?;
+    Ok(json!({ "saved": saved, "value": value }))
+}
+
+#[tauri::command]
+async fn undo_change(e: Eng<'_>, id: String, message: String) -> Res<()> {
+    own::undo(&e, &id, &message)
 }
 
 #[tauri::command]
@@ -349,29 +355,9 @@ async fn slack_reply(e: Eng<'_>, channel: String, thread: String, text: String) 
 }
 
 #[tauri::command]
-async fn save_routine(e: Eng<'_>, mut routine: Routine) -> Res<()> {
+async fn save_routine(e: Eng<'_>, routine: Routine) -> Res<()> {
     routines::validate(&routine)?;
-    if !valid_id(&routine.id) {
-        routine.id = format!("r-{}", util::now_ms());
-    }
-    e.update_routines(|all| match all.iter_mut().find(|r| r.id == routine.id) {
-        Some(old) => {
-            // A changed trigger, or a pause, starts fresh so a backlog never floods in.
-            let same = serde_json::to_value(&old.trigger).ok() == serde_json::to_value(&routine.trigger).ok()
-                && old.workspace == routine.workspace;
-            let resumed = routine.enabled && !old.enabled;
-            routine.seen = if same && !resumed { old.seen.clone() } else { None };
-            routine.created_at = if same && !resumed { old.created_at } else { util::now_ms() };
-            routine.last_fired_at = if same && !resumed { old.last_fired_at } else { None };
-            routine.last_error = None;
-            *old = routine;
-        }
-        None => {
-            routine.created_at = util::now_ms();
-            routine.seen = None;
-            all.insert(0, routine);
-        }
-    })
+    e.update_routines(|all| drop(routines::put(all, routine)))
 }
 
 #[tauri::command]
@@ -567,7 +553,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, save_config, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            boot, save_config, undo_change, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_access, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, pr_target, post_review,
             discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,

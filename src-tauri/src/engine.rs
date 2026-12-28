@@ -7,6 +7,7 @@ use crate::integrations;
 use crate::mcp::Mcp;
 use crate::proposals::{self, Offer};
 use crate::store::*;
+use crate::own;
 use crate::threads;
 use crate::tryout::{self, Place};
 use crate::git::base_name;
@@ -206,16 +207,42 @@ impl Engine {
         self.config.lock().unwrap().clone()
     }
 
-    pub fn save_config(&self, mut cfg: Config) -> Result<(), String> {
+    pub fn save_config(&self, cfg: Config) -> Result<(), String> {
+        self.keep_config(&mut self.config.lock().unwrap(), cfg)
+    }
+
+    /// Save what the window made of the settings, unless they changed since it read them. Gives what they are now.
+    pub fn offer_config(&self, cfg: Config) -> Result<(bool, Config), String> {
+        let mut now = self.config.lock().unwrap();
+        let fresh = cfg.rev == now.rev;
+        if fresh {
+            self.keep_config(&mut now, cfg)?;
+        }
+        Ok((fresh, now.clone()))
+    }
+
+    /// Change the settings from in here, and let the window know.
+    pub fn update_config<T>(&self, f: impl FnOnce(&mut Config) -> Result<T, String>) -> Result<T, String> {
+        let mut now = self.config.lock().unwrap();
+        let mut next = now.clone();
+        let out = f(&mut next)?;
+        self.keep_config(&mut now, next)?;
+        let shown = json!(*now);
+        drop(now);
+        self.emit("tota:config", shown);
+        Ok(out)
+    }
+
+    fn keep_config(&self, now: &mut Config, mut cfg: Config) -> Result<(), String> {
         cfg.version = 2;
+        cfg.rev = now.rev + 1;
         cfg.max_concurrent = cfg.max_concurrent.clamp(1, 10);
         cfg.max_steps_per_run = cfg.max_steps_per_run.clamp(1, 2000);
         if !cfg.daily_cap_usd.is_finite() || cfg.daily_cap_usd < 0.0 {
             return Err("The daily limit must be zero or more.".into());
         }
-        let mut guard = self.config.lock().unwrap();
         save(&self.paths.config(), &cfg, true)?;
-        *guard = cfg;
+        *now = cfg;
         Ok(())
     }
 
@@ -366,6 +393,34 @@ impl Engine {
         }
     }
 
+    /// Something the agent changed about Tota, in its conversation.
+    pub(crate) fn record_change(&self, id: &str, text: &str, change: crate::store::Change) {
+        let said = self.update(id, |r| {
+            r.push("change", text);
+            r.messages.last_mut().map(|m| {
+                m.change = Some(change);
+                m.clone()
+            })
+        });
+        if let Some(m) = said.flatten() {
+            self.emit_message(id, &m);
+        }
+    }
+
+    pub(crate) fn mark_undone(&self, id: &str, message: &str) {
+        let said = self.update(id, |r| {
+            r.messages.iter_mut().find(|m| m.id == message).map(|m| {
+                if let Some(c) = &mut m.change {
+                    c.undone = true;
+                }
+                m.clone()
+            })
+        });
+        if let Some(m) = said.flatten() {
+            self.emit_message(id, &m);
+        }
+    }
+
     pub(crate) fn notify(&self, id: &str, title: &str) {
         if self.config().notifications {
             let body = self.get_run(id).map(|r| r.title).unwrap_or_default();
@@ -412,6 +467,7 @@ impl Engine {
             no_ask: req.no_ask && edits,
             allowed: vec![],
             pr_ok: None,
+            change_ok: vec![],
             auto_held: false,
             auto_rounds: 0,
             auto_sha: None,
@@ -570,7 +626,7 @@ impl Engine {
     }
 
     /// `from` is the thread that says it. Without one it is the user.
-    pub(crate) fn tell(self: &Arc<Self>, id: &str, text: &str, from: Option<&Run>) -> Result<(), String> {
+    pub fn tell(self: &Arc<Self>, id: &str, text: &str, from: Option<&Run>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -615,12 +671,14 @@ impl Engine {
 
     /// Put a message in the conversation. Gives what the agent is told.
     fn hear(&self, id: &str, text: &str, from: Option<&Run>) -> String {
+        // What a thread says is as good as what it read. The user's own tasks among themselves stay the user's.
+        let others = from.is_some_and(|f| !own::may(self, f));
         let said = self.update(id, |r| {
             r.push("user", text);
             let m = r.messages.last_mut().expect("just added");
             m.from = from.map(threads::thread_ref);
             let m = m.clone();
-            r.heard_others |= from.is_some();
+            r.heard_others |= others;
             m
         });
         let Some(m) = said else { return text.into() };
@@ -1044,6 +1102,7 @@ impl Engine {
                 "shots": self.paths.shots(&r.id),
                 "notes": crate::howto::may_write(r),
                 "threads": threads::may(r),
+                "own": own::may(self, r),
                 "proposals": offers.iter().map(|o| json!({ "kind": o.kind, "target": o.target })).collect::<Vec<_>>(),
             }),
             true,
@@ -1069,6 +1128,9 @@ impl Engine {
         if threads::may(r) {
             tools += ",threads";
         }
+        if own::may(self, r) {
+            tools += &own::TOOLS.map(|t| format!(",{t}")).concat();
+        }
         if crate::howto::may_write(r) {
             tools += ",save_project_notes";
         }
@@ -1078,7 +1140,7 @@ impl Engine {
         if !services.is_empty() {
             tools += ",integration_tools,integration_call";
         }
-        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
+        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
         let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
         let claude = self.claude_model(r.model.as_deref());
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
@@ -1407,6 +1469,9 @@ impl Engine {
                 }
                 r.pr_ok = Some(p);
             }
+            if gate.kind == "setting" && response["approved"] == true {
+                r.change_ok.push(gate.payload.clone());
+            }
             if response["approved"] == true && response["remember"] == true {
                 // Its next message starts a new worker, which has to know too.
                 let kinds = gate.payload["kinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from));
@@ -1426,6 +1491,12 @@ impl Engine {
             "tool" => (format!("{word}: {} in {}", s(&gate.payload["tool"]), s(&gate.payload["server"])), "integration"),
             "thread" => (format!("{word}: {} \"{}\" in {}", if gate.payload["op"] == "send" { "a message to" } else { "starting" }, s(&gate.payload["title"]), s(&gate.payload["project"])), "thread"),
             "pr" => (format!("{word}: {} \"{}\"", if gate.payload["update"].is_string() { "updating the pull request with" } else { "opening a pull request," }, s(&gate.payload["title"])), "prompt"),
+            "setting" => (format!("{word}: {}", match (s(&gate.payload["area"]).as_str(), s(&gate.payload["op"]).as_str()) {
+                ("settings", _) => "changing settings".into(),
+                ("routine", op) => format!("{} the routine \"{}\"", if op == "add" { "adding" } else if op == "remove" { "removing" } else { "changing" }, s(&gate.payload["title"])),
+                (_, "remove") => "removing a rule".into(),
+                _ => "a rule to remember".into(),
+            }), "setting"),
             "path" => (format!("{word} editing {}", s(&gate.payload["path"])), "sensitive_path"),
             "steps" => (if approved { "You let it keep going.".into() } else { "You stopped it at the step limit.".to_string() }, "step_limit"),
             "question" => (format!("You answered: {}", response["answer"].as_str().unwrap_or("(skipped)")), "question"),
@@ -2171,11 +2242,13 @@ impl Worker<'_> {
             Some(p) if p["kind"] == "pr_open" => return Flow::Pr(id, Value::Null),
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
             Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "own_ask", "own_do"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
                     Some("thread_ask") => threads::check(e, self.id, &p["args"]),
+                    Some("own_ask") => own::check(e, self.id, &p["args"]),
+                    Some("own_do") => own::act(e, self.id, &p["args"]),
                     Some("thread_look") => threads::look(e, self.id, &p["args"]),
                     Some("howto") => proposals::reply(crate::howto::learn(e, self.id, &p["args"])),
                     _ => proposals::propose(e, self.id, &self.offers, &p["args"]),
@@ -2380,6 +2453,10 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "integration_tools" => format!("{} {}", s("server"), s("query")),
         "integration_call" => format!("{}: {}\n{}", s("server"), s("tool"), s("arguments")),
         "submit_evidence" | "submit_review" => s("summary"),
+        "tota_settings" if args["op"] == "set" => args["changes"].as_array().into_iter().flatten().map(|c| format!("{}: {}", c["name"].as_str().unwrap_or(""), c["value"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n"),
+        "tota_settings" => "Settings".into(),
+        "tota_routines" => if s("title").is_empty() { "Routines".into() } else { s("title") },
+        "tota_rules" => if s("rule").is_empty() { "Rules".into() } else { s("rule") },
         "threads" => match args["op"].as_str().unwrap_or("") {
             "start" => format!("{}{}\n{}", if s("title").is_empty() { "New thread".into() } else { s("title") }, if s("project").is_empty() { String::new() } else { format!(" in {}", s("project")) }, s("message")),
             "send" => s("message"),

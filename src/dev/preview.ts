@@ -141,6 +141,23 @@ const boot: Boot = {
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
+// The agent changes Tota itself.
+if (new URLSearchParams(location.search).has('own')) {
+  const row = (name: string, from: string, to: string, at = '') => ({ at, name, from, to });
+  const gate = (area: string, op: string, title: string, rows: object[], text = '', was = '') => ({ id: 'g', kind: 'setting', payload: { area, op, title, rows, text, was, kinds: [] } });
+  const at = (id: string) => boot.runs.find((r) => r.id === id)!;
+  at('cmd').gates = [gate('settings', '', '', [row('Code tasks start with', 'Edit', 'Autopilot', 'storefront'), row('Let Autopilot merge', 'Off', 'On', 'storefront'), row('Dollars per day', '$25', '$40')])];
+  at('plan').gates = [gate('routine', 'add', 'Fix failed builds', [row('Starts', '', 'Every day at 09:00'), row('Does', '', 'Code, on Autopilot'), row('Project', '', 'storefront')], 'Look at the builds on **main** since yesterday. If one failed, find out why and fix it.')];
+  const change = (id: string, c: object) => ({ ...msg(id, 'change' as 'info', ''), change: { area: 'settings', op: '', title: '', rows: [], text: '', was: '', undone: false, ...c } }) as Message;
+  at('go').status = 'done';
+  transcript.go = [
+    msg('1', 'user', 'Turn on dark mode, and remember that we never edit old migrations. Also stop the morning check.'),
+    change('2', { rows: [row('Theme', 'System', 'Dark')] }),
+    change('3', { area: 'rule', op: 'add', rows: [row('Applies to', '', 'storefront')], text: 'Never edit a migration that is already merged. Add a new one instead.' }),
+    change('4', { area: 'routine', op: 'edit', title: 'Morning code check', rows: [row('Routine', 'On', 'Off')], undone: true }),
+    msg('5', 'assistant', 'All three are done. Undo is next to each of them.'),
+  ];
+}
 if (new URLSearchParams(location.search).has('threads')) {
   const api = '/Users/you/projects/api';
   boot.runs.push(
@@ -238,7 +255,12 @@ mockIPC(
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
       case 'pick_folder': return '/Users/you/projects/website';
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });
-      case 'save_config': return structuredClone(Object.assign(boot.config, args.config));
+      case 'save_config': return { saved: true, value: structuredClone(Object.assign(boot.config, args.config)) };
+      case 'undo_change': {
+        const m = transcript[args.id].find((x) => x.id === args.message)!;
+        m.change!.undone = true;
+        return emit('tota:message', { runId: args.id, message: structuredClone(m) });
+      }
       case 'inspect_workspace': {
         // Like the engine: a folder inside a repository opens the repository.
         const path = args.path.replace(/(\/projects\/[^/]+)\/.*/, '$1');

@@ -33,6 +33,8 @@ If the change shows on a page, the task looks at it in a browser and fixes what 
 
 **New projects set themselves up.** When you add a project on a Mac, a task installs, checks and starts it in a separate copy, without asking you anything. It keeps the commands that worked and throws the copy away. Every later task then starts installed and knows how to check its work. If something is missing that only you have, such as a key, it says so. You see and change what it found under the project's **Settings**, and turn this off in **Settings → Automation**. Without a sandbox, or for a project you added earlier, press **Set up** on its page.
 
+**Or just ask.** In a task you started, write "use Autopilot in this project", "every morning, fix failed builds" or "remember that we never edit old migrations". The agent can change most settings, your routines and the rules. You see what was and what it becomes, and each change has an **Undo** in the conversation. Harmless changes and stricter ones, such as the theme or a lower spending limit, happen right away. Whatever gives more freedom, costs more or shapes later tasks waits for your OK, also on Autopilot. It can't change sign-ins, connections, keys, the sandbox or its own access, and tasks that started by themselves or include other people's text can't change anything.
+
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
 **Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.

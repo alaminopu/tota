@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub version: u32,
+    /// Counts the saves, so that the window can't overwrite a change it has not seen.
+    pub rev: u64,
+    /// system | light | dark. Empty: not chosen since this is kept here.
+    pub theme: String,
     pub active_workspace: String,
     pub recent_workspaces: Vec<String>,
     pub workspaces: BTreeMap<String, WorkspaceConfig>,
@@ -45,6 +49,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             version: 2,
+            rev: 0,
+            theme: String::new(),
             active_workspace: String::new(),
             recent_workspaces: vec![],
             workspaces: BTreeMap::new(),
@@ -428,7 +434,7 @@ pub enum Status {
 #[serde(rename_all = "camelCase", default)]
 pub struct Message {
     pub id: String,
-    /// user | assistant | tool | error | info
+    /// user | assistant | tool | error | info | change
     pub role: String,
     pub text: String,
     pub at: u64,
@@ -442,6 +448,54 @@ pub struct Message {
     /// Tools: `None` while running, then whether it succeeded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
+    /// What the agent changed about Tota itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
+}
+
+/// Something the agent changed about Tota, for the user to see and take back.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Change {
+    /// settings | routine | rule
+    pub area: String,
+    /// add | edit | remove. Empty for settings.
+    pub op: String,
+    /// The routine's name.
+    pub title: String,
+    pub rows: Vec<ChangeRow>,
+    /// The rule, or a routine's instructions.
+    pub text: String,
+    /// The rule before.
+    pub was: String,
+    pub undone: bool,
+    pub edit: Edit,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChangeRow {
+    /// The project, when it is only for that.
+    pub at: String,
+    pub name: String,
+    pub from: String,
+    pub to: String,
+}
+
+/// What was there and what came instead.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Edit {
+    /// Where in the settings, as a JSON pointer.
+    Settings(Vec<(String, serde_json::Value, serde_json::Value)>),
+    Routine { before: Option<Box<Routine>>, after: Option<Box<Routine>> },
+    Rule { before: Option<MemoryRule>, after: Option<MemoryRule> },
+}
+
+impl Default for Edit {
+    fn default() -> Self {
+        Edit::Settings(vec![])
+    }
 }
 
 /// Another task, as it was called when it said something.
@@ -548,6 +602,9 @@ pub struct Run {
     /// The pull request the user just agreed to, until it is opened.
     #[serde(default, skip_serializing)]
     pub pr_ok: Option<Value>,
+    /// The changes to Tota the user just approved, as they were shown.
+    #[serde(default, skip_serializing)]
+    pub change_ok: Vec<Value>,
     /// Attempts to fix failing checks since the user's last message, and the
     /// commit the last one was for.
     #[serde(default)]

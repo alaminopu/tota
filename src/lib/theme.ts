@@ -2,7 +2,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type Theme = 'system' | 'light' | 'dark';
 const KEY = 'tota:theme';
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
+const dark = () => window.matchMedia('(prefers-color-scheme: dark)');
 
 export function theme(): Theme {
   const saved = localStorage.getItem(KEY);
@@ -11,7 +11,7 @@ export function theme(): Theme {
 
 function paint() {
   const now = theme();
-  document.documentElement.dataset.theme = now === 'system' ? (dark.matches ? 'dark' : 'light') : now;
+  document.documentElement.dataset.theme = now === 'system' ? (dark().matches ? 'dark' : 'light') : now;
 }
 
 /** The window's own parts, such as its menus, follow too. */
@@ -27,5 +27,5 @@ export function setTheme(next: Theme) {
 export function startTheme() {
   paint();
   native();
-  dark.addEventListener('change', paint);
+  dark().addEventListener('change', paint);
 }

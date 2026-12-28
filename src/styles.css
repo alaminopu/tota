@@ -1013,3 +1013,19 @@ button.feed-title:hover { color: var(--accent-ink); }
   .run-body.with-family { display: block; }
   .family { position: static; max-height: 190px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 }
+
+/* What the agent changed about Tota itself, or would like to. */
+.change-card { display: flex; flex-direction: column; gap: 10px; padding: 11px 13px 12px; border-radius: 12px; box-shadow: var(--lift); }
+.change-head { display: flex; align-items: center; gap: 9px; font-size: 13px; }
+.change-head > :last-child { margin-left: auto; flex: none; }
+.change-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.change-rows { display: flex; flex-direction: column; margin: 0; font-size: 13px; }
+.change-rows > div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; padding: 6px 0; }
+.change-rows > div + div { border-top: 1px solid var(--line); }
+.change-rows dt { display: flex; align-items: center; gap: 9px; color: var(--ink-2); }
+.change-rows dd { display: flex; align-items: center; gap: 7px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.change-rows dd svg { flex: none; color: var(--ink-3); }
+.change-rows strong { font-weight: 550; }
+.change-rule { display: flex; flex-direction: column; gap: 4px; font-size: 14px; overflow-wrap: anywhere; }
+.change-rule del { color: var(--ink-3); }
+.change-card.undone :is(.change-rows, .change-rule, .gate-doc, .change-title) { opacity: 0.5; }

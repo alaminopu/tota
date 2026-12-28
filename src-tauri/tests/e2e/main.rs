@@ -8,6 +8,7 @@ mod desk;
 mod gitlab;
 mod howto;
 mod jira;
+mod own;
 mod proposals;
 mod sentry;
 mod threads;
@@ -411,6 +412,10 @@ fn setup(name: &str) -> Option<T> {
 }
 
 impl T {
+    /// The project as Tota calls it: with git's spelling, which has other slashes on Windows.
+    async fn place(&self) -> String {
+        tota_lib::git::inspect(&self.repo.display().to_string()).await.path
+    }
     async fn start(&self, prompt: &str, mode: &str) -> String {
         self.start_with(prompt, mode, |_| {}).await
     }
