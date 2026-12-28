@@ -165,7 +165,12 @@ impl Engine {
                 for m in r.messages.iter_mut().filter(|m| m.role == "tool" && m.ok.is_none()) {
                     m.ok = Some(false);
                 }
-                r.push("info", "Tota closed while this was running. Send a message to pick it up again.");
+                let again = crate::care::picks_up(&mut r);
+                r.push("info", if again { "Tota closed while this was running. It looks at the pull request again." } else { "Tota closed while this was running. Send a message to pick it up again." });
+                let _ = save(&paths.run(&r.id), &r, true);
+            } else if r.caring {
+                // It was about to answer the reviewers.
+                crate::care::forget(&mut r);
                 let _ = save(&paths.run(&r.id), &r, true);
             }
             runs.insert(r.id.clone(), r);

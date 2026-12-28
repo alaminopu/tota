@@ -87,7 +87,7 @@ On Autopilot a task runs without plan approvals or questions, and Tota opens the
 - each comment gets a reply in your name. What is settled is resolved. Where the agent disagrees, it says why and leaves the comment open for the reviewer
 - if someone adds commits, such as with **Update branch**, it goes on from there
 
-Only comments from people who can change the repository, and from apps installed there, are taken up. It never merges while a reviewer waits for an answer. After ten rounds of comments it stops until you write to the task.
+Only comments from people who can change the repository, and from apps installed there, are taken up. It never merges while a reviewer waits for an answer. After ten rounds of comments it stops until you write to the task. It also stops when you stop the task, when a change needs your eyes first (see below), or when someone rewrites the branch. Then the button says **Look after it** again, and choosing it goes on.
 
 It stops and waits for you when the list below applies. The task keeps the access you chose, so Autopilot goes on with your next message:
 

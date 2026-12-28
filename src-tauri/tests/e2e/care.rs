@@ -88,7 +88,7 @@ async fn reviewers_get_a_commit_an_answer_and_a_resolved_comment() {
     assert_eq!((c.tip(), c.told("Looking at")), (first.clone(), 0), "nobody asked for it");
 
     care::set(e, &c.id, true).await.unwrap();
-    c.t.until(&c.id, "the answers", |r| r.messages.iter().any(|m| m.text.starts_with("Answered"))).await;
+    c.t.until(&c.id, "the answers", |r| r.messages.iter().any(|m| m.text.starts_with("Answered 2"))).await;
     let r = c.round().await;
     assert!(r.care && !r.autopilot && r.status == Status::Done && c.told("Looking at 2 review comments") == 1, "{r:#?}");
     assert_ne!(c.tip(), first);
@@ -173,6 +173,44 @@ async fn nothing_is_answered_before_its_change_is_out() {
     let id = c.t.start(&tools(&[]), "ask").await;
     c.t.done(&id).await;
     assert!(care::set(e, &id, true).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_that_is_cut_off_starts_over_and_a_stopped_one_does_not() {
+    let Some(c) = opened("care-cut").await else { return };
+    let first = c.tip();
+    let slow = [maya("1", "SLEEPY say y instead")];
+    c.show("SUCCESS", &slow);
+    let works = |r: &Run| r.caring && !tool(r, "bash").is_empty();
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the first round", works).await;
+    // As when the app quits in the middle of it.
+    c.t.engine.kill_all();
+    let saved = c.t.repo.join("../home/runs").join(format!("{}.json", c.id));
+    let mut r: Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    c.t.done(&c.id).await;
+    r["status"] = json!("running");
+    std::fs::write(&saved, r.to_string()).unwrap();
+    let engine = Engine::new(c.t.engine.paths.home.clone(), Arc::new(|_, _| {}));
+    let c = C { t: T { engine, repo: c.t.repo.clone() }, id: c.id.clone() };
+    assert!(c.run().status == Status::Done && c.run().care && !c.run().caring && c.told("looks at the pull request again") == 1, "{:#?}", c.run());
+    assert!(c.run().unsent.is_empty() && c.run().asked.is_empty());
+
+    // It takes the comment up again. This time the user stops it.
+    c.t.engine.refresh_prs().await;
+    let n = tool(&c.run(), "bash").len();
+    c.t.until(&c.id, "the second round", |r| r.caring && tool(r, "bash").len() > n).await;
+    c.t.engine.stop(&c.id);
+    let r = c.round().await;
+    assert!(r.status == Status::Stopped && r.auto_held && r.asked.is_empty(), "{r:#?}");
+    c.round().await;
+    assert_eq!((c.tip(), c.run().status), (first.clone(), Status::Stopped));
+
+    // Turned on again, it is done after all.
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the answer", |r| r.messages.iter().any(|m| m.text.starts_with("Answered 1"))).await;
+    assert_ne!(c.tip(), first);
 }
 
 #[tokio::test(flavor = "multi_thread")]

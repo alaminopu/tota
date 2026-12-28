@@ -20,6 +20,7 @@ const MAX_ROUNDS: u32 = 10;
 /// More would not fit a careful look. The rest comes next.
 const AT_ONCE: usize = 15;
 const MAX_REPLY: usize = 3000;
+const HEAD: &str = "Reviewers commented on the pull request.";
 
 /// Whether this is a round about review comments, which ends with answers to them.
 pub fn may(r: &Run) -> bool {
@@ -50,6 +51,10 @@ pub async fn set(e: &Arc<Engine>, id: &str, on: bool) -> Result<(), String> {
             r.auto_sha = None;
             // At its step limit it still waits for an answer to that.
             r.auto_held &= !r.gates.is_empty();
+            // Stopped or failed, it goes on from what it has.
+            if matches!(r.status, Status::Stopped | Status::Error) {
+                r.status = Status::Done;
+            }
         }
     });
     if on {
@@ -67,7 +72,7 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
         return Now::Quiet;
     }
     // Not knowing is no reason to go on as if there were none.
-    if e.paused() || r.active() || r.status != Status::Done || e.held(id) {
+    if e.paused() || r.caring || r.active() || r.status != Status::Done || e.held(id) {
         return Now::Busy;
     }
     let repo = Path::new(&r.workspace);
@@ -113,7 +118,7 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
 fn prompt(asked: &[Ask], talks: &[Talk]) -> String {
     let all: Vec<String> = asked.iter().zip(talks).map(|(a, t)| format!("## [{}] {}\n{}", a.n, t.place, truncate(&t.text, 12_000))).collect();
     format!(
-        "Reviewers commented on the pull request. Take care of the open comments below.
+        "{HEAD} Take care of the open comments below.
 
 1. Judge each comment against the code. A reviewer can be wrong, or a later commit can have settled it already.
 2. Where it is right, make the smallest change that settles it, with a test where that makes sense. Keep what the pull request is for.
@@ -171,22 +176,34 @@ fn keep(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
 /// The round is over and its change is pushed: post the answers. If the change waits for the user, so do they.
 pub async fn finish(e: &Arc<Engine>, id: &str) {
     let Ok(r) = e.get_run(id) else { return };
-    if !r.caring || r.active() {
+    if !(r.caring || r.care) || r.active() {
         return;
+    }
+    if r.care && !r.auto_held && r.status == Status::Error {
+        e.hand_back(id, "The task failed.");
     }
     if r.status != Status::Done {
-        if r.status == Status::Error {
-            e.hand_back(id, "The task failed.");
-        }
         // Stopped, or its change was held back. What was asked is still open, and is taken up again once it goes on.
-        e.update(id, forget);
+        e.update(id, |r| {
+            forget(r);
+            // The user stopped it, and it stays that way until they say something.
+            r.auto_held |= r.care && r.status == Status::Stopped;
+        });
         return;
     }
-    let answers: Vec<Ask> = r.asked.iter().filter(|a| a.answer.is_some()).cloned().collect();
+    if !r.caring {
+        return;
+    }
+    post(e, id, &r).await;
+    // Only now, so that nothing else happens to the pull request before, and closing the app doesn't lose them.
     e.update(id, |r| {
         r.caring = false;
         r.asked.clear();
     });
+}
+
+async fn post(e: &Engine, id: &str, r: &Run) {
+    let answers: Vec<&Ask> = r.asked.iter().filter(|a| a.answer.is_some()).collect();
     let (Some(pr), false) = (&r.pr, answers.is_empty()) else { return };
     let repo = Path::new(&r.workspace);
     // Someone may have settled or added something meanwhile.
@@ -195,7 +212,7 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
         Err(why) => return e.say(id, "error", format!("The answers to the reviewers were not posted: {why}")),
     };
     let (mut said, mut done, mut failed) = (0, 0, None);
-    for a in &answers {
+    for a in answers {
         let (Some((text, settled)), Some(t)) = (&a.answer, now.iter().find(|t| t.id == a.thread)) else { continue };
         let settle = *settled && !a.whole && t.last == a.last;
         match integrations::answer(e, &pr.url, t, text, settle, repo).await {
@@ -222,7 +239,19 @@ pub fn forget(r: &mut Run) {
         r.care_seen.retain(|s| !r.asked.iter().any(|a| a.last == *s));
         r.asked.clear();
         r.caring = false;
+        r.unsent.retain(|t| !t.starts_with(HEAD));
     }
+}
+
+/// The app closed during a round. Nobody was asked anything, so it starts over by itself.
+pub fn picks_up(r: &mut Run) -> bool {
+    let again = r.caring && r.follows() && r.pr.as_ref().is_some_and(|p| p.state == "OPEN");
+    forget(r);
+    if again {
+        r.auto_sha = None;
+        r.status = Status::Done;
+    }
+    again
 }
 
 /// Someone added commits, such as with "Update branch" on GitHub: go on from there. Only when the task's copy has

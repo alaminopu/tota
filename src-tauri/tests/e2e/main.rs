@@ -163,6 +163,7 @@ fn script(messages: &[Value]) -> Value {
         ],
         "ONLY_PR" => vec![call("open_pull_request", json!({ "title": "My work", "body": "Why" })), say("Tried.")],
         "AUTO_SENSITIVE" => vec![call("write", json!({ "path": "src/auth/login.ts", "content": "x" })), say("Done.")],
+        "Reviewers" if prompt.contains("SLEEPY") => vec![call("bash", json!({ "command": "sleep 20" })), say("Late.")],
         "Reviewers" if prompt.contains("answer_comments") => {
             let ids: Vec<&str> = prompt.split("## [").skip(1).filter_map(|p| p.split(']').next()).collect();
             // Every comment is settled, except one it doesn't agree with.
