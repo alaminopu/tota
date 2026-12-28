@@ -98,6 +98,14 @@ no_copies() {
   done
 }
 
+# Spotlight can be a moment behind, so only what is really there counts.
+other_copies() {
+  mdfind "kMDItemCFBundleIdentifier == 'com.tota.app'" 2>/dev/null | while read -r path; do
+    # The one from before is removed in a moment.
+    if [ -d "$path" ] && [ "$path" != "$app" ] && [ "$path" != "$old" ]; then echo "$path"; fi
+  done
+}
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/tota-install.XXXXXX")
 new="$apps/.Tota-new-$$.app"
 old="$apps/.Tota-old-$$.app"
@@ -172,11 +180,6 @@ no_copies
 
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
 say "Installed Tota $version in $apps"
-# Spotlight can be a moment behind, so only what is really there counts.
-others=$(mdfind "kMDItemCFBundleIdentifier == 'com.tota.app'" 2>/dev/null | while read -r path; do
-  # The one from before is removed in a moment.
-  case $path in "$app" | "$old") continue ;; esac
-  [ ! -d "$path" ] || echo "$path"
-done)
+others=$(other_copies)
 [ -z "$others" ] || printf 'There are other copies of Tota on this Mac. Delete them if you do not need them:\n%s\n' "$others"
 [ -n "${TOTA_NO_OPEN:-}" ] || open "$app"

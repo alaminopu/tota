@@ -2006,9 +2006,15 @@ impl Engine {
     /// Autopilot stops here until the user says something. Their choice of access is theirs, so it stays.
     pub(crate) fn hand_back(&self, id: &str, why: &str) {
         self.audit("autopilot_stopped", why, Some(id));
-        self.update(id, |r| r.auto_held = true);
-        let who = if self.get_run(id).is_ok_and(|r| r.autopilot) { "Autopilot waits for you." } else { "Tota stopped looking after the pull request." };
-        self.say(id, "info", format!("{who} {why}"));
+        // Both at once, so it is never held without saying why.
+        let said = self.update(id, |r| {
+            r.auto_held = true;
+            let who = if r.autopilot { "Autopilot waits for you." } else { "Tota stopped looking after the pull request." };
+            r.push("info", format!("{who} {why}"))
+        });
+        if let Some(m) = said {
+            self.emit_message(id, &m);
+        }
         self.notify(id, "Needs you");
     }
 
