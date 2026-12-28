@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, CheckCheck, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
-import type { Change, Gate, Run } from '../lib/types';
+import { AlertTriangle, CalendarCheck, Check, CheckCheck, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
+import type { Change, DeskItem, Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { KINDS } from '../lib/desk';
 import { canEdit, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
 import { AREAS, ChangeRows } from './ChangeCard';
 import { Code } from './Code';
 import Logo from './Logo';
-import { Bit, Bits, Going, Lines } from './marks';
+import { Bit, Bits, Going, Lines, ProjectBit } from './marks';
 import { Md } from './ui';
 
 /** One decision the agent is waiting on. Used in Today and inside a task. */
@@ -185,6 +186,31 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
         </div>
         {noteField('If you decline, say why (optional)')}
         {buttons(send ? 'Send' : 'Start', 'Decline', (p.auto || kinds.length > 0) && always)}
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'day') {
+    const items = (Array.isArray(p.items) ? p.items : []) as Pick<DeskItem, 'key' | 'kind' | 'title' | 'source' | 'workspace'>[];
+    return (
+      <Shell tone="blue" icon={<CalendarCheck size={16} />} title={items.length === 1 ? 'Let Tota work on this?' : `Let Tota work on these ${items.length}?`}>
+        <div className="day-starts">
+          {items.map((i) => (
+            <div key={i.key}>
+              <Logo id={i.source.kind} name={i.source.kind} size={26} />
+              <span className="desk-main">
+                <span className="run-title">{i.title}</span>
+                <Bits className="run-meta">
+                  <Bit name="Where it is from">{i.source.label}</Bit>
+                  <ProjectBit path={i.workspace} />
+                </Bits>
+              </span>
+              <span className="dim">{KINDS.find((k) => k.kind === i.kind)?.action}</span>
+            </div>
+          ))}
+        </div>
+        {noteField('If you decline, say why (optional)')}
+        {buttons('Start', 'Decline')}
       </Shell>
     );
   }

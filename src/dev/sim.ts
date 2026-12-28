@@ -1,6 +1,7 @@
 /** A stand-in for the engine: plays a believable task, so every button in the browser demo does something. */
 import { emit } from '@tauri-apps/api/event';
 import type { Boot, Changes, Desk, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
+import { PLAN_TITLE } from '../lib/plan';
 import { wait } from './pace';
 
 const PLAN = `1. Apply each line's discount in \`total()\`
@@ -103,7 +104,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     const r: Run = {
       id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, autopilot: !!req.autopilot, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
       untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: edits ? 'tota/cart-discounts' : undefined,
-      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, parent: req.parent, setsUp: !!play,
+      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, parent: req.parent, setsUp: play === setUp,
     };
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt });
@@ -145,9 +146,40 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     show(r, { status: 'done', worktree: undefined, branch: undefined });
   };
 
+  /** Orders what waits on Today, the way an agent would. */
+  const planDay = async (r: Run) => {
+    await tool(r, 'your_day', 'Calendar, tools and tasks', 1500);
+    await wait(900);
+    if (!live(r)) return;
+    const left = desk.items.filter((i) => !i.dismissed);
+    const by = (kind: string, why: string, last = false) => {
+      const all = left.filter((i) => i.kind === kind && i.source.kind !== 'jira' && !boot.runs.some((x) => x.id === i.runId));
+      const i = last ? all[all.length - 1] : all[0];
+      return i ? [{ key: i.key, kind: i.kind, title: i.title, why, url: i.url, workspace: i.workspace, source: i.source }] : [];
+    };
+    desk.plan = {
+      at: Date.now(), runId: r.id, intro: 'Two people wait for you, so clear those before your 1:1 with Maya. The rest of the afternoon is free for the search fix.',
+      steps: [
+        ...by('mention', 'Lena is blocked: staging deploys take 20 minutes'),
+        ...by('review', 'Lena asked this morning, and it closes a hole in the login', true),
+        ...by('error', '48 shoppers hit it since yesterday'),
+        ...by('pr', 'Raj left two comments, then it can go out'),
+        ...by('issue', 'High priority, and it fits in this afternoon'),
+      ],
+    };
+    void emit('tota:desk', structuredClone(desk));
+    say(r, { role: 'tool', tool: 'your_day', text: 'A plan for today', ok: true });
+    say(r, { role: 'assistant', text: 'Begin with Lena’s question about the staging deploys: it holds up everyone who ships today.' });
+    show(r, { status: 'done' });
+  };
+
   const commands: Record<string, (args: any) => unknown> = {
     set_up_project: ({ workspace }) => start({ prompt: 'Set this project up, so that later tasks can start right away.', title: `Set up ${workspace.split('/').pop()}`, mode: 'code', workspace }, setUp),
-    start_run: ({ req }) => start(req),
+    start_run: ({ req }) => (req.title === PLAN_TITLE ? { ...start(req, planDay), setsUp: false } : start(req)),
+    clear_plan: () => {
+      desk.plan = null;
+      void emit('tota:desk', structuredClone(desk));
+    },
     start_desk_item: ({ key }) => {
       const i = desk.items.find((x) => x.key === key)!;
       const mode = i.kind === 'review' ? 'review' : i.kind === 'issue' ? 'code' : 'ask';

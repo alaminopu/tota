@@ -5,20 +5,19 @@ import type { Tota } from '../lib/useTota';
 import { agentReady, CLAUDE_CODE, usesClaudeCode } from '../lib/agent';
 import { api } from '../lib/api';
 import { agoShort, fullTime, isActive, money, plural } from '../lib/format';
-import { brief, dayKey, glance, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
+import { brief, dayKey, glance, fromKey, greeting, todoCount } from '../lib/desk';
 import { nested, settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
+import DayPlan, { PlanButton } from './DayPlan';
 import DayStrip from './DayStrip';
 import DeskList from './DeskList';
-import GateCard from './GateCard';
 import Logo from './Logo';
+import NeedBody, { hasMore } from './NeedBody';
 import { Bit, Bits, Glance, Head, Lines, ProjectBit } from './marks';
 import PastDay, { PastBrief } from './PastDay';
 import type { PrPageOf } from './PullRequest';
-import ProposalCard from './ProposalCard';
-import { ReportSummary } from './Report';
 import Schedule, { useNow } from './Schedule';
 import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from './ui';
 
@@ -112,6 +111,7 @@ export default function Today({
   const onDay = (key: string) => setPicked(key === dayKey(Date.now()) ? null : key);
   const data = useDay(day, tota.secrets.calendar);
   const work = useWork(tota);
+  const ready = !!tota.pi && !!tota.config && agentReady(tota.pi, tota.config);
   const meetings = (data.day?.events ?? []).filter((e) => !e.allDay && e.start > now).length;
 
   return (
@@ -121,7 +121,10 @@ export default function Today({
           <h1>{day === today ? greeting(new Date(now).getHours()) : fromKey(day).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
           <div className="page-sub">
             {day === today ? (
-              <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), meetings)} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
+              <>
+                <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), meetings)} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
+                {ready && !work.desk?.plan && work.needs.length + todoCount(work.desk) > 1 && <PlanButton tota={tota} onOpen={onOpen} />}
+              </>
             ) : day < today ? <PastBrief day={data.day} all={tota.runs} /> : 'Not here yet.'}
           </div>
         </div>
@@ -157,7 +160,10 @@ export function Board({
   onAll?: () => void;
 }) {
   const { pi } = tota;
-  const { desk, needs, working, runs } = work;
+  const { desk, runs } = work;
+  // What the plan shows has its place there already.
+  const planned = project ? [] : (desk?.plan?.steps.map((s) => s.key) ?? []);
+  const [needs, working] = [work.needs, work.working].map((all) => all.filter((r) => !planned.includes(r.id)));
   const [later, setLater] = useState(() => localStorage.getItem(LATER) === 'yes');
   const ws = tota.workspace?.exists && (!project || tota.workspace.path === project) ? tota.workspace : null;
   const many = !project && new Set(runs.map((r) => r.workspace)).size > 1;
@@ -211,6 +217,8 @@ export function Board({
         </div>
       )}
 
+      {!project && <DayPlan tota={tota} onOpen={onOpen} onPr={onPr} onAgain />}
+
       {needs.length > 0 && (
         <div className="group">
           <Head icon={Bell} tone="amber" count={needs.length}>Needs you</Head>
@@ -229,7 +237,7 @@ export function Board({
         </div>
       )}
 
-      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} onOpen={onOpen} />}
+      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} planned={planned} onOpen={onOpen} />}
 
       {done.length > 0 && (
         <div className="group">
@@ -300,30 +308,14 @@ export function Board({
 /** Something that waits for the user, with everything needed to deal with it folded in. The first is open. */
 function NeedRow({ run: r, first, tota, onOpen, showRepo }: { run: Run; first: boolean; tota: Tota; onOpen: (id: string) => void; showRepo: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const proposals = readyProposals(r);
-  const folds = r.gates.length > 0 || proposals.length > 0 || r.status === 'review';
+  const folds = hasMore(r);
   const open = folds && (chosen ?? first);
   return (
     <div className={`need ${open ? 'open' : ''}`}>
       <RunRow run={r} tota={tota} onOpen={onOpen} onFold={folds ? () => setChosen(!open) : undefined} showRepo={showRepo} open={open} />
       {r.status === 'error' && !r.seen && <SeenHere id={r.id} />}
       <Reveal open={open}>
-        <div className="need-body">
-          {r.gates.map((g) => (
-            <GateCard key={g.id} run={r} gate={g} tota={tota} />
-          ))}
-          {proposals.map((p) => (
-            <ProposalCard key={`${p.id}:${p.body}`} run={r} proposal={p} tota={tota}>
-              {p.kind === 'pr_review' && r.report && <ReportSummary report={r.report} />}
-            </ProposalCard>
-          ))}
-          {r.status === 'review' && r.evidence?.summary && <p className="need-summary">{r.evidence.summary}</p>}
-          <button className="btn small need-open" onClick={() => onOpen(r.id)}>
-            {r.status === 'review' ? <FileDiff size={13} /> : r.report ? <SearchCheck size={13} /> : <ListTree size={13} />}
-            {r.status === 'review' ? 'Review changes' : r.report ? 'Read the whole review' : 'Open task'}
-            <ChevronRight size={12} />
-          </button>
-        </div>
+        <NeedBody run={r} tota={tota} onOpen={onOpen} />
       </Reveal>
     </div>
   );

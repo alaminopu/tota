@@ -25,8 +25,9 @@ const FEW = 5;
 type OnPr = (pr: PrPageOf) => void;
 
 /** The user's own work in every tool, across all projects. */
-export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; desk: Desk; onOpen: (id: string) => void; onPr: OnPr }) {
+export default function DeskList({ tota, desk: whole, planned = [], onOpen, onPr }: { tota: Tota; desk: Desk; /** Keys of what the plan above already shows. */ planned?: string[]; onOpen: (id: string) => void; onPr: OnPr }) {
   const [all, setAll] = useState<string[]>([]);
+  const desk = { ...whole, items: whole.items.filter((i) => !planned.includes(i.key)) };
   const [whose, setWhose] = useWhose('desk');
   const any = listFor('all', desk, tota.runs).length > 0;
   const groups = listFor(whose, desk, tota.runs);
@@ -69,7 +70,7 @@ export default function DeskList({ tota, desk, onOpen, onPr }: { tota: Tota; des
   );
 }
 
-function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; tota: Tota; onOpen: (id: string) => void; onPr: OnPr; showRepo: boolean }) {
+export function DeskRow({ item: i, tota, onOpen, onPr, showRepo, lead, why }: { /** Its place in the plan, and the reason for it. */ lead?: React.ReactNode; why?: string; item: DeskItem; tota: Tota; onOpen: (id: string) => void; onPr: OnPr; showRepo: boolean }) {
   const [busy, setBusy] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const run = taskOf(i, tota.runs);
@@ -89,12 +90,14 @@ function DeskRow({ item: i, tota, onOpen, onPr, showRepo }: { item: DeskItem; to
   };
   return (
     <div className="desk-row" ref={row}>
+      {lead}
       <Logo id={i.source.kind} name={i.source.kind} size={30} />
       <button className="desk-main" onClick={open} title={run ? 'Open the task' : here ? 'Read the changes' : `Open in ${SERVICES[i.source.kind as keyof typeof SERVICES] ?? 'your browser'}`}>
         <span className="run-title">
           {i.title}
           {!run && !here && i.url && <ExternalLink size={12} className="desk-out" />}
         </span>
+        {why && <span className="step-why">{why}</span>}
         <Bits className="run-meta">
           <Bit name={SERVICES[i.source.kind as keyof typeof SERVICES] ?? i.source.kind}>{i.source.label}</Bit>
           {showRepo && i.workspace && <ProjectBit path={i.workspace} />}

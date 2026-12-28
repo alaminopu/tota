@@ -19,6 +19,7 @@ pub mod slack;
 pub mod store;
 pub mod own;
 pub mod pages;
+pub mod plan;
 pub mod threads;
 pub mod tryout;
 pub mod util;
@@ -322,6 +323,11 @@ async fn start_desk_item(e: Eng<'_>, key: String) -> Res<Run> {
 }
 
 #[tauri::command]
+async fn clear_plan(e: Eng<'_>) -> Res<()> {
+    desk::set_plan(&e, None)
+}
+
+#[tauri::command]
 async fn dismiss_desk_item(e: Eng<'_>, key: String, away: bool) -> Res<()> {
     desk::dismiss(&e, &key, away)
 }
@@ -562,7 +568,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             boot, save_config, undo_change, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_access, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_page, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, pr_target, post_review,
-            discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, slack_people,
+            discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, clear_plan, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
             test_pi_connection, open_run, remove_pi_provider, pi_sign_in, cancel_pi_sign_in, list_integrations,
