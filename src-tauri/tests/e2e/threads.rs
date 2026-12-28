@@ -121,6 +121,10 @@ async fn outside_text_stays_marked_and_stays_apart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn threads_cannot_keep_each_other_busy_forever() {
     let Some(t) = setup("threads-limit") else { return };
+    // With one place, its threads can't answer before it is through.
+    let mut c = t.engine.config();
+    c.max_concurrent = 1;
+    t.engine.save_config(c).unwrap();
     let id = t.start_with("FAN_MANY", "code", |r| r.no_ask = true).await;
     let r = quiet(&t, &id).await;
     assert_eq!(below(&t, &id).len(), 10);
