@@ -111,6 +111,19 @@ fn text_of(fresh: &mut Vec<u8>, all: bool) -> String {
     String::from_utf8_lossy(&taken).into_owned()
 }
 
+/// A Windows console starts by asking where the cursor is, and does nothing until it knows. The window may not be there
+/// to answer, so this does, and takes the question out.
+const WHERE: &str = "\x1b[6n";
+const AT_THE_TOP: &str = "\x1b[1;1R";
+
+fn take_question(text: &mut String) -> bool {
+    let at = text.find(WHERE);
+    if let Some(at) = at {
+        text.replace_range(at..at + WHERE.len(), "");
+    }
+    at.is_some()
+}
+
 /// Forgets the oldest lines.
 fn trim(kept: &mut String) {
     if kept.len() > KEPT {
@@ -159,11 +172,11 @@ impl Engine {
         let master = Arc::new(Mutex::new(Some(pair.master)));
         let mut shells = terms.get(id).map(|t| t.shells.clone()).unwrap_or_default();
         shells.extend(child.process_id());
-        let term = Term { key, copy, shells, out: out.clone(), keys, master: master.clone(), killer: child.clone_killer() };
+        let term = Term { key, copy, shells, out: out.clone(), keys: keys.clone(), master: master.clone(), killer: child.clone_killer() };
         self.pass_keys(typed, writer);
         listen(reader, out.clone());
         wait(child, master, out.clone());
-        self.show(id, key, out);
+        self.show(id, key, out, Some(keys).filter(|_| cfg!(windows)));
         terms.insert(id.into(), term);
         Ok(Shown { key, text: String::new(), n: 0, ended: false, copy })
     }
@@ -179,7 +192,7 @@ impl Engine {
         });
     }
 
-    fn show(self: &Arc<Self>, id: &str, key: u64, out: Arc<Out>) {
+    fn show(self: &Arc<Self>, id: &str, key: u64, out: Arc<Out>, mut asks: Option<mpsc::Sender<Vec<u8>>>) {
         let (me, id) = (Arc::downgrade(self), id.to_string());
         std::thread::spawn(move || {
             // The start of a letter whose rest has not come yet.
@@ -187,7 +200,10 @@ impl Engine {
             loop {
                 let mut said = out.1.wait_while(out.0.lock().unwrap(), |s| s.fresh.len() <= part && !s.ended).unwrap();
                 let ended = said.ended;
-                let text = text_of(&mut said.fresh, ended);
+                let mut text = text_of(&mut said.fresh, ended);
+                if asks.is_some() && take_question(&mut text) {
+                    let _ = asks.take().map(|k| k.send(AT_THE_TOP.into()));
+                }
                 if text.is_empty() && !ended {
                     part = said.fresh.len();
                     continue;
@@ -367,6 +383,14 @@ mod tests {
             all += &text_of(&mut long, true);
         }
         assert_eq!(all, "€".repeat(PIECE));
+    }
+
+    #[test]
+    fn the_first_question_is_taken_out() {
+        let mut text = "\x1b[?9001h\x1b[6nPS> \x1b[6n".to_string();
+        assert!(take_question(&mut text));
+        assert_eq!(text, "\x1b[?9001hPS> \x1b[6n", "programs that ask later get their answer from the window");
+        assert!(!take_question(&mut "PS> ".to_string()));
     }
 
     #[test]

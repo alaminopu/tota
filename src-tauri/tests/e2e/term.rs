@@ -3,13 +3,19 @@
 use super::*;
 use std::sync::Mutex;
 
+/// What all terminals said, to see why one did not say what was expected.
+static SAID: Mutex<String> = Mutex::new(String::new());
+
 type Heard = Arc<Mutex<Vec<Value>>>;
 
 fn open(name: &str) -> Option<(T, Heard)> {
     let t = setup(name)?;
     let heard: Heard = Default::default();
     let to = heard.clone();
-    let engine = Engine::new(t.engine.paths.home.clone(), Arc::new(move |name, v| if name == "tota:term" { to.lock().unwrap().push(v) }));
+    let engine = Engine::new(t.engine.paths.home.clone(), Arc::new(move |name, v| if name == "tota:term" {
+        SAID.lock().unwrap().push_str(v["text"].as_str().unwrap());
+        to.lock().unwrap().push(v)
+    }));
     Some((T { engine, repo: t.repo }, heard))
 }
 
@@ -20,7 +26,9 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("timed out waiting for {what}");
+    let said = SAID.lock().unwrap().clone();
+    let end = said.char_indices().rev().nth(1500).map_or(0, |(i, _)| i);
+    panic!("timed out waiting for {what}. Last heard: {:?}", &said[end..]);
 }
 
 /// A word the shell has to work out, so that seeing it typed is not enough.
