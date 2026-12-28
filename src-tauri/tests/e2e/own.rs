@@ -15,7 +15,7 @@ fn changes(r: &Run) -> Vec<&Message> {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_agent_changes_settings_when_asked() {
     let Some(t) = setup("own-settings") else { return };
-    let here = t.repo.display().to_string();
+    let here = t.place().await;
     let cfg = || t.engine.config();
 
     // Harmless, or less than before: done at once.
@@ -57,7 +57,7 @@ async fn the_agent_changes_settings_when_asked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_project_gets_its_own_levels_and_undo_does_not_undo_the_user() {
     let Some(t) = setup("own-levels") else { return };
-    let here = t.repo.display().to_string();
+    let here = t.place().await;
     let mut c = t.engine.config();
     c.desk.on = true;
     t.engine.save_config(c).unwrap();
@@ -172,6 +172,19 @@ async fn only_a_task_the_user_talks_to_changes_tota() {
     assert!(own::may(&t.engine, &r));
     r.heard_others = true;
     assert!(!own::may(&t.engine, &r));
+    // A thread of its own that reports back is no stranger. One that read what others wrote is.
+    let main = id.clone();
+    for (issue, ok) in [(false, true), (true, false)] {
+        let child = t.start_with("hi", "ask", |r| {
+            r.parent = Some(main.clone());
+            r.untrusted = issue;
+        });
+        let child = t.done(&child.await).await;
+        t.engine.tell(&main, "Done.", Some(&child)).unwrap();
+        let r = t.done(&main).await;
+        assert!(r.messages.iter().any(|m| m.from.is_some()));
+        assert_eq!(own::may(&t.engine, &r), ok, "{r:#?}");
+    }
     assert!(t.engine.config().theme.is_empty());
 }
 

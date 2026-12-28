@@ -411,11 +411,14 @@ fn setup(name: &str) -> Option<T> {
     let mut c = engine.config();
     c.daily_cap_usd = 0.0;
     engine.save_config(c).unwrap();
-    // Tota keeps the real path. Windows may know the temporary folder by a short name.
-    Some(T { engine, repo: dunce::canonicalize(&repo).unwrap() })
+    Some(T { engine, repo })
 }
 
 impl T {
+    /// The project as Tota calls it: with git's spelling, which has other slashes on Windows.
+    async fn place(&self) -> String {
+        tota_lib::git::inspect(&self.repo.display().to_string()).await.path
+    }
     async fn start(&self, prompt: &str, mode: &str) -> String {
         self.start_with(prompt, mode, |_| {}).await
     }
