@@ -221,6 +221,11 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       boot.paused = paused;
       if (paused) for (const r of boot.runs.filter((x) => ['running', 'waiting', 'queued'].includes(x.status))) commands.stop_run({ id: r.id });
     },
+    pr_target: async ({ id }) => {
+      await wait(400);
+      const r = find(id);
+      return r.pr?.state === 'OPEN' ? null : { base: 'main', commits: r.headSha && r.headSha !== r.baseSha ? ['Tidy the cart styles', 'Start on discounts'] : [] };
+    },
     publish_run: async ({ req }) => {
       await wait(1300);
       const pr = { url: 'https://github.com', number: 218, state: 'OPEN', isDraft: req.draft, checks: 'pending' as const, review: 'REVIEW_REQUIRED' };

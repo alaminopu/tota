@@ -533,6 +533,9 @@ pub struct Run {
     /// What the user allowed for the whole task, by the kinds the extension gave.
     #[serde(default)]
     pub allowed: Vec<String>,
+    /// The pull request the user just agreed to, until it is opened.
+    #[serde(default, skip_serializing)]
+    pub pr_ok: Option<Value>,
     /// Attempts to fix failing checks since the user's last message, and the
     /// commit the last one was for.
     #[serde(default)]

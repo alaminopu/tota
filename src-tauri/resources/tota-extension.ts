@@ -50,8 +50,8 @@ const home = os.homedir();
 
 /** Command patterns that always belong to the human, through Tota's own buttons. */
 const PUBLISHING: [RegExp, string][] = [
-	[/\bgit\b[^|;&\n]*\spush\b/, "Tota pushes the branch after the user approves the diff."],
-	[/\bgh\s+(pr\s+(create|merge|close|comment|review|edit)|release|repo\s+(delete|edit)|workflow\s+run)\b/, "Tota handles GitHub writes after the user approves."],
+	[/\bgit\b[^|;&\n]*\spush\b/, "Call open_pull_request instead: Tota pushes the result once the user agrees."],
+	[/\bgh\s+(pr\s+(create|merge|close|comment|review|edit)|release|repo\s+(delete|edit)|workflow\s+run)\b/, "To open or update a pull request, call open_pull_request. The user does the rest from Tota."],
 ];
 
 const SENDS = "Sends data to another server";
@@ -177,7 +177,7 @@ export default function (pi: any) {
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
 		const { toolName, input } = event;
-		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "propose", "save_project_notes"].includes(toolName)) return undefined;
+		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "propose", "save_project_notes", "open_pull_request"].includes(toolName)) return undefined;
 
 		steps++;
 		if (steps > limit) {
@@ -618,6 +618,23 @@ export default function (pi: any) {
 					return text("Plan approved." + (r.feedback ? ` Note from the user: ${r.feedback}` : "") + " Go ahead and implement it.");
 				}
 				return text(`Plan not approved. ${r.feedback ? `Feedback: ${r.feedback}` : ""} Revise it and call submit_plan again.`);
+			},
+		});
+
+		pi.registerTool({
+			name: "open_pull_request",
+			label: "Open pull request",
+			description: "Open a pull request with this task's changes, or update the one it has. Use it when the user asks for that, after the work is done and verified. You don't need to commit or push. The user sees the result and agrees first.",
+			parameters: Type.Object({
+				title: Type.String({ description: "Imperative, under 70 characters. For an update: the commit message" }),
+				body: Type.String({ description: "What changed and why, how you checked it, and what is not tested. Markdown" }),
+			}),
+			async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+				const may = await ask(ctx, { kind: "pr_ask", args: p });
+				if (!may.ok) throw new Error(may.text ?? "Stopped.");
+				const no = await approve(ctx, [], may.gate);
+				if (no) throw new Error(no.reason);
+				return handIn(ctx, "pr_open", null);
 			},
 		});
 
