@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 import {
-  AlertTriangle, AtSign, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
+  AlertTriangle, AtSign, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
   Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft,
   Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search,
   SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon,
@@ -88,6 +88,7 @@ const GATE_MARKS: Record<string, Mark> = {
   steps: { icon: Gauge, tone: 'amber', short: 'Limit' },
   tool: { icon: Plug, tone: 'amber', short: 'Tool' },
   pr: { icon: GitPullRequest, tone: 'sage', short: 'Pull request' },
+  thread: { icon: Split, tone: 'violet', short: 'Thread' },
 };
 const SEND_MARKS: Record<string, Mark> = {
   slack_reply: { icon: MessageSquareReply, tone: 'violet', short: 'Reply' },
@@ -185,11 +186,11 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, setup: Hammer,
-  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked, open_pull_request: GitPullRequest,
+  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split,
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
-  plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
+  thread: [Split, 'violet'], plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
   apply: [FileCheck2, 'sage'], push: [UploadCloud, 'blue'], open_pr: [GitPullRequest, 'sage'], update_pr: [GitPullRequest, 'blue'], merge: [GitMerge, 'violet'],
   autopilot_fix: [Wrench, 'amber'], autopilot_stopped: [Ban, 'coral'], post_review: [SearchCheck, 'sage'], report_back: [Link2, 'blue'], slack_reply: [MessageSquareReply, 'violet'],
   linear_issue: [CirclePlus, 'amber'], jira_issue: [CirclePlus, 'amber'], github_issue: [CirclePlus, 'amber'], gitlab_issue: [CirclePlus, 'amber'],
@@ -226,5 +227,15 @@ export function Going({ to, from }: { to: PrTarget; from?: string | null }) {
         </details>
       )}
     </div>
+  );
+}
+
+/** The task this one was started from. Opens it when it is still there. */
+export function Under({ title, onOpen }: { title: string; onOpen: () => void }) {
+  return (
+    <button className="bit under" title={`Sub-thread of ${title}. Open that one`} onClick={onOpen}>
+      <CornerDownRight size={12} aria-hidden />
+      <span>{title}</span>
+    </button>
   );
 }

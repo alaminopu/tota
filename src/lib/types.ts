@@ -8,6 +8,8 @@ export interface Message {
   role: 'user' | 'assistant' | 'tool' | 'error' | 'info';
   text: string;
   at: number;
+  /** The thread it came from, when you did not write it. */
+  from?: { id: string; title: string; workspace: string };
   tool?: string;
   output?: string;
   ok?: boolean;
@@ -187,6 +189,10 @@ export interface Run {
   settledTree?: string;
   appliedTree?: string;
   outcome?: 'applied' | 'discarded' | 'pr';
+  /** The task it was started from. */
+  parent?: string | null;
+  /** Tasks that wait for its result. */
+  reportTo?: string[];
   /** The user has seen that this task failed. */
   seen?: boolean;
   /** Finds out how the project runs, and leaves nothing behind. */
@@ -444,6 +450,8 @@ export interface StartRequest {
   noAsk?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
+  /** Makes it a sub-thread of that task. */
+  parent?: string;
 }
 
 export interface PrTarget {

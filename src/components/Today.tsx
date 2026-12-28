@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Coins, Compass, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Coins, Compass, CornerDownRight, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { agentReady, CLAUDE_CODE, usesClaudeCode } from '../lib/agent';
 import { api } from '../lib/api';
 import { agoShort, fullTime, isActive, money, plural } from '../lib/format';
 import { brief, dayKey, glance, fromKey, greeting, readyProposals, todoCount } from '../lib/desk';
-import { settled } from '../lib/tasks';
+import { nested, settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
@@ -25,15 +25,17 @@ import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from '.
 const LATER = 'tota-automation-later';
 
 /** A click opens the task. With `onFold`, the arrow shows what it needs right here instead. */
-export function RunRow({ run, tota, onOpen, onFold, showRepo, showCost, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; onFold?: () => void; showRepo?: boolean; showCost?: boolean; open?: boolean }) {
+export function RunRow({ run, tota, onOpen, onFold, showRepo, showCost, open, depth = 0 }: { run: Run; tota: Tota; onOpen: (id: string) => void; onFold?: () => void; /** Shown below its parent, this many levels in. */ depth?: number; showRepo?: boolean; showCost?: boolean; open?: boolean }) {
+  const parent = run.parent && tota.runs?.find((r) => r.id === run.parent);
   return (
-    <div className="run-line">
+    <div className={`run-line ${depth ? `sub depth-${Math.min(depth, 3)}` : ''}`}>
       <button className="run-row" onClick={() => onOpen(run.id)}>
         <ModeIcon mode={run.mode} />
         <span className="run-main">
           <span className="run-title">{run.title}</span>
           <Bits className="run-meta">
             {showRepo && <ProjectBit path={run.workspace} />}
+            {parent && !depth && <Bit icon={CornerDownRight} tone="violet" name={`Sub-thread of ${parent.title}`}>{parent.title}</Bit>}
             {run.source?.label && (
               <span className="bit" title={`From ${run.source.label}`}>
                 <Logo id={run.source.kind} name={run.source.kind} size={14} />
@@ -221,8 +223,8 @@ export function Board({
       {working.length > 0 && (
         <div className="group">
           <Head icon={Rocket} tone="blue" count={working.length}>In progress</Head>
-          {working.map((r) => (
-            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={many} />
+          {nested(working).map(({ run: r, depth }) => (
+            <RunRow key={r.id} run={r} depth={depth} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}
@@ -240,8 +242,8 @@ export function Board({
               </button>
             )}
           </div>
-          {done.map((r) => (
-            <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={many} />
+          {nested(done).map(({ run: r, depth }) => (
+            <RunRow key={r.id} run={r} depth={depth} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
         </div>
       )}

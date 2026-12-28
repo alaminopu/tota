@@ -16,6 +16,7 @@ pub mod proposals;
 pub mod routines;
 pub mod sentry;
 pub mod store;
+pub mod threads;
 pub mod tryout;
 pub mod util;
 

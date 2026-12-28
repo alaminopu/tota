@@ -58,6 +58,7 @@ export default function Composer({
   tota,
   run,
   project,
+  parent,
   onStarted,
   drafts,
 }: {
@@ -65,13 +66,15 @@ export default function Composer({
   run: Run | null;
   /** New tasks go here, and nowhere else. */
   project?: string | null;
+  /** The task the new one belongs to. */
+  parent?: string | null;
   onStarted: (id: string) => void;
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { mode } = drafts.options;
   const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
-  const key = run?.id ?? (project ? `new:${project}` : 'new');
+  const key = run?.id ?? (parent ? `sub:${parent}` : project ? `new:${project}` : 'new');
   const text = drafts.texts[key] ?? '';
   const busy = !!drafts.sending[key];
   const setText = (v: string) => drafts.setTexts((d) => ({ ...d, [key]: v }));
@@ -119,6 +122,7 @@ export default function Composer({
         noAsk: access === 'auto' || access === 'free',
         canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
+        parent: parent ?? undefined,
       });
       onStarted(started.id);
     });

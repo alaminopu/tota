@@ -34,6 +34,8 @@ interface Policy {
 	review: boolean;
 	/** It may write down how this project runs, for later tasks. */
 	notes: boolean;
+	/** It may start threads and message them. */
+	threads: boolean;
 	/** Where pictures of the running app are kept for the user. */
 	shots: string;
 	/** Set when a review runs a pull request's code: all that the code gets to see of the environment. */
@@ -374,6 +376,31 @@ export default function (pi: any) {
 		if (!r.ok) throw new Error(r.text ?? "Stopped.");
 		return text(r.text);
 	};
+
+	if (policy.threads) {
+		pi.registerTool({
+			name: "threads",
+			label: "Work with other threads",
+			description:
+				"Other tasks of the user, in this project and their others. 'list' shows the projects and threads, 'read' what was said in one. 'start' gives work to a new thread with its own copy of a project, 'send' tells an existing one something. The result comes back to you as a message by itself: never wait or poll for it.",
+			parameters: Type.Object({
+				op: Type.Union(["list", "read", "start", "send"].map((v) => Type.Literal(v))),
+				thread: Type.Optional(Type.String({ description: "For read and send: its id, run-…" })),
+				project: Type.Optional(Type.String({ description: "For start: the project's name. Default: this one" })),
+				title: Type.Optional(Type.String({ description: "For start: a few words" })),
+				mode: Type.Optional(Type.Union(["ask", "code"].map((v) => Type.Literal(v)), { description: "For start: ask only reads and answers (default), code makes a change" })),
+				message: Type.Optional(Type.String({ description: "For start and send. The other thread knows nothing of this one, so include all it needs" })),
+			}),
+			async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+				if (p.op === "list" || p.op === "read") return handIn(ctx, "thread_look", p);
+				const may = await ask(ctx, { kind: "thread_ask", args: p });
+				if (!may.ok) throw new Error(may.text ?? "Stopped.");
+				const no = await approve(ctx, may.gate.kinds, may.gate);
+				if (no) throw new Error(no.reason);
+				return handIn(ctx, "thread_do", p);
+			},
+		});
+	}
 
 	if (policy.review) {
 		pi.registerTool({

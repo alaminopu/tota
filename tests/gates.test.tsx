@@ -5,8 +5,8 @@ import GateCard from '../src/components/GateCard';
 import type { Run } from '../src/lib/types';
 import type { Tota } from '../src/lib/useTota';
 
-const card = (payload: object) =>
-  renderToStaticMarkup(<GateCard run={{ id: 'r', baseBranch: 'side', mode: 'code' } as Run} gate={{ id: 'g', kind: 'pr', payload } as Run['gates'][0]} tota={{ integrations: [] } as unknown as Tota} />);
+const card = (payload: object, kind = 'pr') =>
+  renderToStaticMarkup(<GateCard run={{ id: 'r', baseBranch: 'side', mode: 'code' } as Run} gate={{ id: 'g', kind, payload } as Run['gates'][0]} tota={{ integrations: [] } as unknown as Tota} />);
 const all = { title: 'Add it', body: 'Why', base: 'main', commits: [], files: 2, additions: 3, deletions: 1, warnings: [], draft: true };
 
 test('a pull request shows all that goes out before it does', () => {
@@ -18,4 +18,13 @@ test('a pull request shows all that goes out before it does', () => {
   const update = card({ ...all, update: 'https://github.com/a/b/pull/1' });
   expect(update).toContain('Push update');
   expect(update).not.toContain('Into');
+});
+
+test('a thread shows where it goes and what it is told', () => {
+  const start = card({ op: 'start', project: 'api', elsewhere: true, title: 'Look', mode: 'ask', message: 'Find it', auto: true, kinds: ['x'] }, 'thread');
+  for (const has of ['Start a thread in api?', 'Look', 'Find it', 'Only reads', 'Don’t ask again']) expect(start).toContain(has);
+  // With text from others in it, there is no way to allow it for good.
+  const send = card({ op: 'send', project: 'api', title: 'Look', mode: 'code', message: 'Find it', auto: false, kinds: [] }, 'thread');
+  expect(send).toContain('Send this to “Look”?');
+  for (const not of ['ask again', 'Allow']) expect(send).not.toContain(not);
 });

@@ -3,7 +3,7 @@ import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plural } from '../lib/format';
-import { settled, shelves, type Shelf } from '../lib/tasks';
+import { nested, settled, shelves, type Shelf } from '../lib/tasks';
 import { RunRow } from './Today';
 import { Archive, ArchiveRestore, CircleCheck, CircleStop, CircleX, Layers, Rocket, Trash2, type LucideIcon } from 'lucide-react';
 import type { Tone } from './marks';
@@ -56,8 +56,8 @@ export default function TaskList({ tota, runs, query, onOpen, showRepo }: { tota
         {ended.length > 1 && <Menu items={sweep} label="Archive or delete these tasks" />}
       </div>
       {found.length === 0 && <Empty title={runs.length === 0 ? 'No tasks yet' : q ? 'No tasks match' : 'Every task is archived'} />}
-      {found.slice(0, limit).map((r) => (
-        <RunRow key={r.id} run={r} tota={tota} onOpen={onOpen} showRepo={showRepo} showCost />
+      {nested(found).slice(0, limit).map(({ run: r, depth }) => (
+        <RunRow key={r.id} run={r} depth={depth} tota={tota} onOpen={onOpen} showRepo={showRepo} showCost />
       ))}
       {found.length > limit && (
         <button className="show-more" onClick={() => setLimit(limit + PAGE)}>

@@ -103,7 +103,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     const r: Run = {
       id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, autopilot: !!req.autopilot, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
       untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: edits ? 'tota/cart-discounts' : undefined,
-      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, setsUp: !!play,
+      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, parent: req.parent, setsUp: !!play,
     };
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt });

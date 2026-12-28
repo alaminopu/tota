@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou } from './lib/format';
+import { nested } from './lib/tasks';
+import type { Run } from './lib/types';
 import { useTota } from './lib/useTota';
 import ActivityView from './components/ActivityView';
 import Composer, { useDrafts } from './components/Composer';
@@ -26,6 +28,8 @@ export default function App() {
   const [project, setProject] = useState<{ path: string; tab: ProjectTab; missing?: boolean } | null>(null);
   const [source, setSource] = useState<InboxSource | null>(null);
   const [asking, setAsking] = useState(false);
+  /** The task a new one is started from. */
+  const [under, setUnder] = useState<string | null>(null);
   const drafts = useDrafts();
   const pages = useMarker<HTMLElement>();
   // Keeps the words in place while the message fades away.
@@ -70,10 +74,19 @@ export default function App() {
     if (await tota.removeProject(path)) tota.say(`${baseName(path)} was removed from Tota. Its folder is untouched`);
   };
   const newTask = () => {
+    setUnder(null);
     // A task needs a project, so without one this asks for the folder first.
     if (hasProject.current) setAsking(true);
     else void pick().then((opened) => opened && setAsking(true));
   };
+
+  /** A thread below a task. It starts out in the same project, and can go to any other. */
+  const subThread = (r: Run) =>
+    void tota.attempt(async () => {
+      await tota.openWorkspace(r.workspace);
+      setUnder(r.id);
+      setAsking(true);
+    });
 
   // The shortcut is set up once, and must not keep using the first render's version.
   const latestNewTask = useRef(newTask);
@@ -190,8 +203,8 @@ export default function App() {
                 Stop all
               </button>
             </div>
-            {active.slice(0, 6).map((r) => (
-              <button key={r.id} className="side-run" aria-current={runId === r.id ? 'page' : undefined} onClick={() => setRunId(r.id)}>
+            {nested(active).slice(0, 8).map(({ run: r, depth }) => (
+              <button key={r.id} className={`side-run ${depth ? 'sub' : ''}`} aria-current={runId === r.id ? 'page' : undefined} onClick={() => setRunId(r.id)}>
                 {r.status === 'waiting' ? <span className="dot amber" /> : <span className="spinner" />}
                 <span title={`${r.title} (${baseName(r.workspace)})`}>{r.title}</span>
               </button>
@@ -225,7 +238,7 @@ export default function App() {
               {ws && ws.path && <p className="dim">The last project, {ws.path}, was not found.</p>}
             </div>
           ) : run ? (
-            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSettings={agentSettings} />
+            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSub={() => subThread(run)} onSettings={agentSettings} />
           ) : pr ? (
             <PullRequest key={pr.url} of={pr} tota={tota} onBack={() => setPr(null)} onOpen={setRunId} />
           ) : view === 'today' ? (
@@ -273,11 +286,12 @@ export default function App() {
       </main>
 
       {asking && (
-        <NewTask onClose={() => setAsking(false)}>
+        <NewTask title={under ? 'New sub-thread' : 'New task'} onClose={() => setAsking(false)}>
           <Composer
             tota={tota}
             run={null}
-            project={inProject && !inProject.missing ? inProject.path : null}
+            parent={under}
+            project={!under && inProject && !inProject.missing ? inProject.path : null}
             drafts={drafts}
             onStarted={(id) => {
               setAsking(false);
@@ -293,7 +307,7 @@ export default function App() {
 }
 
 /** The new-task box over whatever page is open. Escape or a click outside closes it, and the text is kept. */
-function NewTask({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+function NewTask({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -307,7 +321,7 @@ function NewTask({ onClose, children }: { onClose: () => void; children: React.R
   return (
     <dialog ref={ref} className="new-task-box" aria-labelledby="new-task-title" onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="new-task-head">
-        <h2 id="new-task-title">New task</h2>
+        <h2 id="new-task-title">{title}</h2>
         <button className="btn icon" aria-label="Close" onClick={close}>
           <X size={15} />
         </button>
