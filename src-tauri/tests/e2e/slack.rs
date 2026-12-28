@@ -9,6 +9,7 @@ use tota_lib::slack::FRESH_MS;
 /// What each conversation holds, oldest first: `D…` and `G…` are direct messages, `C1/ts` is a thread.
 static TALK: Mutex<BTreeMap<String, Vec<Value>>> = Mutex::new(BTreeMap::new());
 static SCOPES: AtomicBool = AtomicBool::new(true);
+static FAILS: AtomicBool = AtomicBool::new(false);
 static ASKED: AtomicUsize = AtomicUsize::new(0);
 
 pub fn service(path: &str) -> Option<Value> {
@@ -25,6 +26,9 @@ pub fn service(path: &str) -> Option<Value> {
     }
     if path.contains("users.info") && arg("user") == "U8" {
         return Some(json!({ "ok": true, "user": { "id": "U8", "name": "sam", "real_name": "Sam" } }));
+    }
+    if path.contains("conversations.replies") && FAILS.load(Ordering::SeqCst) {
+        return Some(json!({ "ok": false, "error": "internal_error" }));
     }
     if path.contains("conversations.replies") {
         ASKED.fetch_add(1, Ordering::SeqCst);
@@ -53,6 +57,8 @@ pub fn service(path: &str) -> Option<Value> {
             assert!(k.ends_with(root["ts"].as_str().unwrap()));
             all.push(root);
         }
+        // Replies that were sent to the channel too.
+        all.extend(talk.get("C1+").into_iter().flatten().cloned());
         all.reverse();
         return Some(json!({ "ok": true, "messages": all }));
     }
@@ -156,6 +162,27 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     let text = &all.iter().find(|x| x.3.thread == long).unwrap().2;
     assert!(["the question", "in the middle", "reply 29."].iter().all(|w| text.contains(w)) && !text.contains("reply 5.") && text.matches('…').count() == 2, "{text}");
     TALK.lock().unwrap().remove(&format!("C1/{long}"));
+
+    // Slack can't give the thread for a moment. What was known of it stays, a mention sent to the channel too joins it,
+    // and after that everything is read again.
+    let g = at(1006);
+    let say = |v: Value| TALK.lock().unwrap().get_mut(&format!("C1/{g}")).unwrap().push(v);
+    let line = || async { read().await.0.into_iter().filter(|x| x.3.thread == at(1006)).map(|x| (x.0, x.2)).collect::<Vec<_>>() };
+    put(&format!("C1/{g}"), vec![m("UME", 1006, "mine"), m("U9", 6, "first reply")]);
+    assert_eq!(line().await, [("thread".to_string(), "first reply".to_string())]);
+    FAILS.store(true, Ordering::SeqCst);
+    let mut also = m("U9", 5, "<@UME> UME, second");
+    also["thread_ts"] = json!(g);
+    say(also.clone());
+    assert_eq!(line().await, [("thread".to_string(), "first reply".to_string())]);
+    TALK.lock().unwrap().insert("C1+".into(), vec![also]);
+    let l = line().await;
+    assert!(l.len() == 1 && l[0].0 == "mention" && l[0].1.contains("first reply") && l[0].1.contains("second"), "{l:?}");
+    FAILS.store(false, Ordering::SeqCst);
+    say(m("U9", 4, "third"));
+    let l = line().await;
+    assert!(l.len() == 1 && l[0].1.lines().count() == 3 && l[0].1.ends_with("third"), "{l:?}");
+    TALK.lock().unwrap().retain(|k, _| k != "C1+" && *k != format!("C1/{g}"));
 
     // Nothing from a channel that was taken off the list, also when its threads are known.
     let only = |list: &str| {
