@@ -19,7 +19,7 @@ Tota is a desktop app for macOS, Linux and Windows. It gathers the reviews, issu
   <img src="docs/images/changes.png" alt="A finished task in Tota: what changed, which checks ran, and the diff, with buttons to apply it or open a pull request" />
 </picture>
 
-> **Beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox. Tota works while the app is open. Read [what it does and doesn't protect against](docs/safety.md) first.
+> **Beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox. Tota works while the app runs, also with its window closed. Read [what it does and doesn't protect against](docs/safety.md) first.
 
 ## Get started
 

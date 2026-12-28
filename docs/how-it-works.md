@@ -13,9 +13,13 @@
 
 **Pictures:** paste or drop a screenshot into the message box, or choose one with the picture button, up to 8 at a time. It goes to the model you use, and Tota says so if that model can't see pictures. Large ones are made smaller first. They are kept with the task and deleted with it.
 
-**Terminal:** each task has a **Terminal** tab with your own shell, in the folder the task works in. For a task that edits, that is its own copy. For one that only reads, it is your project itself, and the tab says so. It keeps running while you look at other things, and ends when you delete the task or close Tota.
+**Terminal:** each task has a **Terminal** tab with your own shell, in the folder the task works in. For a task that edits, that is its own copy. For one that only reads, it is your project itself, and the tab says so. It keeps running while you look at other things, and ends when you delete the task or quit Tota.
 
 **Threads:** a task can hand work to others. Ask for it ("check in the api project which sizes it accepts") and the agent starts a thread there, or messages one that exists. You see what it wants to send before it goes, unless the task doesn't ask. The result comes back by itself and the task goes on with it, so nothing sits waiting. A task and its sub-threads show as a tree beside the conversation, with how each is doing. Click one to open it there. **New sub-thread** starts one yourself, in any of your projects. What a sub-thread changes stays in its own copy until you decide on it there.
+
+**Menu bar:** the bird in the menu bar shows how many tasks need you, and a dot while Tota works. Its menu lists both, and a click opens the task. Close the window and Tota goes on there; **Quit Tota** stops it, and asks first if a task is in progress. On Windows and Linux the icon sits in the system tray. Some Linux desktops have none: start Tota again to bring the window back.
+
+**From any app:** press ⌃⌥T (Ctrl+Alt+T on Windows, Ctrl+Alt+N on Linux) to describe a task in a small box over what you are doing. It starts, and the box goes away. Press the keys again or Escape to put it away yourself. Both can be turned off in **Settings → Appearance**.
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
 
@@ -45,7 +49,7 @@ If the change shows on a page, the task looks at it in a browser and fixes what 
 
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
-**Routines** start tasks on a schedule or when something new arrives, while the app is open. They push only when you turn on Autopilot for them, and never post.
+**Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post.
 
 ## Your day
 
@@ -62,7 +66,7 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 | Errors in Sentry | Finds the cause and writes a plan, which you approve | Fixes it and opens a pull request, which you merge. It asks before each command |
 | Linear and Jira issues | Writes a plan, which you approve | Runs the issue on Autopilot |
 
-Nothing starts before you turn this on, and only while the app is open. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
+Nothing starts before you turn this on, and only while Tota runs, with or without its window. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
 To see Slack mentions, connect Slack and tell Tota which person you are. On Today and in the inbox you see messages that mention you by name, direct messages you have not answered, and new replies in threads you wrote in. Other channel messages and `@channel` don't show. Each conversation is one line, which goes once you answer. Direct messages and thread replies are only listed: Tota never starts work on them or answers them by itself, unless a reply in a thread mentions you. You can switch both off in **Integrations → Slack**. Tota looks back 14 days, reads up to 15 channels, and checks direct messages you used recently more often than old ones. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira or Sentry project or Slack belongs to, and you can set it in each project's settings.
 
@@ -78,9 +82,9 @@ A task can also prepare something to send: a reply in the Slack thread it came f
 
 ## Autopilot
 
-On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While the app is open, Tota then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
+On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While Tota runs, it then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
 
-**Looking after a pull request:** choose **Look after it** on a task's pull request, or turn on **Look after pull requests** in the project's settings for every new one. This works with any access, not only on Autopilot. While the app is open, Tota checks the pull request every two minutes until it is merged or closed:
+**Looking after a pull request:** choose **Look after it** on a task's pull request, or turn on **Look after pull requests** in the project's settings for every new one. This works with any access, not only on Autopilot. While Tota runs, it checks the pull request every two minutes until it is merged or closed:
 
 - failing checks are fixed as above
 - when reviewers have written nothing new for two minutes, the agent goes through their open comments, changes what is right and pushes one commit

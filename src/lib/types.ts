@@ -345,6 +345,10 @@ export interface Config {
   sensitivePaths: string[];
   sandbox: boolean;
   notifications: boolean;
+  /** Show the icon in the menu bar, and keep working when the window closes. */
+  menuBar: boolean;
+  /** A shortcut that opens a box for a new task from any app. */
+  quickKeys: boolean;
   /** Find out how a project runs as soon as it is added. */
   setUpProjects: boolean;
   /** 'claude-code', or else pi, which has its own settings. */

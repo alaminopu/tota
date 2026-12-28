@@ -112,6 +112,8 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 
 .new-task { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--strong); color: var(--on-strong); font-weight: 550; }
 .new-task:hover { opacity: 0.9; }
+/* A shortcut beside its switch. */
+.panel kbd { padding: 2px 7px; border-radius: 6px; background: var(--tray); box-shadow: inset 0 0 0 1px var(--line); font: inherit; font-size: 12px; color: var(--ink-2); }
 .new-task kbd { margin-left: auto; font: 11px var(--mono); opacity: 0.65; }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; }
 .sidebar nav { position: relative; }
@@ -543,6 +545,16 @@ button.feed-title:hover { color: var(--accent-ink); }
 .new-task-box .shelf { margin: 10px 14px 14px; }
 .new-task-box .composer textarea { min-height: 84px; }
 .composer-bar { display: flex; align-items: center; gap: 16px; }
+/* ---- the small window for a new task ---- */
+.quick { display: flex; flex-direction: column; height: 100vh; background: var(--sheet); }
+.quick-head { flex-shrink: 0; height: 38px; line-height: 40px; text-align: center; font-weight: 600; color: var(--ink-2); cursor: default; user-select: none; }
+.quick .shelf { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 2px 12px 12px; }
+.quick .composer { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+/* It has the room already, so it does not grow line by line. */
+.quick .composer textarea { flex: 1; min-height: 0; height: auto !important; }
+.quick .toast { bottom: 62px; }
+.quick-said { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; margin: 0; padding: 0 32px 38px; text-align: center; }
+.quick-said > svg { color: var(--sage); animation: tick 0.36s var(--spring) backwards; }
 /* ---- picker ---- */
 .picker { position: relative; min-width: 0; }
 .picker-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; font-weight: 500; color: var(--ink-2); white-space: nowrap; transition: background 0.15s, color 0.15s; }

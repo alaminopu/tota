@@ -23,6 +23,7 @@ pub mod own;
 pub mod pages;
 pub mod plan;
 pub mod threads;
+pub mod tray;
 pub mod tryout;
 pub mod util;
 
@@ -61,9 +62,32 @@ fn secret_state(e: &Engine) -> Value {
 }
 
 #[tauri::command]
-async fn save_config(e: Eng<'_>, config: Config) -> Res<Value> {
+async fn save_config(app: AppHandle, e: Eng<'_>, config: Config) -> Res<Value> {
     let (saved, value) = e.offer_config(config)?;
+    tray::changed(&app);
     Ok(json!({ "saved": saved, "value": value }))
+}
+
+#[tauri::command]
+fn quick_keys(app: AppHandle) -> Value {
+    tray::keys(&app)
+}
+
+#[tauri::command]
+fn close_quick(app: AppHandle) {
+    tray::put_away(&app);
+}
+
+#[tauri::command]
+fn wanted(app: AppHandle) -> Option<tray::Wanted> {
+    tray::wanted(&app)
+}
+
+/// From the small window: show a task in the large one.
+#[tauri::command]
+fn open_in_window(app: AppHandle, id: String) {
+    tray::put_away(&app);
+    tray::open_at(&app, tray::Wanted::Run(id));
 }
 
 #[tauri::command]
@@ -573,12 +597,20 @@ fn deliver(app: &AppHandle, event: &str, payload: Value) {
         }
         return;
     }
+    if matches!(event, "tota:run" | "tota:run-deleted" | "tota:paused" | "tota:config") {
+        tray::changed(app);
+    }
     let _ = app.emit(event, payload);
 }
 
 pub fn run() {
     util::init_path();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Two of them would work on the same tasks. Starting it again brings back the window of the first.
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::open(app)));
+    builder
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -587,13 +619,14 @@ pub fn run() {
             let engine = Engine::new(Paths::default_home(), Arc::new(move |ev, p| deliver(&handle, ev, p)));
             app.manage(engine.clone());
             app.manage(PlanLogin::default());
+            tray::setup(app.handle(), engine.clone())?;
             let mcp = engine.mcp.clone();
             tauri::async_runtime::spawn(async move { mcp.connect_all().await });
             tauri::async_runtime::spawn(async move { routines::spawn(engine) });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, save_config, undo_change, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            boot, save_config, quick_keys, close_quick, open_in_window, wanted, undo_change, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, set_access, look_after, stop_run, answer_gate, set_paused, get_changes, get_run_file, open_term, write_term, resize_term, get_shot, get_picture, get_page, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, pr_target, post_review,
             discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, clear_plan, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
@@ -604,8 +637,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while starting Tota")
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                app.state::<Arc<Engine>>().kill_all();
+            use tauri::{RunEvent, WindowEvent};
+            match event {
+                RunEvent::Exit => app.state::<Arc<Engine>>().kill_all(),
+                RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } => {
+                    api.prevent_close();
+                    tray::close(app, &label);
+                }
+                // A click on its icon in the Dock.
+                #[cfg(target_os = "macos")]
+                RunEvent::Reopen { .. } if !app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)) => tray::open(app),
+                _ => {}
             }
         });
 }

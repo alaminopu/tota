@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { listen } from '@tauri-apps/api/event';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou } from './lib/format';
 import { nested } from './lib/tasks';
@@ -114,6 +115,27 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // What was chosen in the menu bar, maybe while this was still loading.
+  const loaded = !!config;
+  useEffect(() => {
+    if (!loaded) return;
+    const look = () =>
+      void api.wanted().then((what) => {
+        if (what === 'new') latestNewTask.current();
+        else if (what) {
+          setAsking(false);
+          setPr(null);
+          setRunId(what.run);
+        }
+      }).catch(() => {});
+    look();
+    const sub = listen('tota:wanted', look);
+    window.addEventListener('focus', look);
+    return () => {
+      void sub.then((off) => off());
+      window.removeEventListener('focus', look);
+    };
+  }, [loaded]);
   useEffect(() => {
     if (!runId) scroll.current?.scrollTo(0, 0);
   }, [view, runId, pr, project?.path, project?.tab]);
