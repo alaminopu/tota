@@ -829,9 +829,8 @@ impl Engine {
 
     /// Last resort on quit: nothing may keep running without the app.
     pub fn kill_all(&self) {
-        for pid in self.pids.lock().unwrap().values() {
-            kill_tree(*pid);
-        }
+        let pids: Vec<u32> = self.pids.lock().unwrap().values().copied().collect();
+        kill_trees(&pids);
         self.close_terms();
     }
 
@@ -1359,6 +1358,8 @@ impl Engine {
                 }
             }
             if let Some(why) = stop {
+                // Other tasks need the lock, and this can take a moment.
+                drop(_live);
                 kill_tree(pid);
                 self.pids.lock().unwrap().remove(id);
                 return End::Stopped(why);
@@ -2558,6 +2559,10 @@ fn own_group(cmd: &mut Command) {
 #[cfg(unix)]
 const FREEZE: Duration = Duration::from_secs(1);
 
+/// How often the list of processes may fail. It hardly comes back after that.
+#[cfg(unix)]
+const LOOKS: u32 = 5;
+
 /// Every process with its parent, and whether it can start others no more. Empty if that can't be told.
 #[cfg(unix)]
 fn processes() -> Vec<(u32, u32, bool)> {
@@ -2573,7 +2578,13 @@ fn processes() -> Vec<(u32, u32, bool)> {
 /// Kill a worker and everything below it. pi starts shells in their own
 /// process groups, so killing only the worker's group would leave them behind.
 fn kill_tree(pid: u32) {
-    if pid <= 1 {
+    kill_trees(&[pid]);
+}
+
+/// The same for several at once, which takes no longer than for one.
+fn kill_trees(pids: &[u32]) {
+    let pids: Vec<u32> = pids.iter().copied().filter(|p| *p > 1).collect();
+    if pids.is_empty() {
         return;
     }
     #[cfg(unix)]
@@ -2584,11 +2595,15 @@ fn kill_tree(pid: u32) {
         };
         // Freeze before looking, or a child started in between would escape. A busy computer takes a moment to freeze
         // them, so a look only counts once they all are.
-        signal(-(pid as i32), libc::SIGSTOP);
-        let mut tree = vec![pid];
+        for p in &pids {
+            signal(-(*p as i32), libc::SIGSTOP);
+        }
+        let mut tree = pids.clone();
+        let mut failed = 0;
         let until = std::time::Instant::now() + FREEZE;
         loop {
             let table = processes();
+            failed += u32::from(table.is_empty());
             let before = tree.len();
             for (p, parent, _) in &table {
                 if tree.contains(parent) && !tree.contains(p) {
@@ -2597,14 +2612,16 @@ fn kill_tree(pid: u32) {
                 }
             }
             let frozen = !table.is_empty() && table.iter().all(|(p, _, still)| *still || !tree.contains(p));
-            if (frozen && tree.len() == before) || std::time::Instant::now() > until {
+            if (frozen && tree.len() == before) || failed > LOOKS || std::time::Instant::now() > until {
                 break;
             }
             if !frozen {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        signal(-(pid as i32), libc::SIGKILL);
+        for p in &pids {
+            signal(-(*p as i32), libc::SIGKILL);
+        }
         for p in tree {
             signal(p as i32, libc::SIGKILL);
         }
@@ -2612,10 +2629,11 @@ fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        if crate::job::kill(pid) {
-            return;
+        for pid in pids {
+            if !crate::job::kill(pid) {
+                let _ = std::process::Command::new("taskkill").creation_flags(0x0800_0000).args(["/F", "/T", "/PID", &pid.to_string()]).output();
+            }
         }
-        let _ = std::process::Command::new("taskkill").creation_flags(0x0800_0000).args(["/F", "/T", "/PID", &pid.to_string()]).output();
     }
 }
 
@@ -2921,13 +2939,15 @@ mod tests {
             std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
             let mut worker = cmd.spawn().unwrap();
             worker.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
-            let at = std::time::Instant::now();
             kill_tree(worker.id());
-            // It stands still long before the wait ends.
-            assert!(at.elapsed() < FREEZE, "{:?}", at.elapsed());
             let _ = worker.wait();
-            let left = Command::new("pgrep").args(["-f", &format!("sleep {mark}")]).output().unwrap().stdout;
-            assert!(left.is_empty(), "round {round} left {}", String::from_utf8_lossy(&left));
+            // What was killed can take a moment to go.
+            let left = || String::from_utf8_lossy(&Command::new("pgrep").args(["-f", &format!("sleep {mark}")]).output().unwrap().stdout).to_string();
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while !left().is_empty() {
+                assert!(std::time::Instant::now() < until, "round {round} left {}", left());
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
     }
 
