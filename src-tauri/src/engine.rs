@@ -7,6 +7,7 @@ use crate::integrations;
 use crate::mcp::Mcp;
 use crate::proposals::{self, Offer};
 use crate::store::*;
+use crate::threads;
 use crate::tryout::{self, Place};
 use crate::git::base_name;
 use crate::pi_config::pi_agent_dir;
@@ -77,6 +78,10 @@ pub struct StartRequest {
     pub tries: Option<String>,
     #[serde(skip)]
     pub sets_up: bool,
+    /// The task this one is started from.
+    pub parent: Option<String>,
+    #[serde(skip)]
+    pub report_to: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -150,6 +155,9 @@ impl Engine {
                 }
                 r.push("info", "Tota closed while this was running. Send a message to pick it up again.");
                 let _ = save(&paths.run(&r.id), &r, true);
+            } else if r.status != Status::Stopped {
+                // Closed right before it could report. Nobody should wait for that forever.
+                r.report_to.clear();
             }
             runs.insert(r.id.clone(), r);
         }
@@ -400,7 +408,7 @@ impl Engine {
             report: None,
             include_uncommitted: req.include_uncommitted,
             // Anyone who uses the product can cause an error with words of their choosing.
-            untrusted: req.untrusted || req.source.as_ref().is_some_and(|s| s.kind == "sentry"),
+            untrusted: req.untrusted || req.source.as_ref().is_some_and(|s| s.kind == "sentry") || req.parent.as_deref().is_some_and(|p| self.get_run(p).is_ok_and(|p| p.untrusted)),
             routine_id: req.routine_id,
             pr: req.onto.as_ref().and(req.source.as_ref()).map(|s| PullRequest {
                 url: s.url.clone(),
@@ -424,6 +432,9 @@ impl Engine {
             published_sha: None,
             archived: false,
             sets_up: req.sets_up,
+            parent: req.parent.filter(|p| self.get_run(p).is_ok()),
+            report_to: req.report_to,
+            relays: 0,
             unsent: vec![prompt.clone()],
             cost_usd: 0.0,
             steps: 0,
@@ -530,6 +541,11 @@ impl Engine {
 
     /// Steer a running task, or continue a finished one with full context.
     pub fn send(self: &Arc<Self>, id: &str, text: &str) -> Result<(), String> {
+        self.tell(id, text, None)
+    }
+
+    /// `from` is the thread that says it. Without one it is the user.
+    pub(crate) fn tell(self: &Arc<Self>, id: &str, text: &str, from: Option<&Run>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -543,27 +559,53 @@ impl Engine {
         match live.get(id) {
             Some(Owner::Action) => return Err("Tota is still working with this task's changes. Try again in a moment.".into()),
             Some(Owner::Worker(tx)) => {
-                self.say(id, "user", text);
-                // The user is here now, so what it prepares waits for them.
-                self.update(id, |r| (r.auto_send, r.sets_up) = (false, false));
-                let _ = tx.send(Cmd::Steer(text.into()));
+                let text = self.hear(id, text, from);
+                if from.is_none() {
+                    // The user is here now, so what it prepares waits for them.
+                    self.update(id, |r| (r.auto_send, r.sets_up, r.relays) = (false, false, 0));
+                }
+                let _ = tx.send(Cmd::Steer(text));
                 return Ok(());
             }
             None => {}
         }
         self.check_task(id)?;
-        self.say(id, "user", text);
+        let text = self.hear(id, text, from);
         self.update(id, |r| {
-            r.auto_rounds = 0;
-            r.auto_sha = None;
-            r.auto_send = false;
-            // From here on it is a task like any other, whose changes are kept.
-            r.sets_up = false;
-            r.unsent.push(text.into());
+            if from.is_none() {
+                r.auto_rounds = 0;
+                r.auto_sha = None;
+                r.auto_send = false;
+                r.relays = 0;
+                // From here on it is a task like any other, whose changes are kept.
+                r.sets_up = false;
+            }
+            r.unsent.push(text);
             r.status = Status::Queued;
         });
         self.spawn(&mut live, id);
         Ok(())
+    }
+
+    /// Put a message in the conversation. Gives what the agent is told.
+    fn hear(&self, id: &str, text: &str, from: Option<&Run>) -> String {
+        let said = self.update(id, |r| {
+            r.push("user", text);
+            let m = r.messages.last_mut().expect("just added");
+            m.from = from.map(threads::thread_ref);
+            let m = m.clone();
+            r.heard_others |= from.is_some();
+            m
+        });
+        let Some(m) = said else { return text.into() };
+        self.emit_message(id, &m);
+        threads::told(&m)
+    }
+
+    /// Leave a message for when the task goes on, without waking it.
+    pub(crate) fn leave(&self, id: &str, text: &str, from: &Run) {
+        let text = self.hear(id, text, Some(from));
+        self.keep_for_later(id, text);
     }
 
     fn spawn(self: &Arc<Self>, live: &mut HashMap<String, Owner>, id: &str) {
@@ -669,11 +711,16 @@ impl Engine {
             break finished && !more;
         };
         let publishes = self.get_run(&id).is_ok_and(|r| r.autopilot && r.status == Status::Review);
-        self.land(&id).await;
-        if finished {
+        // Until its threads are done, neither is this.
+        let waits = threads::waits(&self, &id);
+        if !waits {
+            self.land(&id).await;
+        }
+        if finished && !waits {
             let published = !publishes || self.get_run(&id).is_ok_and(|r| r.status != Status::Review);
             proposals::auto_send(&self, &id, published).await;
         }
+        threads::report_back(&self, &id).await;
     }
 
     fn keep_for_later(&self, id: &str, text: String) {
@@ -964,6 +1011,7 @@ impl Engine {
                 "review": r.mode == "review",
                 "shots": self.paths.shots(&r.id),
                 "notes": crate::howto::may_write(r),
+                "threads": threads::may(r),
                 "proposals": offers.iter().map(|o| json!({ "kind": o.kind, "target": o.target })).collect::<Vec<_>>(),
             }),
             true,
@@ -983,6 +1031,9 @@ impl Engine {
         if r.mode == "review" {
             tools += ",submit_review";
         }
+        if threads::may(r) {
+            tools += ",threads";
+        }
         if crate::howto::may_write(r) {
             tools += ",save_project_notes";
         }
@@ -992,7 +1043,7 @@ impl Engine {
         if !services.is_empty() {
             tools += ",integration_tools,integration_call";
         }
-        let prompt = system_prompt(r, &cfg, &services, offers) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
+        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
         let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
         let claude = self.claude_model(r.model.as_deref());
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
@@ -1054,7 +1105,7 @@ impl Engine {
         })
     }
 
-    async fn work(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> End {
+    async fn work(self: &Arc<Self>, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> End {
         let r = match self.get_run(id) {
             Ok(r) => r,
             Err(e) => return End::Failed(e),
@@ -1114,7 +1165,7 @@ impl Engine {
                     unsent.join("\n\n")
                 } else {
                     // Nothing reached the agent before, so give it everything.
-                    r.messages.iter().filter(|m| m.role == "user").map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n")
+                    r.messages.iter().filter(|m| m.role == "user").map(threads::told).collect::<Vec<_>>().join("\n\n")
                 }
             })
             .unwrap_or_default()
@@ -1160,6 +1211,14 @@ impl Engine {
                                         None => Err("GitLab is not connected.".into()),
                                     };
                                     let answer = proposals::reply(answer).to_string();
+                                    let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer }));
+                                });
+                                calls.insert(key, task.abort_handle());
+                            }
+                            Flow::Thread(call, args) => {
+                                let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
+                                let task = tokio::spawn(async move {
+                                    let answer = threads::act(me, id, args).await.to_string();
                                     let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer }));
                                 });
                                 calls.insert(key, task.abort_handle());
@@ -1291,6 +1350,7 @@ impl Engine {
             "plan" => (if approved { "You approved the plan.".into() } else { "You asked for a different plan.".to_string() }, "plan"),
             "command" => (format!("{word}: {}", s(&gate.payload["command"])), "command"),
             "tool" => (format!("{word}: {} in {}", s(&gate.payload["tool"]), s(&gate.payload["server"])), "integration"),
+            "thread" => (format!("{word}: {} \"{}\" in {}", if gate.payload["op"] == "send" { "a message to" } else { "starting" }, s(&gate.payload["title"]), s(&gate.payload["project"])), "thread"),
             "path" => (format!("{word} editing {}", s(&gate.payload["path"])), "sensitive_path"),
             "steps" => (if approved { "You let it keep going.".into() } else { "You stopped it at the step limit.".to_string() }, "step_limit"),
             "question" => (format!("You answered: {}", response["answer"].as_str().unwrap_or("(skipped)")), "question"),
@@ -1350,6 +1410,8 @@ impl Engine {
             self.emit_message(id, &m);
         }
         match (self.get_run(id).map(|r| r.status), note) {
+            // It goes on when its threads are done.
+            (Ok(Status::Review | Status::Done), None) if threads::waits(self, id) => {}
             // Autopilot carries on from here and says how it went.
             (Ok(Status::Review | Status::Done), None) if r.autopilot && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
             (Ok(Status::Review), _) => self.notify(id, "Ready for your review"),
@@ -1560,6 +1622,13 @@ impl Engine {
         }
         drop(_g);
         self.emit("tota:run-deleted", json!({ "id": id }));
+        for other in self.list_runs().iter().filter(|o| o.report_to.iter().any(|to| to == id)) {
+            self.update(&other.id, |o| o.report_to.retain(|to| to != id));
+        }
+        for to in &r.report_to {
+            let why = format!("The thread \"{}\" was deleted, so its result won't come.", r.title);
+            if self.get_run(to).is_ok_and(|p| p.autopilot) { self.hand_back(to, &why) } else { self.say(to, "info", why) }
+        }
         Ok(())
     }
 
@@ -1761,6 +1830,8 @@ enum Flow {
     Reply(Value),
     /// A merge request the agent wants to read. Only the app has the token.
     ReadMr(String, Value),
+    /// It starts a thread or messages one.
+    Thread(String, Value),
     Integration(String, Value),
     End(End),
 }
@@ -1925,10 +1996,13 @@ impl Worker<'_> {
         let gate = match title.strip_prefix("tota:").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
             Some(p) if p["kind"] == "mcp" => return Flow::Integration(id, p),
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
+                    Some("thread_ask") => threads::check(e, self.id, &p["args"]),
+                    Some("thread_look") => threads::look(e, self.id, &p["args"]),
                     Some("howto") => proposals::reply(crate::howto::learn(e, self.id, &p["args"])),
                     _ => proposals::propose(e, self.id, &self.offers, &p["args"]),
                 };
@@ -1992,7 +2066,7 @@ fn settled(r: &Run, gate: &Gate) -> Option<Value> {
     // Allowed before, for the whole task. A command can be of several kinds, and all of them have to be.
     let before = p["kinds"].as_array().is_some_and(|k| !k.is_empty() && k.iter().all(|k| k.as_str().is_some_and(|k| r.allowed.iter().any(|a| a == k))));
     match gate.kind.as_str() {
-        "command" | "path" if r.no_ask && p["auto"] == true => yes(),
+        "command" | "path" | "thread" if r.no_ask && p["auto"] == true => yes(),
         "command" if alone && p["risky"] == true => {
             let why = p["reason"].as_str().unwrap_or("").to_lowercase();
             Some(json!({ "approved": false, "refused": format!("Not allowed while nobody is watching: {why}. Find another way, or leave it out and say so.") }))
@@ -2001,8 +2075,9 @@ fn settled(r: &Run, gate: &Gate) -> Option<Value> {
         _ if !alone => None,
         // Others wrote some of what this task goes by.
         "command" if p["outside"] == true => None,
+        "thread" if p["auto"] != true => None,
         // The edit stays in the copy, and Tota stops before publishing it.
-        "command" | "path" | "plan" => yes(),
+        "command" | "path" | "plan" | "thread" => yes(),
         "question" => Some(json!({})),
         _ => None,
     }
@@ -2122,6 +2197,12 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "integration_tools" => format!("{} {}", s("server"), s("query")),
         "integration_call" => format!("{}: {}\n{}", s("server"), s("tool"), s("arguments")),
         "submit_evidence" | "submit_review" => s("summary"),
+        "threads" => match args["op"].as_str().unwrap_or("") {
+            "start" => format!("{}{}\n{}", if s("title").is_empty() { "New thread".into() } else { s("title") }, if s("project").is_empty() { String::new() } else { format!(" in {}", s("project")) }, s("message")),
+            "send" => s("message"),
+            "read" => "Another thread".into(),
+            _ => "Projects and threads".into(),
+        },
         "propose" => {
             let what = match args["kind"].as_str().unwrap_or("") {
                 "slack_reply" => "Slack reply",

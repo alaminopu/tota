@@ -432,6 +432,9 @@ pub struct Message {
     pub role: String,
     pub text: String,
     pub at: u64,
+    /// The thread it came from, when the user did not write it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<ThreadRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -439,6 +442,15 @@ pub struct Message {
     /// Tools: `None` while running, then whether it succeeded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
+}
+
+/// Another task, as it was called when it said something.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThreadRef {
+    pub id: String,
+    pub title: String,
+    pub workspace: String,
 }
 
 /// Where a run came from, so results can be sent back there.
@@ -593,6 +605,15 @@ pub struct Run {
     /// Finds out how the project runs. Works alone in a copy that nothing is kept of. See `howto`.
     #[serde(default)]
     pub sets_up: bool,
+    /// The task it was started from. That one may be gone by now.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// The tasks that asked for this one's result and still wait for it.
+    #[serde(default)]
+    pub report_to: Vec<String>,
+    /// How often it started or messaged others since the user last wrote.
+    #[serde(default)]
+    pub relays: u32,
     /// The user put this task out of sight. It comes back when it goes on.
     #[serde(default)]
     pub archived: bool,

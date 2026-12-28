@@ -10,6 +10,7 @@ mod howto;
 mod jira;
 mod proposals;
 mod sentry;
+mod threads;
 #[cfg(target_os = "macos")]
 mod tryout;
 
@@ -204,6 +205,17 @@ fn script(messages: &[Value]) -> Value {
         "SLEEP" => vec![call("bash", json!({ "command": prompt.to_lowercase() })), say("Woke up.")],
         "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
         "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
+        "FAN" => vec![call("threads", json!({ "op": "start", "project": "other", "title": "Look there", "message": "PLAIN question" })), say("Waiting for the other one.")],
+        "FAN_SLOW" => vec![call("threads", json!({ "op": "start", "message": "PLAIN question" })), call("bash", json!({ "command": "sleep 20" })), say("Late.")],
+        "FAN_CODE" => vec![call("threads", json!({ "op": "start", "project": "other", "title": "Change there", "mode": "code", "message": "BUILD it" })), say("Started it.")],
+        "FAN_MANY" => (0..12).map(|_| call("threads", json!({ "op": "start", "message": "PLAIN question" }))).chain([say("Started many.")]).collect(),
+        "THREAD_LIST" => vec![call("threads", json!({ "op": "list" })), say("Listed.")],
+        "THREAD_SEND" => {
+            let id = prompt.split("THREAD_SEND ").nth(1).unwrap_or("").split_whitespace().next().unwrap_or("");
+            vec![call("threads", json!({ "op": "send", "thread": id, "message": "PLAIN hello" })), say("Sent.")]
+        }
+        "Message" => vec![say("Got the result.")],
+        "PLAIN" => vec![say("The answer is 42.")],
         "DELETE" => vec![call("bash", json!({ "command": "rm -rf nothing-here" })), say("Tried.")],
         "LOOK_OUT" => vec![call("look", json!({ "caption": "A page", "url": "https://example.invalid/?read=secret" })), say("Looked.")],
         "BASH_MORE" => vec![call("bash", json!({ "command": "echo one" })), call("bash", json!({ "command": "echo two" })), call("bash", json!({ "command": "sudo true" })), say("Ran them.")],
