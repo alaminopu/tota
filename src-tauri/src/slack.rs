@@ -105,22 +105,13 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
         let here = |c: &Channel| if c.why.is_empty() { chosen.contains(&c.id) } else { direct };
         look_at_threads(e, &ep, &mut seen, &me, since, roots, here).await;
         for (key, t) in seen.threads.iter().filter(|(_, t)| t.mine && here(&t.channel)) {
-            // The message that began it, or one sent to the channel too, is listed already. Once the user
+            // The message that began it, or one sent to the channel too, is in there already. Once the user
             // wrote in the thread, what matters is what came after.
-            let same = |m: &SlackMessage| (&m.channel_id, &m.thread) == (&key.0, &key.1);
-            if t.wrote {
-                all.retain(|m| !same(m));
+            let new = t.item.clone().filter(|m| recent(&m.latest));
+            if t.wrote || new.is_some() {
+                all.retain(|m| (&m.channel_id, &m.thread) != (&key.0, &key.1));
             }
-            let Some(new) = t.item.clone().filter(|m| recent(&m.latest)) else { continue };
-            // Named, but silent so far: one line, with the replies since.
-            match all.iter_mut().find(|m| same(m)) {
-                Some(m) if slack_time(&new.latest) > slack_time(&m.latest) => {
-                    m.text = if new.text.contains(&m.text) { new.text } else { format!("{}\n{}", m.text, new.text) };
-                    (m.latest, m.user) = (new.latest, new.user);
-                }
-                Some(_) => {}
-                None => all.push(new),
-            }
+            all.extend(new);
         }
     }
     all.sort_by(|a, b| slack_time(&b.latest).cmp(&slack_time(&a.latest)).then_with(|| b.ts.cmp(&a.ts)));
@@ -279,9 +270,13 @@ async fn look_at_threads(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, s
         let root = messages.iter().find(|m| m["ts"] == ts.as_str());
         let wrote = messages.iter().any(|m| m["user"] == me) || root.is_some_and(|r| has(r, me));
         let mine = wrote || root.is_some_and(|r| r["subscribed"] == true);
-        // The first message is no answer to anyone. Named in it, the user sees it as a mention.
+        // The first message is no answer to anyone.
         let replies: Vec<Value> = messages.iter().filter(|m| m["ts"] != ts.as_str()).cloned().collect();
-        let open = unanswered(&replies, me);
+        let mut open = unanswered(&replies, me);
+        // Named at the start, and silent so far: that is what the replies are about.
+        if let Some(r) = root.filter(|r| !wrote && !open.is_empty() && human(r) && mentions(r["text"].as_str().unwrap_or(""), me)) {
+            open.insert(0, r);
+        }
         let latest = replies.last().map_or(latest, |m| text(&m["ts"]));
         let item = if !mine || open.is_empty() {
             None
