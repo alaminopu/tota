@@ -41,6 +41,7 @@ const GATES: Record<string, string> = {
   path: 'Wants to edit a sensitive file',
   steps: 'Reached its step limit',
   tool: 'Wants to use a tool',
+  pr: 'Pull request to approve',
 };
 
 export function statusText(r: Run): string {

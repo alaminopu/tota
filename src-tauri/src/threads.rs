@@ -307,7 +307,8 @@ pub fn guidance(e: &Engine, r: &Run) -> String {
     }
     let mut p = String::from("With the threads tool you can see the user's other projects and tasks, start a thread in any project, and message one. Use it when the user asks for it, or when the task needs a change or an answer from another project. Otherwise do the work here.\n");
     if let Some(up) = parent(e, r) {
-        p += &format!("This is a sub-thread of \"{}\" ({}) in the project {}. Your last message goes back there by itself, so make it a complete answer.\n", up.title, up.id, base_name(Path::new(&up.workspace)));
+        let then = if r.report_to.contains(&up.id) { "Your last message goes back there by itself, so make it a complete answer." } else { "The user started it from there. If you need to know what was said, read it with the threads tool." };
+        p += &format!("This is a sub-thread of \"{}\" ({}) in the project {}. {then}\n", up.title, up.id, base_name(Path::new(&up.workspace)));
     }
     p
 }

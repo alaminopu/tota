@@ -3,7 +3,7 @@ import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
   GitPullRequestDraft, Image, Lightbulb, MessageSquareWarning, MessagesSquare, Plug, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
-import type { Changes, Message, Run } from '../lib/types';
+import type { Changes, Message, PrTarget, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
@@ -18,7 +18,7 @@ import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
 import Logo from './Logo';
-import { Act, Bit, Bits, Lines, TOOL_ICONS, type Tone } from './marks';
+import { Act, Bit, Bits, Going, Lines, TOOL_ICONS, type Tone } from './marks';
 import ProposalCard from './ProposalCard';
 import { PrChanges, postReview, usePr } from './PullRequest';
 import ReportView from './Report';
@@ -53,6 +53,8 @@ export default function RunView({
   const prUrl = !canEdit(run) && isPr(run.source?.url) ? run.source!.url : null;
   const pr = usePr(prUrl, run.workspace);
   const [focus, setFocus] = useState<Focus | null>(null);
+  // The pull request form, which the button in the header opens too.
+  const [prForm, setPrForm] = useState(false);
   const goTo = (path: string, line?: number | null) => {
     setTab('changes');
     setFocus({ path, line, n: Date.now() });
@@ -62,6 +64,7 @@ export default function RunView({
   const before = useRef(run.status);
   useEffect(() => {
     if (before.current !== run.status) {
+      setPrForm(false);
       if (run.status === 'review') setTab('changes');
       else if (isActive(run.status)) setTab((t) => (t === 'report' ? 'chat' : t));
       else if (run.report && isActive(before.current)) setTab('report');
@@ -136,6 +139,12 @@ export default function RunView({
             Stop
           </button>
         )}
+        {run.status === 'review' && tab !== 'changes' && (
+          <button className="btn primary" onClick={() => { setPrForm(true); setTab('changes'); }}>
+            <GitPullRequest size={14} />
+            {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
+          </button>
+        )}
         <Menu items={menu} />
       </header>
 
@@ -173,7 +182,7 @@ export default function RunView({
       ) : tab === 'changes' && prUrl ? (
         <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
       ) : tab === 'changes' && canEdit(run) ? (
-        <ChangesTab run={run} tota={tota} messages={messages ?? []} />
+        <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (
         <>
           {messages === null ? null : <Transcript run={run} messages={messages} onSettings={onSettings} />}
@@ -190,8 +199,8 @@ export default function RunView({
                 <Bit icon={FileDiff} tone="blue" name="Changed files">{plural(run.filesChanged, 'changed file')}</Bit>
                 <Lines add={run.additions} del={run.deletions} />
               </Bits>
-              <button className="btn primary" onClick={() => setTab('changes')}>
-                <SearchCheck size={14} />
+              <button className="btn" onClick={() => setTab('changes')}>
+                <SearchCheck size={14} className="ink-sage" />
                 Review changes
               </button>
             </div>
@@ -340,12 +349,12 @@ const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSet
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', save_project_notes: 'Saved project notes',
+  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', save_project_notes: 'Saved project notes', open_pull_request: 'Opened pull request',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', save_project_notes: 'Saving project notes',
+  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', save_project_notes: 'Saving project notes', open_pull_request: 'Opening pull request',
 };
 
 function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
@@ -414,11 +423,11 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
 
 const CHECK = /\b(test|tests|jest|vitest|pytest|rspec|lint|eslint|tsc|typecheck|clippy|build|check|mypy|ruff)\b/i;
 
-function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: Message[] }) {
+function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: Tota; messages: Message[]; form: boolean; setForm: (on: boolean) => void }) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [form, setForm] = useState(false);
+  const [target, setTarget] = useState<PrTarget | null | undefined>();
   const [file, setFile] = useState<OpenFile | null>(null);
   const [outgoing, setOutgoing] = useState<Changes | null>(null);
   // The task began from the user's uncommitted edits, which a pull request would include.
@@ -446,6 +455,21 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
     return ok;
   };
 
+  // Where it goes and what else it brings along is known before anything can be sent.
+  const prepare = useCallback(async () => {
+    setTarget(undefined);
+    const ok = await tota.attempt(async () => {
+      const [to, all] = await Promise.all([api.prTarget(run.id), mixed ? api.changes(run.id, true) : null]);
+      setOutgoing(all);
+      setTarget(to);
+    });
+    if (!ok) setForm(false);
+  }, [run.id, mixed]);
+  useEffect(() => {
+    if (form) void prepare();
+  }, [form, prepare]);
+  const ready = form && target !== undefined && !!changes;
+
   if (error) return <Empty title="Could not read the changes">{error}</Empty>;
   if (!changes) return null;
   if (changes.files.length === 0) {
@@ -462,15 +486,6 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
   const settled = applied || published;
   const shown = form && outgoing ? outgoing : changes;
   const read = (path: string) => api.runFile(run.id, shown.tree, path);
-  const openForm = async () => {
-    if (mixed) {
-      setBusy('load');
-      const ok = await tota.attempt(async () => setOutgoing(await api.changes(run.id, true)));
-      setBusy(null);
-      if (!ok) return;
-    }
-    setForm(true);
-  };
 
   return (
     <div className="changes">
@@ -543,20 +558,21 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
 
       {!active && (
         <div className="decide">
-          {form ? (
+          {ready ? (
             <PrForm
+              target={target}
               run={run}
               tota={tota}
               busy={busy === 'pr'}
               onCancel={() => setForm(false)}
               onSubmit={async (f) => {
                 const ok = await act('pr', async () => {
-                  const { warning } = await api.publish({ ...f, runId: run.id, tree: shown.tree });
+                  const { warning } = await api.publish({ ...f, runId: run.id, tree: shown.tree, commits: target?.commits.length ?? 0 });
                   tota.say(warning ?? (run.pr ? 'Pull request updated' : 'Pull request opened'), !!warning);
                 });
                 if (ok) setForm(false);
                 // Keep what was typed, but show what would be sent now.
-                else if (mixed) await openForm();
+                else await prepare();
               }}
             />
           ) : (
@@ -572,9 +588,9 @@ function ChangesTab({ run, tota, messages }: { run: Run; tota: Tota; messages: M
                   <FileDown size={14} className="ink-sage" />
                   {busy === 'apply' ? 'Applying…' : 'Apply to my files'}
                 </button>
-                <button className="btn primary" disabled={!!busy || published} onClick={() => void openForm()}>
+                <button className="btn primary" disabled={!!busy || published || form} onClick={() => setForm(true)}>
                   <GitPullRequest size={14} />
-                  {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
+                  {form ? 'Checking…' : run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
                 </button>
               </span>
             </>
@@ -606,12 +622,14 @@ function List({ icon, tone, title, items }: { icon: LucideIcon; tone?: Tone; tit
 }
 
 function PrForm({
+  target,
   run,
   tota,
   busy,
   onCancel,
   onSubmit,
 }: {
+  target: PrTarget | null | undefined;
   run: Run;
   tota: Tota;
   busy: boolean;
@@ -655,6 +673,7 @@ function PrForm({
       {!update && (
         <textarea className="field" aria-label="Description" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
       )}
+      {target && <Going to={target} from={run.baseBranch} />}
       <div className="pr-form-foot">
         {!update && (
           <label className="check">

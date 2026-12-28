@@ -445,3 +445,8 @@ export interface StartRequest {
   includeUncommitted?: boolean;
   source?: Source;
 }
+
+export interface PrTarget {
+  base: string;
+  commits: string[];
+}

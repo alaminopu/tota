@@ -453,12 +453,38 @@ pub async fn follow(repo: &Path, worktree: &Path, commit: &str, branch: &str) {
     }
 }
 
-/// `git push` reports its destination; a PR needs that base to exist remotely.
-pub async fn remote_has_branch(repo: &Path, branch: &str) -> bool {
-    !branch.is_empty()
-        && git(repo, &["ls-remote", "--exit-code", "--heads", "origin", branch])
-            .await
-            .is_ok()
+/// Where a new pull request goes, and what else would be in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub base: String,
+    /// The user's own commits that are not on `base` yet, newest first.
+    pub commits: Vec<String>,
+}
+
+/// `branch` if the remote has it, otherwise the remote's main branch. `from` is the commit the change builds on.
+pub async fn target(repo: &Path, branch: &str, from: &str) -> Result<Target, String> {
+    if git(repo, &["remote", "get-url", "origin"]).await.is_err() {
+        return Err("This project has no remote called `origin`, so there is nowhere to open a pull request. Add one first, or use Apply.".into());
+    }
+    let named = format!("refs/heads/{branch}");
+    let out = git(repo, &["ls-remote", "--symref", "origin", "HEAD", &named]).await?;
+    let sha = |name: &str| out.lines().find_map(|l| l.split_once('\t').filter(|(sha, n)| *n == name && !sha.starts_with("ref:")).map(|(sha, _)| sha.to_string()));
+    let main = || out.lines().find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD")).map(String::from);
+    let (base, tip) = match sha(&named).filter(|_| !branch.is_empty()) {
+        Some(tip) => (branch.to_string(), tip),
+        None => main().zip(sha("HEAD")).ok_or("The project's remote has no main branch yet, so a pull request has no target. Push one first.")?,
+    };
+    if git(repo, &["cat-file", "-e", &format!("{tip}^{{commit}}")]).await.is_err() {
+        // Only the commits. The user's own branches and what they last fetched stay as they are.
+        run_env("git", &["fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", &format!("refs/heads/{base}")], repo, &[], 180).await?;
+    }
+    let log = git(repo, &["log", "--format=%s", from, &format!("^{tip}")]).await?;
+    Ok(Target { base, commits: log.lines().map(String::from).collect() })
+}
+
+pub async fn tree_of(repo: &Path, commit: &str) -> Result<String, String> {
+    git(repo, &["rev-parse", &format!("{commit}^{{tree}}")]).await
 }
 
 #[cfg(test)]

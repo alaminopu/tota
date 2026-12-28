@@ -37,7 +37,10 @@ export const api = {
     body: string;
     draft: boolean;
     reportBack: boolean;
+    commits: number;
   }) => invoke<{ pr: T.PullRequest; warning?: string | null }>('publish_run', { req }),
+  /** Where a new pull request goes, and which earlier commits of yours go with it. Null when there is one to update. */
+  prTarget: (id: string) => invoke<T.PrTarget | null>('pr_target', { id }),
   postReview: (id: string, body: string) => invoke<void>('post_review', { id, body }),
   discard: (id: string) => invoke<void>('discard_run', { id }),
   markSeen: (ids: string[]) => invoke<void>('mark_seen', { ids }),
