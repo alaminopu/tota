@@ -1,6 +1,6 @@
 [package]
 name = "tota"
-version = "0.3.0-beta.1"
+version = "0.3.0-beta.2"
 license = "MIT"
 description = "Tota — Calm autonomous engineering desktop app backed by pi"
 edition = "2024"
