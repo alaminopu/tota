@@ -801,13 +801,11 @@ async fn autopilot_carries_a_task_to_merge() {
     t.engine.stop(&id);
     t.done(&id).await;
 
-    // Once you let it go on you are there, so it asks you again, also when it was told not to.
+    // Let go on, it goes on as before: what the user chose stays, so it does not start asking.
     let id = t.start_with("LOOP_ASK", "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
     t.gate(&id, "steps", json!({ "approved": true })).await;
-    let r = t.engine.get_run(&id).unwrap();
-    assert!(r.autopilot && r.no_ask, "what the user chose stays");
-    t.gate(&id, "question", json!({ "answer": "Yes" })).await;
-    t.done(&id).await;
+    let r = t.done(&id).await;
+    assert!(r.autopilot && r.no_ask && !r.auto_held, "{r:#?}");
 }
 
 /// Without the OS sandbox (as on Linux and Windows) a task switched to editing
