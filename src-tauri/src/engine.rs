@@ -125,6 +125,7 @@ pub struct Engine {
     /// Conversations that were answered from here since.
     pub(crate) slack_answered: Mutex<std::collections::HashSet<String>>,
     pub(crate) slack_seen: tokio::sync::Mutex<crate::slack::Seen>,
+    pub(crate) terms: crate::term::Terms,
     pub(crate) desk: crate::desk::State,
     pub calendar: crate::day::Calendar,
     pub(crate) howto: crate::howto::Notes,
@@ -201,6 +202,7 @@ impl Engine {
             slack_names: Default::default(),
             slack_answered: Default::default(),
             slack_seen: Default::default(),
+            terms: Default::default(),
             desk: crate::desk::State::load(&paths),
             calendar: Default::default(),
             howto: crate::howto::Notes::load(&paths.howto()),
@@ -809,6 +811,7 @@ impl Engine {
         for pid in self.pids.lock().unwrap().values() {
             kill_tree(*pid);
         }
+        self.close_terms();
     }
 
     // ---- the worker ----------------------------------------------------------
@@ -1926,6 +1929,7 @@ impl Engine {
     }
 
     async fn remove_files(&self, r: &Run) -> Result<(), String> {
+        self.term_close(&r.id).await;
         if let Some(wt) = &r.worktree {
             let wt = Path::new(wt);
             let ours = real_path(&self.paths.worktrees()).is_ok_and(|w| wt.starts_with(w));

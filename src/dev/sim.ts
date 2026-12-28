@@ -99,6 +99,8 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
   };
 
   const pictures: string[] = [];
+  const PROMPT = '\x1b[32m➜\x1b[0m  \x1b[36mstorefront\x1b[0m ';
+  const terms: Record<string, { key: number; text: string; n: number; line: string }> = {};
   const keep = (all: string[] = []) => all.map((p) => String(pictures.push(p) - 1));
 
   const start = (req: StartRequest, play?: (r: Run) => Promise<void>) => {
@@ -219,6 +221,30 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       show(r, { autopilot, noAsk });
       const gate = r.gates[0];
       if (noAsk && gate?.payload.auto) commands.answer_gate({ id, gate: gate.id, response: { approved: true } });
+    },
+    open_term: ({ id }) => {
+      const t = (terms[id] ??= { key: 1, text: PROMPT, n: 0, line: '' });
+      return { key: t.key, text: t.text, n: t.n, ended: false, copy: !!find(id).worktree };
+    },
+    resize_term: () => undefined,
+    write_term: ({ id, text }) => {
+      const t = terms[id];
+      let out = '';
+      for (const c of text) {
+        if (c === '\r') {
+          const said = !t.line.trim() ? '' : t.line.trim() === 'git status' ? 'On branch \x1b[36mtota/cart-discounts\x1b[0m\r\nChanges not staged for commit:\r\n  \x1b[31mmodified:   src/cart/total.ts\x1b[0m\r\n' : 'This demo has no real shell behind it.\r\n';
+          out += `\r\n${said}${PROMPT}`;
+          t.line = '';
+        } else if (c === '\x7f') {
+          if (t.line) out += '\b \b';
+          t.line = t.line.slice(0, -1);
+        } else if (c >= ' ') {
+          t.line += c;
+          out += c;
+        }
+      }
+      t.text += out;
+      void emit('tota:term', { id, key: t.key, n: ++t.n, text: out, ended: false });
     },
     get_picture: ({ name }) => pictures[+name],
     send_message: ({ id, text, edits, pictures }) => {

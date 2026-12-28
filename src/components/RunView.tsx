@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
   GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
@@ -34,7 +34,10 @@ import { FamilyTree, ThreadCard, threadOf } from './Family';
 import { awaited, family } from '../lib/tasks';
 import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
-type Tab = 'report' | 'page' | 'chat' | 'changes';
+// It is large, and most visits don't need it.
+const TaskTerminal = lazy(() => import('./Terminal'));
+
+type Tab = 'report' | 'page' | 'chat' | 'changes' | 'term';
 
 export default function RunView({
   run,
@@ -74,7 +77,7 @@ export default function RunView({
   const newest = messages && (pages[pages.length - 1]?.id ?? null);
   useEffect(() => {
     if (newest === null && !messages) return;
-    if (newest && newest !== known.current && run.status !== 'review' && !run.report) {
+    if (newest && newest !== known.current && tab !== 'term' && run.status !== 'review' && !run.report) {
       setPage(newest);
       setTab('page');
     }
@@ -84,6 +87,7 @@ export default function RunView({
   const related = family(tota.runs, run.id).length > 1;
   const waits = active ? 0 : awaited(tota.runs, run.id).length;
   const hasTree = canEdit(run) && !!run.worktree;
+  const hasFolder = run.outcome !== 'discarded';
   // A task that only reads a pull request shows that one's changes.
   const prUrl = !canEdit(run) && isPr(run.source?.url) ? run.source!.url : null;
   const pr = usePr(prUrl, run.workspace);
@@ -97,9 +101,13 @@ export default function RunView({
 
   // Show the result when a run you are watching finishes.
   const before = useRef(run.status);
+  // Someone who types in the terminal is not taken away from it.
+  const tabNow = useRef(tab);
+  tabNow.current = tab;
   useEffect(() => {
     if (before.current !== run.status) {
       setPrForm(false);
+      if (tabNow.current === 'term') return void (before.current = run.status);
       if (run.status === 'review') setTab('changes');
       else if (isActive(run.status)) setTab((t) => (t === 'report' ? 'chat' : t));
       else if (run.report && isActive(before.current)) setTab('report');
@@ -114,7 +122,7 @@ export default function RunView({
 
   const menu: MenuItem[] = [
     { label: 'Open in editor', icon: <Code2 size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'editor')) },
-    { label: 'Open in terminal', icon: <Terminal size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'terminal')) },
+    { label: 'Open in your terminal app', icon: <Terminal size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'terminal')) },
     { label: 'Show folder', icon: <Folder size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'folder')) },
   ];
   if (!active) {
@@ -185,7 +193,7 @@ export default function RunView({
         <Menu items={menu} />
       </header>
 
-      {(canEdit(run) || report || prUrl || pages.length > 0) && (
+      {(hasFolder || report || prUrl || pages.length > 0) && (
       <div className="tabs" role="tablist" ref={tabs}>
           {report && (
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
@@ -212,6 +220,12 @@ export default function RunView({
               {(prUrl ? (pr.pr?.files.length ?? 0) : run.filesChanged) > 0 && <span className="count">{prUrl ? pr.pr!.files.length : run.filesChanged}</span>}
             </button>
           )}
+          {hasFolder && (
+            <button role="tab" aria-selected={tab === 'term'} onClick={() => setTab('term')}>
+              <Terminal size={14} className="ink-amber" />
+              Terminal
+            </button>
+          )}
       </div>
       )}
 
@@ -227,6 +241,10 @@ export default function RunView({
         </>
       ) : tab === 'page' && pages.length > 0 ? (
         <Pages run={run.id} pages={pages} chosen={page} onChoose={setPage} onFix={active ? undefined : async (text) => (await tota.attempt(() => api.send(run.id, text))) && setTab('chat')} />
+      ) : tab === 'term' && hasFolder ? (
+        <Suspense fallback={null}>
+          <TaskTerminal run={run} tota={tota} />
+        </Suspense>
       ) : tab === 'changes' && prUrl ? (
         <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
       ) : tab === 'changes' && canEdit(run) ? (

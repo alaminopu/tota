@@ -13,6 +13,7 @@ mod pages;
 mod proposals;
 mod sentry;
 mod slack;
+mod term;
 mod threads;
 #[cfg(target_os = "macos")]
 mod tryout;
