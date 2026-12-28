@@ -128,6 +128,12 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     put(&format!("C1/{f}"), vec![m("U9", 1004, "<@UME> UME, a look?"), m("U8", 9, "me too")]);
     let of = |all: &[(String, String, String, tota_lib::integrations::SlackMessage)]| all.iter().filter(|x| x.3.thread == f).map(|x| (x.0.clone(), x.2.contains("a look?"))).collect::<Vec<_>>();
     assert_eq!(of(&read().await.0), [("mention".to_string(), true)]);
+    // Who follows it without a word sees the replies too, on the same line.
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap()[0]["subscribed"] = json!(true);
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U8", 9, "any news?"));
+    let (all, _) = read().await;
+    let line = all.iter().find(|x| x.3.thread == f).unwrap();
+    assert!(of(&all).len() == 1 && line.0 == "mention" && line.2.contains("a look?") && line.2.contains("any news?") && line.3.latest == at(9), "{line:?}");
     TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("UME", 8, "looking"));
     assert!(of(&read().await.0).is_empty());
     TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U9", 7, "thanks"));
