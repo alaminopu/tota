@@ -10,6 +10,17 @@ bun run test          # unit and end-to-end tests; needs pi, uses a scripted loc
 bun run tauri:build   # installable bundle
 ```
 
+## Install from source
+
+On a Mac, with [just](https://just.systems) (`brew install just`):
+
+```bash
+just install        # the latest main from GitHub; your branch and files are left alone
+just install here   # this folder as it is, with changes you have not committed
+```
+
+This closes Tota and any development version, replaces the app in Applications and removes the leftover build, so only one Tota shows up. Settings and tasks stay. It stops if tasks are running or waiting for you; `--force` goes ahead anyway. Without just, run `scripts/install.sh`.
+
 ## Tests against real services
 
 Three tests use real services and only run when asked, from `src-tauri`:

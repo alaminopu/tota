@@ -116,7 +116,8 @@ async fn a_loud_terminal_waits_and_a_read_only_task_is_in_the_project() {
     let e = &t.engine;
     let a = e.term_open(&id, 80, 24, false).unwrap();
     assert!(!a.copy, "there is no copy to be in");
-    let loud = if cfg!(windows) { "1..60000 | % { \"line $_ of many\" }; echo over$(40+2)\r" } else { "i=0; while [ $i -lt 60000 ]; do echo \"line $i of many\"; i=$((i+1)); done; echo over$((40+2))\r" };
+    // PowerShell is slow at this, so there it says less, in longer lines.
+    let loud = if cfg!(windows) { "$long = 'x' * 50; 1..12000 | % { \"line $_ of many $long\" }; echo over$(40+2)\r" } else { "i=0; while [ $i -lt 60000 ]; do echo \"line $i of many\"; i=$((i+1)); done; echo over$((40+2))\r" };
     e.term_write(&id, a.key, loud).unwrap();
     until("all of it", || e.term_open(&id, 80, 24, false).unwrap().text.contains("over42")).await;
     let kept = e.term_open(&id, 80, 24, false).unwrap();
