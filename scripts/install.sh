@@ -57,12 +57,14 @@ started() {
 
 # Where a running app keeps its tasks: ~/.tota, unless it was started with another folder.
 home_of() {
-  local all own
+  local all own cwd
   all=$(ps -Eww -o command= -p "$1" || true)
   case $all in *' TOTA_HOME='*) own=${all##* TOTA_HOME=} ;; *) echo "$HOME/.tota"; return ;; esac
   own=${own%%$'\n'*}
   # The other variables follow, with nothing but a space between them, and a folder can have spaces in its name.
   # Tota makes its folder when it starts, so it is the longest one that exists.
+  # A relative one is relative to where the app was started.
+  case $own in /*) ;; *) cwd=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'); own="$cwd/$own" ;; esac
   while [ ! -d "$own" ]; do
     case $own in *' '*) own=${own% *} ;; *) fail "Can't tell where the running Tota keeps its tasks. Close it first, or add --force." ;; esac
   done
