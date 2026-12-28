@@ -9,6 +9,7 @@ mod gitlab;
 mod howto;
 mod jira;
 mod own;
+mod pages;
 mod proposals;
 mod sentry;
 mod slack;

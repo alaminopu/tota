@@ -18,6 +18,7 @@ export function findFile(files: FileChange[], path: string): FileChange | undefi
 }
 
 /** The newest review of a pull request. Tasks are listed newest first. */
+export const explainedBy = (runs: Run[], url: string) => runs.find((r) => r.mode === 'ask' && r.source?.url === url && r.title.startsWith('Explain '));
 export const reviewOf = (runs: Run[], url: string) => runs.find((r) => r.mode === 'review' && r.source?.url === url);
 
 /** A file on GitHub or GitLab at the commit being read. */

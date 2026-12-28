@@ -1023,13 +1023,21 @@ impl Engine {
 
     /// A picture the agent took of the running app, as a data address.
     pub fn shot(&self, id: &str, msg: &str) -> Result<String, String> {
-        let r = self.get_run(id)?;
-        if !r.messages.iter().any(|m| m.id == msg && m.tool.as_deref() == Some("look")) {
-            return Err("There is no such picture.".into());
-        }
-        let name: String = msg.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(120).collect();
-        let text = std::fs::read_to_string(self.paths.shots(&r.id).join(format!("{name}.txt"))).map_err(|_| "This picture is no longer there.")?;
+        let text = self.kept(id, msg, "look", "txt").ok_or("This picture is no longer there.")?;
         if text.starts_with("data:image/png;base64,") { Ok(text) } else { Err("This is not a picture.".into()) }
+    }
+
+    /// A page the agent made with `show_page`.
+    pub fn page(&self, id: &str, msg: &str) -> Result<String, String> {
+        self.kept(id, msg, crate::pages::TOOL, "html").ok_or("This page is no longer there.".into())
+    }
+
+    /// What the extension kept for one call of a tool.
+    fn kept(&self, id: &str, msg: &str, tool: &str, ending: &str) -> Option<String> {
+        let r = self.get_run(id).ok()?;
+        r.messages.iter().find(|m| m.id == msg && m.tool.as_deref() == Some(tool))?;
+        let name: String = msg.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(120).collect();
+        std::fs::read_to_string(self.paths.shots(&r.id).join(format!("{name}.{ending}"))).ok()
     }
 
     fn finish_tool(&self, id: &str, msg_id: &str, ok: bool, output: String) {
@@ -1100,6 +1108,7 @@ impl Engine {
                 "gitlab": gitlab.is_some(),
                 "review": r.mode == "review",
                 "shots": self.paths.shots(&r.id),
+                "pages": crate::pages::may(r),
                 "notes": crate::howto::may_write(r),
                 "threads": threads::may(r),
                 "own": own::may(self, r),
@@ -1125,6 +1134,9 @@ impl Engine {
         if r.mode == "review" {
             tools += ",submit_review";
         }
+        if crate::pages::may(r) {
+            tools += &format!(",{}", crate::pages::TOOL);
+        }
         if threads::may(r) {
             tools += ",threads";
         }
@@ -1140,7 +1152,7 @@ impl Engine {
         if !services.is_empty() {
             tools += ",integration_tools,integration_call";
         }
-        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
+        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
         let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
         let claude = self.claude_model(r.model.as_deref());
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
@@ -2444,6 +2456,7 @@ fn describe_args(tool: &str, args: &Value) -> String {
             Some(op) => op.into(),
         },
         "look" => s("caption"),
+        "show_page" => s("title").split_whitespace().collect::<Vec<_>>().join(" "),
         "save_project_notes" => ["setup", "check", "run", "url", "notes"].map(s).into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"),
         "grep" | "find" => format!("{} {}", s("pattern"), s("path")),
         "git_read" => format!("{} {} {}", s("op"), s("ref"), s("path")),
