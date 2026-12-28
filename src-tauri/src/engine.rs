@@ -692,11 +692,13 @@ impl Engine {
 
     async fn drive(self: Arc<Self>, id: String, mut rx: mpsc::UnboundedReceiver<Cmd>) {
         let finished = loop {
+            // A pull request that is being opened is not cut off halfway: it may exist already.
+            let mut opening = None;
             let end = match self.wait_for_slot(&id, &mut rx).await {
                 Some(end) => end,
                 None => match self.prepare(&id, &mut rx).await {
                     Ok(Some(end)) => end,
-                    Ok(None) => self.work(&id, &mut rx).await,
+                    Ok(None) => self.work(&id, &mut rx, &mut opening).await,
                     Err(e) => End::Failed(e),
                 },
             };
@@ -705,6 +707,10 @@ impl Engine {
             }
             let mut finished = matches!(end, End::Finished);
             self.finish(&id, end).await;
+            // It shows as stopped by now, but nothing else may touch it before that is over.
+            if let Some(opening) = opening {
+                let _ = opening.await;
+            }
 
             // Hand over in one step: either a message arrived while finishing
             // and we carry on, or the run is free for others.
@@ -1129,7 +1135,7 @@ impl Engine {
         })
     }
 
-    async fn work(self: &Arc<Self>, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> End {
+    async fn work(self: &Arc<Self>, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>, opening: &mut Option<tokio::task::JoinHandle<()>>) -> End {
         let r = match self.get_run(id) {
             Ok(r) => r,
             Err(e) => return End::Failed(e),
@@ -1204,8 +1210,6 @@ impl Engine {
         // Integration calls run beside the task, so a slow one can still be stopped.
         let (bridge, mut bridged) = mpsc::unbounded_channel::<Value>();
         let mut calls: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
-        // A pull request that is being opened is not cut off halfway: it may exist already.
-        let mut opening: Option<tokio::task::JoinHandle<()>> = None;
         let far = || Instant::now() + Duration::from_secs(86_400);
         let end = loop {
             let settle_at = w.settle.unwrap_or_else(far);
@@ -1254,8 +1258,11 @@ impl Engine {
                                 let agreed = args.is_null().then(|| {
                                     let (me, id) = (me.clone(), id.clone());
                                     let (tx, rx) = tokio::sync::oneshot::channel();
-                                    opening = Some(tokio::spawn(async move {
-                                        let _ = tx.send(me.open_agreed(&id).await);
+                                    *opening = Some(tokio::spawn(async move {
+                                        // With nobody left to tell, the user should still know.
+                                        if let Err(Err(why)) = tx.send(me.open_agreed(&id).await) {
+                                            me.say(&id, "error", format!("The pull request was not opened: {why}"));
+                                        }
                                     }));
                                     rx
                                 });
@@ -1351,9 +1358,6 @@ impl Engine {
             }
         };
         calls.values().for_each(|c| c.abort());
-        if let Some(opening) = opening {
-            let _ = opening.await;
-        }
         // Closing stdin lets pi clean up the shells it started before we insist.
         drop(stdin);
         if tokio::time::timeout(Duration::from_millis(1500), child.wait()).await.is_err() {
