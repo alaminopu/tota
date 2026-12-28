@@ -74,6 +74,12 @@ export function SlackSource({ tota }: { tota: Tota }) {
   const { slack: saved, slackAs } = tota.secrets;
   const personal = slackAs === 'user';
   const tools = tota.integrations.find((s) => s.preset === 'slack');
+  const desk = tota.config!.desk;
+  const show = async (change: Partial<typeof desk>) => {
+    if (!(await tota.updateConfig((c) => ({ desk: { ...c.desk, ...change } })))) return;
+    void tota.refreshInbox().catch(() => {});
+    void api.refreshDesk().catch(() => {});
+  };
   const save = async (value: string) => {
     setBusy(true);
     const ok = await tota.attempt(async () => {
@@ -129,7 +135,27 @@ export function SlackSource({ tota }: { tota: Tota }) {
           )}
         </Setting>
         {(!personal || !tota.config!.desk.slackUser) && <SlackIdentity tota={tota} />}
-        <Setting title="Where to look for mentions" help={`Channels, separated with commas. Leave empty for public channels ${personal ? 'you are in' : 'the bot has joined'}.`}>
+        <Setting
+          title="Direct messages"
+          help={!personal ? 'Connect as yourself to see them. A bot only sees its own.' : 'Those you have not answered yet. They never start a task by themselves.'}
+        >
+          {personal && <Toggle on={desk.slackDirect ?? true} label="Direct messages" onChange={(slackDirect) => void show({ slackDirect })} />}
+        </Setting>
+        {personal && !!tota.inbox?.slack.note && (
+          <Setting title="Slack doesn’t let Tota read them yet" help={!/permission/.test(tota.inbox.slack.note) ? tota.inbox.slack.note : <>On Slack, open your Tota app, then <b>OAuth &amp; Permissions</b>. Under <b>User Token Scopes</b> add <code>im:read</code>, <code>im:history</code>, <code>mpim:read</code> and <code>mpim:history</code>, and click <b>Reinstall</b>. If Slack shows a new token, paste it with Change token.</>}>
+            <button className="btn" onClick={() => openLink('https://api.slack.com/apps')}>
+              Open Slack apps
+              <ExternalLink size={13} />
+            </button>
+            <button className="btn" disabled={tota.inboxLoading} onClick={() => void tota.refreshInbox().catch(() => {})}>
+              Check again
+            </button>
+          </Setting>
+        )}
+        <Setting title="Threads you wrote in" help="New replies from others since your last one">
+          <Toggle on={desk.slackThreads ?? true} label="Threads you wrote in" onChange={(slackThreads) => void show({ slackThreads })} />
+        </Setting>
+        <Setting title="Channels to look in" help={`Channels, separated with commas. Leave empty for public channels ${personal ? 'you are in' : 'the bot has joined'}.`}>
           <SavedInput
             aria-label="Channels"
             placeholder="#engineering, #incidents"
@@ -152,7 +178,7 @@ export function SlackSource({ tota }: { tota: Tota }) {
           Create the Slack app
           <ExternalLink size={13} />
         </button>
-        <p>This fills Today and your inbox, and gives tasks Slack’s own tools over MCP. It covers the channels you are in, not your direct messages.</p>
+        <p>This fills Today and your inbox, and gives tasks Slack’s own tools over MCP. It covers the channels you are in and your direct messages.</p>
       </div>
       <form
         className="connect-form"

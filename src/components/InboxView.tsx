@@ -1,13 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { AtSign,
-  ArrowRight, Check, CheckCheck, CircleDashed, CircleDot, CircleX, ClipboardList, Clock, ExternalLink, GitBranch, GitPullRequestDraft, Hash, Inbox, Layers, MessageSquareReply, RefreshCw, Rocket, RotateCw, SearchCheck, Send, Tag, Telescope, Undo2, User, Wrench, type LucideIcon,
+  ArrowRight, Check, CheckCheck, CircleDashed, CircleDot, CircleX, ClipboardList, Clock, ExternalLink, GitBranch, GitPullRequestDraft, Hash, Inbox, Layers, MessageSquareReply, MessagesSquare, RefreshCw, Rocket, RotateCw, SearchCheck, Send, Tag, Telescope, Undo2, User, Wrench, type LucideIcon,
 } from 'lucide-react';
 import type { Inbox as Feeds, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { linkOf } from '../lib/connect';
 import { agoShort, fullTime, listed, plural } from '../lib/format';
-import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Detail, type Item, otherHost } from '../lib/inbox';
+import { dismissItems, findTask, inboxOf, isPull, restoreItem, type Detail, type Item, otherHost, placeOf } from '../lib/inbox';
 import { isPr } from '../lib/pr';
 import Logo from './Logo';
 import { Act, Bit, Bits, Head, type Tone } from './marks';
@@ -17,9 +17,9 @@ import { Empty, leave, openLink, Reveal, StatusTag } from './ui';
 
 type InboxSource = keyof Feeds;
 const NAMES: Record<InboxSource, string> = { linear: 'Linear', jira: 'Jira', sentry: 'Sentry', github: 'GitHub', gitlab: 'GitLab', slack: 'Slack' };
-const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'Slack mentions' };
+const GIVES: Record<InboxSource, string> = { linear: 'Linear issues', jira: 'Jira issues', sentry: 'Sentry errors', github: 'pull requests', gitlab: 'merge requests', slack: 'Slack messages' };
 const FACTS: Record<Detail['is'], [LucideIcon | undefined, string]> = {
-  id: [undefined, 'Number'], state: [CircleDashed, 'State'], person: [User, 'Person'], label: [Tag, 'Label'], branch: [GitBranch, 'Branch'], draft: [GitPullRequestDraft, 'Draft'], channel: [Hash, 'Channel'],
+  id: [undefined, 'Number'], state: [CircleDashed, 'State'], person: [User, 'Person'], label: [Tag, 'Label'], branch: [GitBranch, 'Branch'], draft: [GitPullRequestDraft, 'Draft'], channel: [Hash, 'Channel'], direct: [MessagesSquare, 'Conversation'], thread: [MessageSquareReply, 'In a thread you wrote in'],
 };
 /** What handing it over does. */
 const PLAN = { icon: ClipboardList, tone: 'amber' as Tone };
@@ -108,9 +108,18 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
               </div>
             ))}
 
+          {!nameless && !!inbox.slack.note && (!only || only === 'slack') && (!filter || filter === 'slack') && (
+            <div className="line">
+              <span>{/permission/.test(inbox.slack.note!) ? 'Your Slack app needs a few more permissions to show direct messages.' : `Direct messages could not be read. ${inbox.slack.note}`}</span>
+              <button className="btn" onClick={() => onSettings('slack')}>
+                Fix
+              </button>
+            </div>
+          )}
+
           {nameless && (
             <div className="line">
-              <span>Only Slack messages that mention you show here. Tell Tota who you are.</span>
+              <span>Slack messages for you show here once Tota knows who you are.</span>
               <button className="btn" onClick={() => onSettings('slack')}>
                 <AtSign size={14} />
                 Choose your name
@@ -135,7 +144,7 @@ export default function InboxView({ tota, onStarted, onSettings, onPr }: { onPr:
             {todo.length === 0 ? (
               <div className="line dim">
                 <span>
-                  {prs && whose === 'team' && inbox[from!].teamNote ? <Rich text={inbox[from!].teamNote!} /> : <><Check size={14} /> Nothing new{filter === 'slack' ? ' that mentions you' : filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.</>}
+                  {prs && whose === 'team' && inbox[from!].teamNote ? <Rich text={inbox[from!].teamNote!} /> : <><Check size={14} /> Nothing new{filter === 'slack' ? ' for you' : filter ? ` from ${NAMES[filter]}` : ''}{prs && whose !== 'all' ? (whose === 'mine' ? ' that you opened' : ' from your team') : ''}.</>}
                 </span>
               </div>
             ) : (
@@ -261,11 +270,11 @@ function Row({
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
-            if (await tota.attempt(() => api.slackReply(m.channelId, m.ts, reply), `Replied in #${m.channel}`)) setReply(null);
+            if (await tota.attempt(() => api.slackReply(m.channelId, m.thread, reply), `Replied in ${placeOf(m)}`)) setReply(null);
             setBusy(false);
           }}
         >
-          <input className="field" autoFocus placeholder={`Reply in thread in #${m.channel}`} value={reply} onChange={(e) => setReply(e.target.value)} />
+          <input className="field" autoFocus placeholder={m.thread ? `Reply in thread in ${placeOf(m)}` : `Reply to ${m.user}`} value={reply} onChange={(e) => setReply(e.target.value)} />
           <button className="btn primary" disabled={busy || !reply.trim()}>
             <Send size={13} />
             Send

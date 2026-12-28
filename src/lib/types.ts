@@ -102,6 +102,9 @@ export interface DeskConfig {
   reviews: Level;
   issues: Level;
   mentions: Level;
+  /** List direct messages too, and replies in threads you wrote in. Unset: yes. */
+  slackDirect?: boolean;
+  slackThreads?: boolean;
   ownPrs: Level;
   errors: Level;
   perDay: number;
@@ -113,7 +116,7 @@ export interface DeskConfig {
 export interface DeskItem {
   key: string;
   /** 'open' is any other pull request. */
-  kind: 'review' | 'pr' | 'issue' | 'error' | 'mention' | 'open';
+  kind: 'review' | 'pr' | 'issue' | 'error' | 'mention' | 'message' | 'open';
   title: string;
   detail: string;
   who: string;
@@ -363,6 +366,8 @@ export interface Feed<T> {
   error?: string | null;
   items: T[];
   teamNote?: string;
+  /** What could not be looked at, when the rest could. */
+  note?: string;
 }
 
 export interface SlackMessage {
@@ -372,6 +377,11 @@ export interface SlackMessage {
   user: string;
   text: string;
   isBot: boolean;
+  /** The newest message, when this is several. */
+  latest: string;
+  /** Where an answer goes. Empty: into the conversation itself. */
+  thread: string;
+  why: '' | 'mention' | 'direct' | 'thread';
 }
 
 export interface Issue {

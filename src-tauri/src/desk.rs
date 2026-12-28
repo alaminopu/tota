@@ -27,6 +27,7 @@ pub struct DeskItem {
     pub key: String,
     /// review: someone waits for the user's review. pr: the user's own open
     /// pull request. issue: assigned to the user. mention: Slack.
+    /// message: a direct message, or a reply in a thread the user wrote in. It is only listed.
     pub kind: String,
     pub title: String,
     /// A short plain-text excerpt: the issue's description or the message.
@@ -582,7 +583,7 @@ async fn slack(e: &Engine) -> Batch {
 }
 
 async fn mentions(e: &Engine) -> Result<Vec<Found>, String> {
-    let all = api::slack_mentions(e).await?;
+    let (all, _) = crate::slack::for_user(e).await?;
     let site = if all.is_empty() { None } else { api::slack_site(e).await };
     Ok(all.into_iter().map(|m| from_message(m, site.as_deref())).collect())
 }
@@ -643,18 +644,22 @@ fn from_issue(i: api::Issue, service: &str) -> Found {
 }
 
 fn from_message(m: api::SlackMessage, site: Option<&str>) -> Found {
-    let url = site.map(|s| format!("{s}/archives/{}/p{}", m.channel_id, m.ts.replace('.', ""))).unwrap_or_default();
+    let within = if m.thread.is_empty() || m.thread == m.ts { String::new() } else { format!("?thread_ts={}&cid={}", m.thread, m.channel_id) };
+    let url = site.map(|s| format!("{s}/archives/{}/p{}{within}", m.channel_id, m.ts.replace('.', ""))).unwrap_or_default();
+    // No channel can be called that: their names have no spaces.
+    let direct = m.channel.contains(' ');
+    let kind = if m.why == "mention" { "mention" } else { "message" };
     Found {
         place: "slack".into(),
         item: DeskItem {
-            key: format!("mention:{}:{}", m.channel_id, m.ts),
-            kind: "mention".into(),
+            key: format!("{kind}:{}:{}", m.channel_id, m.ts),
+            kind: kind.into(),
             title: cut(m.text.trim().lines().next().unwrap_or(""), 120),
             detail: excerpt(&m.text),
             who: m.user,
             url: url.clone(),
-            at: api::slack_time(&m.ts),
-            source: Source { kind: "slack".into(), id: m.ts.clone(), label: format!("#{}", m.channel), url, channel: m.channel_id, ts: m.ts },
+            at: api::slack_time(&m.latest),
+            source: Source { kind: "slack".into(), id: m.ts.clone(), label: if direct { m.channel } else { format!("#{}", m.channel) }, url, channel: m.channel_id, ts: m.thread },
             ..Default::default()
         },
         text: m.text,
@@ -837,7 +842,7 @@ async fn request(e: &Engine, f: &Found, level: Level, workspace: String, cfg: &C
     let act = level == Level::Do;
     Ok(Some(match f.item.kind.as_str() {
         "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
-        "mention" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
+        "mention" | "message" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
         "issue" => StartRequest { mode: "code".into(), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
         "error" => {
             let seen = crate::sentry::latest(e, &f.item.source.id).await.map_err(|why| format!("The error's details could not be read. {why}"))?;
@@ -910,8 +915,9 @@ A great review lets the user decide in two minutes: a clear verdict, what the ch
 
 fn mention_prompt(f: &Found) -> String {
     let (who, channel) = (one_line(&f.item.who), one_line(&f.item.source.label));
+    let wrote = if f.item.kind == "mention" { "mentioned the user" } else { "wrote to the user, who has not answered yet," };
     format!(
-        "Someone mentioned the user in Slack {channel}. Find out what they need, investigate it in the code, and prepare the user's reply.
+        "Someone {wrote} in Slack ({channel}). Find out what they need, investigate it in the code, and prepare the user's reply.
 
 A great reply answers the actual question in the first sentence, backs it with what you found, and is honest about what you could not confirm. Write it as the user would to a colleague: friendly, plain, under 120 words, no headings. Name files only where that helps the reader. Promise no work and no dates for the user.
 
@@ -1124,7 +1130,7 @@ mod tests {
 
     #[test]
     fn messages_link_to_slack() {
-        let m = api::SlackMessage { channel_id: "C1".into(), channel: "eng".into(), ts: "1700000000.123456".into(), text: "one\ntwo".into(), ..Default::default() };
+        let m = api::SlackMessage { channel_id: "C1".into(), channel: "eng".into(), ts: "1700000000.123456".into(), latest: "1700000000.123456".into(), why: "mention".into(), text: "one\ntwo".into(), ..Default::default() };
         let f = from_message(m, Some("https://acme.slack.com"));
         assert_eq!(f.item.url, "https://acme.slack.com/archives/C1/p1700000000123456");
         assert_eq!((f.item.title.as_str(), f.item.detail.as_str(), f.item.at), ("one", "one two", 1_700_000_000_123));

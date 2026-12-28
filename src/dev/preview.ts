@@ -209,6 +209,8 @@ const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday
     task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 1, deletions: 1, at: now - 26 * 36e5, viaTeam: true }),
     task({ kind: 'review', title: 'Rate limit the login endpoint', who: 'lena', source: gh(88), checks: 'pass', additions: 74, deletions: 9, at: now - 5 * 36e5, workspace: '/Users/you/projects/api' }),
     task({ kind: 'mention', title: 'Can you take a look at why staging deploys take 20 minutes now?', who: 'Lena', source: { kind: 'slack', id: '2', label: '#eng' }, at: now - 42e5 }),
+    task({ kind: 'message', title: 'Hey, do you have a minute?', who: 'Lena', source: { kind: 'slack', id: '3', label: 'Direct message' }, at: now - 6e5 }),
+    task({ kind: 'message', title: 'That fixed it for me. Should we add an alert for this?', who: 'Raj', source: { kind: 'slack', id: '4', label: '#incidents' }, at: now - 42e5 }),
     task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'CHANGES_REQUESTED', comments: 2, additions: 88, deletions: 12, at: now - 8e6 }),
     task({ kind: 'pr', title: 'Cache product pages at the edge', source: gh(205), checks: 'fail', review: '', additions: 140, deletions: 31, at: now - 9e6 }),
     task({ kind: 'error', title: "TypeError: Cannot read properties of undefined (reading 'total')", state: '312 events, 48 users', priority: 2, source: { kind: 'sentry', id: '4401', label: 'STOREFRONT-4F' }, at: now - 108e5 }),
@@ -291,8 +293,10 @@ mockIPC(
         const off = { configured: false, account: '', items: [] };
         if (kind === 'none') return { slack: off, linear: off, jira: off, github: off, gitlab: off, sentry: off };
         return {
-          slack: kind !== 'all' ? off : { configured: true, account: 'Acme', items: [
-            { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: '@Maya Osei a customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false },
+          slack: kind !== 'all' ? off : { configured: true, account: 'Acme', note: new URLSearchParams(location.search).has('noscope') ? 'The Slack token is missing the `im:read` permission.' : '', items: [
+            { channelId: 'C1', channel: 'support', ts: String(Date.now() / 1000 - 1500), user: 'Sam', text: '@Maya Osei a customer says the receipt email shows the wrong total when a coupon is used. Can someone check?', isBot: false, latest: '', thread: '1', why: 'mention' },
+            { channelId: 'D1', channel: 'Direct message', ts: String(Date.now() / 1000 - 2400), latest: String(Date.now() / 1000 - 600), user: 'Lena', text: 'Hey, do you have a minute?\nThe staging deploy hangs on the migration step again.', isBot: false, thread: '', why: 'direct' },
+            { channelId: 'C2', channel: 'incidents', ts: String(Date.now() / 1000 - 4200), latest: '', user: 'Raj', text: 'That fixed it for me. Should we add an alert for this?', isBot: false, thread: '9', why: 'thread' },
           ] },
           jira: kind !== 'all' ? off : { configured: true, account: 'acme.atlassian.net', items: [
             { id: '10031', identifier: 'PAY-31', title: 'Refunds over €500 need a second approval', description: '', url: 'https://acme.atlassian.net/browse/PAY-31', priority: 1, state: 'Todo', labels: ['refunds'], assignee: 'You', updatedAt: ago(2) },

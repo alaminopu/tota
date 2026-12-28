@@ -37,9 +37,10 @@ function rank(r: Run) {
 export const sortNeeds = (runs: Run[]) => runs.map((r, i) => [r, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].updatedAt - b[0].updatedAt || a[1] - b[1]).map(([r]) => r);
 
 /** What the desk calls each kind of work, in the order it is shown. */
-export const KINDS: { kind: DeskItem['kind']; name: string; action: string; level: keyof WorkLevels }[] = [
+export const KINDS: { kind: DeskItem['kind']; name: string; action: string; /** None: it is only listed. */ level?: keyof WorkLevels }[] = [
   { kind: 'review', name: 'Waiting for your review', action: 'Review', level: 'reviews' },
   { kind: 'mention', name: 'Mentions', action: 'Look into it', level: 'mentions' },
+  { kind: 'message', name: 'Slack messages', action: 'Look into it' },
   { kind: 'error', name: 'Errors in production', action: 'Plan a fix', level: 'errors' },
   { kind: 'pr', name: 'Your pull requests', action: 'Look into it', level: 'ownPrs' },
   { kind: 'issue', name: 'Your issues', action: 'Plan it', level: 'issues' },
@@ -86,7 +87,7 @@ const PRIORITY = ['', 'Urgent', 'High', 'Medium', 'Low'];
 /** An item's state in a word or two, and whether it is good or bad news. */
 export function itemState(i: DeskItem): { text: string; tone: '' | 'coral' | 'sage' | 'amber' } | null {
   if (i.kind === 'issue' || i.kind === 'error') return i.priority ? { text: PRIORITY[i.priority] ?? '', tone: i.priority === 1 ? 'coral' : i.priority === 2 ? 'amber' : '' } : null;
-  if (i.kind === 'mention') return null;
+  if (i.kind === 'mention' || i.kind === 'message') return null;
   if (i.checks === 'fail') return { text: 'Checks failed', tone: 'coral' };
   if (i.kind === 'review') return i.checks === 'pending' ? { text: 'Checks running', tone: '' } : null;
   if (i.comments) return { text: plural(i.comments, 'comment'), tone: 'amber' };

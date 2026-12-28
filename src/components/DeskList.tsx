@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, GitPullRequestArrow, LoaderCircle, MessageSquareReply, SearchCheck, Telescope, User, Users, Wrench, X } from 'lucide-react';
+import { AtSign, Bug, CircleDashed, CircleDot, ClipboardList, Clock, ExternalLink, GitPullRequest, GitPullRequestArrow, LoaderCircle, MessageSquareReply, MessagesSquare, SearchCheck, Telescope, User, Users, Wrench, X } from 'lucide-react';
 import type { Desk, DeskItem } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -15,10 +15,10 @@ import { Rich, useWhose, WhosePicker } from './Whose';
 import type { PrPageOf } from './PullRequest';
 import { leave, openLink, StatusTag } from './ui';
 
-const ICONS = { review: SearchCheck, mention: AtSign, pr: GitPullRequest, GitPullRequestArrow, issue: CircleDot, error: Bug, open: GitPullRequestArrow };
-const TONES = { review: 'sage', mention: 'violet', pr: 'blue', issue: 'amber', error: 'coral', open: 'sage' } as const;
+const ICONS = { review: SearchCheck, mention: AtSign, message: MessagesSquare, pr: GitPullRequest, GitPullRequestArrow, issue: CircleDot, error: Bug, open: GitPullRequestArrow };
+const TONES = { review: 'sage', mention: 'violet', message: 'violet', pr: 'blue', issue: 'amber', error: 'coral', open: 'sage' } as const;
 /** What handing it over does. */
-const GO = { review: SearchCheck, mention: Telescope, pr: Wrench, issue: ClipboardList, error: Wrench, open: SearchCheck };
+const GO = { review: SearchCheck, mention: Telescope, message: Telescope, pr: Wrench, issue: ClipboardList, error: Wrench, open: SearchCheck };
 const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', sentry: 'Sentry', slack: 'Slack' };
 const FEW = 5;
 
