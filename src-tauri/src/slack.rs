@@ -28,6 +28,8 @@ pub(crate) struct Seen {
     threads: HashMap<(String, String), Thread>,
     /// Threads Slack could not give this time.
     failed: HashSet<(String, String)>,
+    /// Whose turn it is of the threads that are not shown anymore.
+    turn: usize,
     note: String,
 }
 
@@ -61,6 +63,15 @@ impl Seen {
             return t.is_some_and(|t| t.wrote && !t.open.is_empty());
         }
         has(m, me) || t.is_some_and(|t| t.wrote)
+    }
+}
+
+impl Seen {
+    /// Someone wrote on below this message, and it was not that thread's turn to be read yet. It has no line until then.
+    fn goes_on(&self, channel: &str, m: &Value) -> bool {
+        let ts = m["ts"].as_str().unwrap_or("");
+        let t = self.threads.get(&(channel.to_string(), ts.to_string()));
+        t.is_some_and(|t| t.mine && t.open.is_empty() && later(m["latest_reply"].as_str().unwrap_or(""), &t.latest))
     }
 }
 
@@ -158,7 +169,7 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
         let open: Vec<&Value> = d.open.iter().filter(|m| {
             let on_line = m["ts"] != root_of(m) && cfg.desk.slack_threads && seen.threads.get(&(c.id.clone(), root_of(m).to_string())).is_some_and(|t| t.mine);
             let answered = on_line || seen.answered(&c.id, m, &me);
-            ts(m) >= since && !answered
+            ts(m) >= since && (!answered || seen.goes_on(&c.id, m))
         }).collect();
         if !open.is_empty() {
             all.push(said(e, &ep, c, &open).await);
@@ -328,12 +339,20 @@ async fn look_at_threads(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, r
             due.push((c.clone(), ts, latest));
         }
     }
-    due.sort_by_key(|d| std::cmp::Reverse(slack_time(&d.2)));
+    // Someone who wrote to the user alone waits for nobody but them.
+    due.sort_by_key(|d| (d.0.why.is_empty(), std::cmp::Reverse(slack_time(&d.2))));
     // A busy channel moves on, but the conversations the user is in go on further up.
     let shown = |c: &str, ts: &str| roots.iter().any(|(x, m)| x.id == c && m["ts"] == ts);
-    let further_up = seen.threads.iter().filter(|((c, ts), t)| t.mine && here(&t.channel) && !shown(c, ts)).map(|((_, ts), t)| (t.channel.clone(), ts.clone(), t.latest.clone()));
+    let mut further_up: Vec<_> = seen.threads.iter().filter(|((c, ts), t)| t.mine && here(&t.channel) && !shown(c, ts)).map(|((_, ts), t)| (t.channel.clone(), ts.clone(), t.latest.clone())).collect();
+    // There can be more than one look can read, so the next one goes on where this one ended.
+    further_up.sort_by(|a, b| (&a.0.id, &a.1).cmp(&(&b.0.id, &b.1)));
+    if further_up.len() > THREADS_AT_ONCE {
+        let from = seen.turn % further_up.len();
+        further_up.rotate_left(from);
+        seen.turn = from + THREADS_AT_ONCE;
+    }
     due.truncate(THREADS_AT_ONCE);
-    due.extend(further_up.take(THREADS_AT_ONCE));
+    due.extend(further_up.into_iter().take(THREADS_AT_ONCE));
     for (c, ts, latest) in due {
         let key = (c.id.clone(), ts.clone());
         // One that could not be read before has nothing to go on from. One whose newest reply is gone is read anew.

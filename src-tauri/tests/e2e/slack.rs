@@ -70,7 +70,7 @@ pub fn service(path: &str) -> Option<Value> {
     // The first messages of threads stand in the channel, with who answered.
     if path.contains("conversations.history") {
         let mut all: Vec<Value> = SLACK.lock().unwrap().iter().map(|(ts, t)| json!({ "ts": ts, "text": t, "user": "U1" })).collect();
-        for (k, t) in talk.iter().filter(|(k, _)| k.starts_with("C1/")) {
+        for (k, t) in talk.iter().filter(|(k, t)| k.starts_with("C1/") && t[0]["old"].is_null()) {
             let mut root = t[0].clone();
             as_root(&mut root, t);
             assert!(k.ends_with(root["ts"].as_str().unwrap()));
@@ -258,6 +258,35 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     // The long thread is now one of those that left the channel.
     assert_eq!(count(), idle + 1);
     TALK.lock().unwrap().remove(&format!("C1/{i}"));
+
+    // More of them go on at once than one look can read, next to a busy channel. Each is listed right away.
+    let ask = |n: u64| m("U9", 700 - n, &format!("ask {n}."));
+    put("D5", (0..14).map(ask).collect());
+    (0..14).for_each(|n| put(&format!("D5/{}", at(700 - n)), vec![ask(n), m("UME", 650, "done")]));
+    let five = || async { read().await.0.into_iter().filter(|x| x.1 == "D5").map(|x| x.2).collect::<Vec<_>>().join("\n") };
+    five().await;
+    assert_eq!(five().await, "");
+    (0..14).for_each(|n| TALK.lock().unwrap().get_mut(&format!("D5/{}", at(700 - n))).unwrap().push(m("U9", 80, &format!("more {n}."))));
+    (0..15).for_each(|n| put(&format!("C1/{}", at(1500 + n)), vec![m("U9", 1500 + n, "busy"), m("UME", 1400, "yes"), m("U9", 70, "busy too")]));
+    let all = five().await;
+    assert!((0..14).all(|n| all.contains(&format!("ask {n}.")) || all.contains(&format!("more {n}."))) && all.matches("more").count() == 12, "{all}");
+    let all = five().await;
+    assert!((0..14).all(|n| all.contains(&format!("more {n}."))) && !all.contains("ask"), "{all}");
+    TALK.lock().unwrap().retain(|k, t| !k.starts_with("D5") && t.first().is_none_or(|m| m["text"] != "busy"));
+
+    // The ones that left the channel's newest messages take turns.
+    let old = |n: u64| format!("C1/{}", at(1600 + n));
+    (0..15).for_each(|n| put(&old(n), vec![m("UME", 1600 + n, "older"), m("U9", 1550, "yes")]));
+    (read().await, read().await);
+    (0..15).for_each(|n| {
+        let mut talk = TALK.lock().unwrap();
+        let t = talk.get_mut(&old(n)).unwrap();
+        t[0]["old"] = json!(true);
+        t.push(m("U9", 60, "one more"));
+    });
+    (read().await, read().await, read().await);
+    assert_eq!(read().await.0.iter().filter(|x| x.2.ends_with("one more")).count(), 15);
+    (0..15).for_each(|n| drop(TALK.lock().unwrap().remove(&old(n))));
 
     // At a start with more threads than one look can read, what the user answered stays away.
     for n in 0..30 {
