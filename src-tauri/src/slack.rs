@@ -336,6 +336,8 @@ async fn look_at_threads(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, r
     // What goes on in a thread the user is in never waits behind ones that Tota does not know yet.
     let (mut known, mut unknown): (Vec<_>, Vec<_>) = due.into_iter().partition(|d| seen.threads.get(&(d.0.id.clone(), d.1.clone())).is_some_and(|t| t.mine));
     known.truncate(KNOWN_AT_ONCE);
+    // Below a direct message, someone waits for nobody but the user.
+    unknown.sort_by_key(|d| d.0.why.is_empty());
     unknown.truncate(THREADS_AT_ONCE);
     let mut due = known;
     due.extend(unknown);

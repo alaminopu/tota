@@ -280,6 +280,15 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     assert_eq!(lines().await, Vec::<String>::new());
     TALK.lock().unwrap().retain(|k, t| !k.starts_with("D5") && t.first().is_none_or(|m| m["text"] != "busy" && !m["text"].as_str().unwrap().ends_with("a question")));
 
+    // The first answer to something the user wrote to someone comes before new threads in a channel, newer or not.
+    let mine = at(690);
+    put("D5", vec![m("UME", 690, "can you?")]);
+    read().await;
+    put(&format!("D5/{mine}"), vec![m("UME", 690, "can you?"), m("U9", 60, "sure")]);
+    (0..15).for_each(|n| put(&format!("C1/{}", at(1400 + n)), vec![m("U7", 1400 + n, "busy"), m("UME", 1300, "yes"), m("U7", 50, "busy too")]));
+    assert_eq!(lines().await, ["sure"]);
+    TALK.lock().unwrap().retain(|k, t| !k.starts_with("D5") && t.first().is_none_or(|m| m["text"] != "busy"));
+
     // The ones that left the channel's newest messages take turns.
     let old = |n: u64| format!("C1/{}", at(1600 + n));
     (0..15).for_each(|n| put(&old(n), vec![m("UME", 1600 + n, "older"), m("U9", 1550, "yes")]));
