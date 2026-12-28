@@ -37,6 +37,7 @@ const READY: Record<string, string> = { slack_reply: 'Reply ready', linear_comme
 const GATES: Record<string, string> = {
   plan: 'Plan to approve',
   question: 'Has a question',
+  day: 'Wants to start work',
   command: 'Wants to run a command',
   path: 'Wants to edit a sensitive file',
   steps: 'Reached its step limit',

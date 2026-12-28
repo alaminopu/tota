@@ -71,6 +71,32 @@ pub struct DeskError {
     pub message: String,
 }
 
+/// The order an agent put the user's day in, at the top of Today until the day is over.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Plan {
+    pub at: u64,
+    /// The task that made it.
+    pub run_id: String,
+    pub intro: String,
+    pub steps: Vec<PlanStep>,
+}
+
+/// As it was then, because what is done leaves the desk.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlanStep {
+    /// A desk item's key, or a task's id.
+    pub key: String,
+    /// Like a desk item's, or `task`.
+    pub kind: String,
+    pub title: String,
+    pub why: String,
+    pub url: String,
+    pub workspace: String,
+    pub source: Option<Source>,
+}
+
 /// Sent to the app as `tota:desk` whenever it changes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -84,6 +110,8 @@ pub struct Desk {
     pub open: Vec<DeskItem>,
     /// Why nothing can be told to be the team's.
     pub team_note: String,
+    /// Today's, if one was made.
+    pub plan: Option<Plan>,
 }
 
 /// An item as its service gave it, with what the agent needs to work on it.
@@ -128,6 +156,7 @@ struct Saved {
     team: api::Team,
     /// Items that got a task, by key. Written before the task starts.
     started: BTreeMap<String, Started>,
+    plan: Option<Plan>,
     /// The item's last activity when the user put it away.
     dismissed: BTreeMap<String, u64>,
     /// Why the last attempt to start an item failed.
@@ -187,7 +216,7 @@ pub fn current(e: &Engine) -> Desk {
     let mut open: Vec<DeskItem> = s.open.values().flatten().filter(|i| seen.insert(&i.url)).cloned().collect();
     open.iter_mut().for_each(|i| i.team = of_team(&s.team, i));
     open.sort_by_key(|i| std::cmp::Reverse(i.at));
-    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, team_note: s.team.note }
+    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, team_note: s.team.note, plan: s.plan.filter(|p| is_today(p.at)) }
 }
 
 /// GitLab has no teams, so there everyone else is one. It already said so of those only to look at.
@@ -819,6 +848,12 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
     let _ = change(e, |s| drop(s.failed.remove(key)));
     announce(e);
     Ok(run)
+}
+
+pub fn set_plan(e: &Engine, plan: Option<Plan>) -> Result<(), String> {
+    change(e, |s| s.plan = plan)?;
+    announce(e);
+    Ok(())
 }
 
 pub fn dismiss(e: &Engine, key: &str, away: bool) -> Result<(), String> {

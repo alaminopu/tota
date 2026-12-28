@@ -480,6 +480,7 @@ impl Engine {
             onto: req.onto.clone(),
             tries: req.tries.filter(|_| !edits),
             heard_others: false,
+            read_day: false,
             desk_key: req.desk_key,
             auto_send: req.auto_send,
             proposals: vec![],
@@ -1117,6 +1118,7 @@ impl Engine {
                 "notes": crate::howto::may_write(r),
                 "threads": threads::may(r),
                 "own": own::may(self, r),
+                "day": crate::plan::may(r),
                 "proposals": offers.iter().map(|o| json!({ "kind": o.kind, "target": o.target })).collect::<Vec<_>>(),
             }),
             true,
@@ -1145,6 +1147,9 @@ impl Engine {
         if threads::may(r) {
             tools += ",threads";
         }
+        if crate::plan::may(r) {
+            tools += &format!(",{}", crate::plan::TOOL);
+        }
         if own::may(self, r) {
             tools += &own::TOOLS.map(|t| format!(",{t}")).concat();
         }
@@ -1157,7 +1162,7 @@ impl Engine {
         if !services.is_empty() {
             tools += ",integration_tools,integration_call";
         }
-        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
+        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::plan::guidance(r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
         let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
         let claude = self.claude_model(r.model.as_deref());
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
@@ -1337,6 +1342,14 @@ impl Engine {
                                 });
                                 calls.insert(key, task.abort_handle());
                             }
+                            Flow::Day(call, args) => {
+                                let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
+                                let task = tokio::spawn(async move {
+                                    let answer = crate::plan::act(me, id, args).await.to_string();
+                                    let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer }));
+                                });
+                                calls.insert(key, task.abort_handle());
+                            }
                             Flow::Pr(call, args) => {
                                 let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
                                 let agreed = args.is_null().then(|| {
@@ -1505,6 +1518,7 @@ impl Engine {
         let (note, action) = match gate.kind.as_str() {
             "plan" => (if approved { "You approved the plan.".into() } else { "You asked for a different plan.".to_string() }, "plan"),
             "command" => (format!("{word}: {}", s(&gate.payload["command"])), "command"),
+            "day" => (format!("{word}: starting {}", gate.payload["items"].as_array().into_iter().flatten().map(|i| format!("\"{}\"", s(&i["title"]))).collect::<Vec<_>>().join(", ")), "day"),
             "tool" => (format!("{word}: {} in {}", s(&gate.payload["tool"]), s(&gate.payload["server"])), "integration"),
             "thread" => (format!("{word}: {} \"{}\" in {}", if gate.payload["op"] == "send" { "a message to" } else { "starting" }, s(&gate.payload["title"]), s(&gate.payload["project"])), "thread"),
             "pr" => (format!("{word}: {} \"{}\"", if gate.payload["update"].is_string() { "updating the pull request with" } else { "opening a pull request," }, s(&gate.payload["title"])), "prompt"),
@@ -2090,6 +2104,8 @@ enum Flow {
     ReadMr(String, Value),
     /// It starts a thread or messages one.
     Thread(String, Value),
+    /// It reads, orders or hands out the user's day.
+    Day(String, Value),
     /// A pull request the agent would open, or null for the one that was just approved.
     Pr(String, Value),
     Integration(String, Value),
@@ -2258,12 +2274,14 @@ impl Worker<'_> {
             Some(p) if p["kind"] == "pr_ask" => return Flow::Pr(id, p["args"].clone()),
             Some(p) if p["kind"] == "pr_open" => return Flow::Pr(id, Value::Null),
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
+            Some(p) if p["kind"] == "day_do" => return Flow::Day(id, p["args"].clone()),
             Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "own_ask", "own_do"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "own_ask", "own_do", "day_ask"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
                     Some("thread_ask") => threads::check(e, self.id, &p["args"]),
+                    Some("day_ask") => crate::plan::check(e, self.id, &p["args"]),
                     Some("own_ask") => own::check(e, self.id, &p["args"]),
                     Some("own_do") => own::act(e, self.id, &p["args"]),
                     Some("thread_look") => threads::look(e, self.id, &p["args"]),
@@ -2475,6 +2493,11 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "tota_settings" => "Settings".into(),
         "tota_routines" => if s("title").is_empty() { "Routines".into() } else { s("title") },
         "tota_rules" => if s("rule").is_empty() { "Rules".into() } else { s("rule") },
+        "your_day" => match args["op"].as_str().unwrap_or("") {
+            "plan" => "A plan for today".into(),
+            "start" => "Work to start".into(),
+            _ => "Calendar, tools and tasks".into(),
+        },
         "threads" => match args["op"].as_str().unwrap_or("") {
             "start" => format!("{}{}\n{}", if s("title").is_empty() { "New thread".into() } else { s("title") }, if s("project").is_empty() { String::new() } else { format!(" in {}", s("project")) }, s("message")),
             "send" => s("message"),

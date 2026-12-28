@@ -645,6 +645,9 @@ pub struct Run {
     /// Started from an outside message, so commands need approval.
     #[serde(default)]
     pub untrusted: bool,
+    /// It counts as that because it read the user's day.
+    #[serde(default)]
+    pub read_day: bool,
     #[serde(default)]
     pub routine_id: Option<String>,
     #[serde(default)]

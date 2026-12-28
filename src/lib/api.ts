@@ -57,6 +57,7 @@ export const api = {
   inbox: (workspace: string) => invoke<T.Inbox>('fetch_inbox', { workspace }),
   desk: () => invoke<T.Desk>('get_desk'),
   refreshDesk: () => invoke<void>('refresh_desk'),
+  clearPlan: () => invoke<void>('clear_plan'),
   startDeskItem: (key: string) => invoke<T.Run>('start_desk_item', { key }),
   dismissDeskItem: (key: string, away: boolean) => invoke<void>('dismiss_desk_item', { key, away }),
   slackChannels: () => invoke<{ id: string; name: string }[]>('slack_channels'),

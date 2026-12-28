@@ -224,7 +224,7 @@ const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday
   ],
 };
 const events = [
-  { id: 'e0', title: 'Lena is on holiday', start: at(0), end: at(24), allDay: true, location: '', join: '' },
+  { id: 'e0', title: 'Noor is on holiday', start: at(0), end: at(24), allDay: true, location: '', join: '' },
   { id: 'e1', title: 'Standup', start: at(9, 30), end: at(9, 45), allDay: false, location: '', join: 'https://meet.google.com/x' },
   { id: 'e2', title: 'Checkout redesign review', start: now - 12e5, end: now + 15e5, allDay: false, location: 'Room 4', join: 'https://meet.google.com/x' },
   { id: 'e3', title: '1:1 with Maya', start: now + 75e5, end: now + 93e5, allDay: false, location: '', join: 'https://zoom.us/j/1' },
@@ -245,6 +245,25 @@ const day = (date: string) => {
 };
 
 const sim = simulate({ boot, transcript, changes, integrations, desk });
+// ?plan: with a plan for today, of which one thing is done.
+if (!site && new URLSearchParams(location.search).has('plan')) {
+  // The question it asks before it starts something.
+  const ask = boot.runs.find((r) => r.id === 'tool')!;
+  Object.assign(ask, { title: 'What should I work on?', mode: 'ask', gates: [{ id: 'g', kind: 'day', payload: { kinds: [], items: desk.items.filter((i) => ['ENG-112', 'STOREFRONT-4F'].includes(i.source.label)) } }] });
+  const step = (i: DeskItem, why: string) => ({ key: i.key, kind: i.kind, title: i.title, why, url: i.url, workspace: i.workspace, source: i.source });
+  const of = (title: string, why: string) => step(desk.items.find((i) => i.title.startsWith(title))!, why);
+  desk.plan = {
+    at: now - 5e6, runId: 'ask', intro: 'Two people wait for you, so clear those before your 1:1 with Maya. The rest of the afternoon is free for the search fix.',
+    steps: [
+      { key: 'gone', kind: 'message', title: 'Is the sale banner live yet?', why: '', url: '', workspace: ws },
+      of('Can you take', 'Lena is blocked: staging deploys take 20 minutes'),
+      { key: 'plan', kind: 'task', title: 'ENG-103', why: 'Your OK on the plan is all it waits for', url: '', workspace: ws },
+      of('Rate limit', 'Asked this morning, and it closes a hole in the login'),
+      of('TypeError', '48 shoppers hit it since yesterday'),
+      of('Search ignores', 'High priority, and it fits in this afternoon'),
+    ],
+  };
+}
 
 const PAGE = "<p class=\"lead\">A cart can now be saved and opened again later. Before, it was gone when the browser closed.</p>\n<figure><pre class=\"mermaid\">flowchart LR\n  A[\"Cart page\"] -->|\"Save\"| B[\"save()\"]\n  B --> C{\"Signed in?\"}\n  C -->|yes| D[(\"saved_carts\")]\n  C -->|no| E[\"Ask to sign in\"]\n  D -->|\"Reopen\"| F[\"load(id)\"]\n  F --> A</pre><figcaption>Saving goes through one function. Reopening does not check whose cart it is.</figcaption></figure>\n<div class=\"grid\"><div class=\"card\"><h3>Before</h3><p>The cart lives in the browser. Closing it loses everything.</p></div><div class=\"card\"><h3>Now</h3><p>The cart is a row in <code>saved_carts</code>, and any device can open it.</p></div></div>\n<div class=\"note warn\"><strong>Watch out:</strong> <code>load(id)</code> looks a cart up by id alone, so anyone signed in can open it.</div>\n<h2>How a saved cart is opened</h2>\n<pre class=\"mermaid\">sequenceDiagram\n  actor U as Shopper\n  participant P as Cart page\n  participant S as save.ts\n  participant D as Database\n  U->>P: Opens /saved-carts/1\n  P->>S: load(1)\n  S->>D: find by id\n  D-->>S: cart\n  Note over S: No check of the owner\n  S-->>P: cart\n  P-->>U: Shows the items</pre>\n<h2>The path through the code</h2>\n<ol class=\"steps\"><li><strong>The button</strong> in <code>src/cart/page.tsx</code> calls <code>save()</code>.</li><li><strong>Saving</strong> in <code>src/cart/save.ts</code> writes the items as JSON.</li><li><strong>Opening</strong> reads them back and refreshes the prices.</li></ol>\n<details><summary>The new table</summary><table><tr><th>Column</th><th>Holds</th></tr><tr><td><code>id</code></td><td>A counting number</td></tr><tr><td><code>items</code></td><td>The cart as JSON</td></tr></table></details>\n<script>document.body.textContent = 'a script ran'<\/script><img src=\"https://example.com/x.png\" onerror=\"document.body.textContent = 'a handler ran'\">";
 

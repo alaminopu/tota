@@ -10,6 +10,7 @@ import { nested, settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
+import DayPlan, { PlanButton } from './DayPlan';
 import DayStrip from './DayStrip';
 import DeskList from './DeskList';
 import GateCard from './GateCard';
@@ -112,6 +113,7 @@ export default function Today({
   const onDay = (key: string) => setPicked(key === dayKey(Date.now()) ? null : key);
   const data = useDay(day, tota.secrets.calendar);
   const work = useWork(tota);
+  const ready = !!tota.pi && !!tota.config && agentReady(tota.pi, tota.config);
   const meetings = (data.day?.events ?? []).filter((e) => !e.allDay && e.start > now).length;
 
   return (
@@ -121,7 +123,10 @@ export default function Today({
           <h1>{day === today ? greeting(new Date(now).getHours()) : fromKey(day).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
           <div className="page-sub">
             {day === today ? (
-              <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), meetings)} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
+              <>
+                <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), meetings)} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
+                {ready && !work.desk?.plan && work.needs.length + todoCount(work.desk) > 1 && <PlanButton tota={tota} onOpen={onOpen} />}
+              </>
             ) : day < today ? <PastBrief day={data.day} all={tota.runs} /> : 'Not here yet.'}
           </div>
         </div>
@@ -211,6 +216,8 @@ export function Board({
         </div>
       )}
 
+      {!project && <DayPlan tota={tota} onOpen={onOpen} onPr={onPr} onAgain />}
+
       {needs.length > 0 && (
         <div className="group">
           <Head icon={Bell} tone="amber" count={needs.length}>Needs you</Head>
@@ -229,7 +236,7 @@ export function Board({
         </div>
       )}
 
-      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} onOpen={onOpen} />}
+      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} planned={project ? [] : desk.plan?.steps.map((s) => s.key)} onOpen={onOpen} />}
 
       {done.length > 0 && (
         <div className="group">

@@ -143,6 +143,18 @@ export interface DeskItem {
   viaTeam?: boolean;
 }
 
+/** One thing of the plan, as it was when it was made. */
+export interface PlanStep {
+  /** A desk item's key, or a task's id. */
+  key: string;
+  kind: DeskItem['kind'] | 'task';
+  title: string;
+  why: string;
+  url: string;
+  workspace: string;
+  source?: Source | null;
+}
+
 export interface Desk {
   checkedAt: number;
   items: DeskItem[];
@@ -152,6 +164,8 @@ export interface Desk {
   open: DeskItem[];
   /** Why nothing can be told to be the team's. */
   teamNote: string;
+  /** Today's order, if you asked for one. */
+  plan?: { at: number; runId: string; intro: string; steps: PlanStep[] } | null;
 }
 
 export interface CalEvent {

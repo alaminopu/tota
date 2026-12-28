@@ -15,6 +15,6 @@ export function useWork(tota: Tota, project?: string) {
   const onDesk = new Set(desk ? [...reviewsFor(desk, tota.runs), ...listFor('all', desk, tota.runs).flatMap((g) => g.items)].map((i) => taskOf(i, tota.runs)?.id) : []);
   const rest = runs.filter((r) => !r.archived && !needs.includes(r) && !onDesk.has(r.id) && !isActive(r.status));
   const today = dayKey(Date.now());
-  return { runs, desk, needs, working, rest, finished: rest.filter((r) => dayKey(r.updatedAt) === today) };
+  return { runs, desk, needs, working, rest, finished: rest.filter((r) => dayKey(r.updatedAt) === today && r.id !== desk?.plan?.runId) };
 }
 export type Work = ReturnType<typeof useWork>;

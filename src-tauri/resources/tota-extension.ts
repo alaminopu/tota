@@ -38,6 +38,8 @@ interface Policy {
 	threads: boolean;
 	/** The user talks to it, so it may change Tota's settings, routines and rules for them. */
 	own: boolean;
+	/** Whether it may see and plan the user's day. */
+	day: boolean;
 	/** Where pictures of the running app are kept for the user. */
 	shots: string;
 	/** Set when a review runs a pull request's code: all that the code gets to see of the environment. */
@@ -424,6 +426,38 @@ A good page starts with the answer in one or two sentences, then the one diagram
 				const no = await approve(ctx, may.gate.kinds, may.gate);
 				if (no) throw new Error(no.reason);
 				return handIn(ctx, "thread_do", p);
+			},
+		});
+	}
+
+	if (policy.day) {
+		pi.registerTool({
+			name: "your_day",
+			label: "Your day",
+			description:
+				"The user's day across all their projects and tools. 'look' gives today's calendar and everything that waits for them: reviews, their pull requests, issues, errors, messages, and Tota's own tasks. 'plan' shows them what to do in which order, at the top of Today, and replaces the plan before. 'start' has Tota work on some of it, once the user agrees.",
+			parameters: Type.Object({
+				op: Type.Union(["look", "plan", "start"].map((v) => Type.Literal(v))),
+				intro: Type.Optional(Type.String({ description: "For plan: one sentence on what today is about. Leave it out if it says nothing new" })),
+				steps: Type.Optional(
+					Type.Array(
+						Type.Object({
+							item: Type.String({ description: "The id that look gives in brackets" }),
+							why: Type.String({ description: "Up to 15 words: why now. Only what you read, such as who waits, since when, or the meeting it is for" }),
+						}),
+						{ description: "For plan: 3 to 7 things, the first one first" },
+					),
+				),
+				items: Type.Optional(Type.Array(Type.String(), { description: "For start: the ids of what Tota should work on" })),
+			}),
+			async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+				if (p.op === "start") {
+					const may = await ask(ctx, { kind: "day_ask", args: p });
+					if (!may.ok) throw new Error(may.text ?? "Stopped.");
+					const no = await approve(ctx, [], may.gate);
+					if (no) throw new Error(no.reason);
+				}
+				return handIn(ctx, "day_do", p);
 			},
 		});
 	}

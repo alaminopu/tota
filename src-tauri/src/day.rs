@@ -142,7 +142,7 @@ impl Calendar {
     }
 }
 
-async fn events(e: &Engine, date: NaiveDate) -> (Vec<CalEvent>, Option<String>) {
+pub(crate) async fn events(e: &Engine, date: NaiveDate) -> (Vec<CalEvent>, Option<String>) {
     let (feed, error) = e.calendar.feed(e.secrets().calendar_url.trim()).await;
     let Some(feed) = feed else { return (vec![], error) };
     match tokio::task::spawn_blocking(move || feed.on(date, &Local)).await {

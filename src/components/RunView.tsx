@@ -20,8 +20,10 @@ import GateCard from './GateCard';
 import Logo from './Logo';
 import { Act, Bit, Bits, Going, Lines, TOOL_ICONS, Under, type Tone } from './marks';
 import ChangeCard from './ChangeCard';
+import DayPlan from './DayPlan';
+import { planIn } from '../lib/plan';
 import ProposalCard from './ProposalCard';
-import { PrChanges, postReview, usePr } from './PullRequest';
+import { PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
 import ReportView from './Report';
 import Pages, { PageCard } from './Page';
 import { isPage, pagesOf } from '../lib/page';
@@ -38,6 +40,7 @@ export default function RunView({
   onBack,
   onStarted,
   onSub,
+  onPr,
   onSettings,
 }: {
   run: Run;
@@ -46,6 +49,7 @@ export default function RunView({
   onStarted: (id: string) => void;
   /** Asks for a new thread below this one. */
   onSub: () => void;
+  onPr: (pr: PrPageOf) => void;
   onSettings: () => void;
 }) {
   const messages = useMessages(run.id);
@@ -227,7 +231,7 @@ export default function RunView({
         <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (
         <>
-          {messages === null ? null : <Transcript run={run} tota={tota} messages={messages} waits={waits} onPage={showPage} onOpen={onStarted} onSettings={onSettings} />}
+          {messages === null ? null : <Transcript run={run} tota={tota} messages={messages} waits={waits} onPage={showPage} onOpen={onStarted} onPr={onPr} onSettings={onSettings} />}
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
@@ -289,7 +293,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
 
 // ---- conversation -----------------------------------------------------------
 
-function Transcript({ run, tota, messages, waits, onPage, onOpen, onSettings }: { onPage: (m: Message) => void; run: Run; tota: Tota; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
+function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettings }: { onPr: (pr: PrPageOf) => void; onPage: (m: Message) => void; run: Run; tota: Tota; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
   const end = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -308,6 +312,7 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onSettings }: 
     if (stick.current && box) box.scrollTop = box.scrollHeight;
   }, [messages, run.gates.length]);
 
+  const planned = planIn(messages, tota.desk?.plan, run.id);
   // Fold runs of tool calls together so the conversation stays readable.
   const blocks = useMemo(() => {
     const out: (Message | Message[])[] = [];
@@ -315,12 +320,12 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onSettings }: 
       if (m.role === 'tool' && (m.tool === 'submit_plan' || m.tool === 'ask_user')) continue;
       if (m.role === 'assistant' && !m.text.trim()) continue;
       const last = out[out.length - 1];
-      if (threadOf(m) || isPage(m)) out.push(m);
+      if (threadOf(m) || isPage(m) || m === planned) out.push(m);
       else if (m.role === 'tool' && Array.isArray(last)) last.push(m);
       else out.push(m.role === 'tool' ? [m] : m);
     }
     return out;
-  }, [messages]);
+  }, [messages, planned]);
 
   // Counted from your last message or decision, not from any earlier turn.
   const since = [...messages].reverse().find((m) => m.role === 'user' || (m.role === 'info' && DECISION.test(m.text)))?.at ?? run.createdAt;
@@ -334,6 +339,8 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onSettings }: 
           <ThreadCard key={b.id} m={b} thread={tota.runs.find((r) => r.id === threadOf(b))} onOpen={onOpen} />
         ) : isPage(b) ? (
           <PageCard key={b.id} m={b} onOpen={() => onPage(b)} />
+        ) : b === planned ? (
+          <DayPlan key={b.id} tota={tota} onOpen={onOpen} onPr={onPr} />
         ) : b.change ? (
           <ChangeCard key={b.id} m={b} run={run.id} tota={tota} />
         ) : (
@@ -418,12 +425,12 @@ const Bubble = React.memo(function Bubble({ m, onOpen, onSettings }: { m: Messag
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', open_pull_request: 'Opened pull request',
+  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', open_pull_request: 'Opened pull request',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', open_pull_request: 'Opening pull request',
+  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', open_pull_request: 'Opening pull request',
 };
 
 function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {

@@ -238,7 +238,7 @@ export default function App() {
               {ws && ws.path && <p className="dim">The last project, {ws.path}, was not found.</p>}
             </div>
           ) : run ? (
-            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSub={() => subThread(run)} onSettings={agentSettings} />
+            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSub={() => subThread(run)} onPr={(p) => { setRunId(null); setPr(p); }} onSettings={agentSettings} />
           ) : pr ? (
             <PullRequest key={pr.url} of={pr} tota={tota} onBack={() => setPr(null)} onOpen={setRunId} />
           ) : view === 'today' ? (

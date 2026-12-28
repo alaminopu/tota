@@ -202,7 +202,7 @@ pub fn look(e: &Engine, id: &str, args: &Value) -> Value {
     reply(e.get_run(id).and_then(|r| if !may(&r) { Err("This task works on its own.".into()) } else if args["op"] == "read" { read(e, &r, args["thread"].as_str().unwrap_or("").trim()) } else { Ok(list(e, &r)) }))
 }
 
-fn state(r: &Run) -> &'static str {
+pub(crate) fn state(r: &Run) -> &'static str {
     match r.status {
         Status::Queued => "queued",
         Status::Running => "working",
