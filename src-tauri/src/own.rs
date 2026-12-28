@@ -14,12 +14,15 @@ use std::path::Path;
 
 pub const TOOLS: [&str; 3] = ["tota_settings", "tota_routines", "tota_rules"];
 
-/// Only a task the user talks to. One that others wrote into, or that started by itself, has no say in how Tota works.
+/// Only a task the user talks to. One that others wrote into, such as an issue it came from or the log of a check,
+/// or that started by itself, has no say in how Tota works.
 pub fn may(e: &Engine, r: &Run) -> bool {
-    let own = |r: &Run| threads::may(r) && !r.untrusted && r.routine_id.is_none() && r.desk_key.is_none() && r.mode != "review";
+    let own = |r: &Run| threads::may(r) && !r.untrusted && r.routine_id.is_none() && r.desk_key.is_none() && r.source.is_none() && !r.heard_others && r.mode != "review";
     let mut up = r.parent.clone();
     let mut n = 0;
-    while let Some(p) = up.and_then(|id| e.get_run(&id).ok()) {
+    while let Some(id) = up {
+        // Nobody can tell anymore what a deleted one was.
+        let Ok(p) = e.get_run(&id) else { return false };
         if !own(&p) || n > 20 {
             return false;
         }
@@ -245,7 +248,7 @@ fn settings(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
     let c = e.config();
     let named = text(args, "project").filter(|p| !p.is_empty()).map(|p| project(e, r, &p)).transpose()?;
     if args["op"] != "set" {
-        return Ok(Answer::Text(show_settings(&c, named.as_deref().filter(|w| !w.is_empty()).unwrap_or(&r.workspace))));
+        return Ok(Answer::Text(show_settings(&c, named.as_deref().unwrap_or(&r.workspace))));
     }
     let wanted = args["changes"].as_array().filter(|c| !c.is_empty()).ok_or("Say what to change.")?;
     let mut rows = vec![];
@@ -307,6 +310,7 @@ fn settings(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
     Ok(Answer::Change(Box::new(Plan { ask, change: Change { area: "settings".into(), rows, edit: Edit::Settings(edits), ..Default::default() } })))
 }
 
+/// Without a project, only what is for all of them.
 fn show_settings(c: &Config, workspace: &str) -> String {
     let general = tree(c, workspace);
     let line = |k: &Key, v: &Value| format!("- {} = {} ({}; {})", k.name, k.kind.show(v), k.label, k.kind.choices());
@@ -314,8 +318,10 @@ fn show_settings(c: &Config, workspace: &str) -> String {
     out.extend(GENERAL.iter().map(|k| line(k, general.pointer(k.at).unwrap_or(&Value::Null))));
     out.push(format!("How far Tota goes by itself with new work{}. Without a project it is for all, with one it is for that project only:", if c.desk.on { "" } else { " (switched off as a whole; the user turns it on in Settings, Automation)" }));
     out.extend(LEVELS.iter().map(|k| line(k, &general["desk"][&k.at[1..]])));
-    out.push(format!("For the project {}:", place(workspace)));
-    out.extend(PROJECT.iter().map(|k| line(k, general.pointer(&pointer(workspace, k.at)).unwrap_or(&Value::Null))));
+    if !workspace.is_empty() {
+        out.push(format!("For the project {}:", place(workspace)));
+        out.extend(PROJECT.iter().map(|k| line(k, general.pointer(&pointer(workspace, k.at)).unwrap_or(&Value::Null))));
+    }
     if c.workspaces.get(workspace).is_some_and(|w| w.levels.is_some()) {
         let own = levels(c, workspace);
         out.extend(LEVELS.iter().map(|k| line(k, &own[&k.at[1..]])));
