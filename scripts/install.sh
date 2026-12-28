@@ -55,12 +55,20 @@ started() {
   for pid in $(running); do below "$pid"; done
 }
 
+# Where a running app keeps its tasks: ~/.tota, unless it was started with another folder.
+home_of() {
+  local own
+  own=$(ps -Eww -o command= -p "$1" | tr ' ' '\n' | sed -n 's/^TOTA_HOME=//p' | head -1)
+  echo "${own:-$HOME/.tota}"
+}
+
 # Tasks would be cut off. Without a running app, nothing works on them.
 check_tasks() {
   [ -z "$force" ] && [ -n "$(running)" ] || return 0
-  local busy quiet=0
-  # The app in Applications always uses ~/.tota. A development version may use another folder.
-  busy=$( (grep -lE '"status": *"(queued|running|waiting)"' "$HOME"/.tota/runs/*.json "${TOTA_HOME:-$HOME/.tota}"/runs/*.json 2>/dev/null || true) | sort -u | wc -l | tr -d ' ')
+  local busy quiet=0 homes
+  homes=$(for pid in $(running); do home_of "$pid"; done | sort -u)
+  # What an app that is not open left unfinished holds up nothing.
+  busy=$(echo "$homes" | while read -r home; do grep -lE '"status": *"(queued|running|waiting)"' "$home"/runs/*.json 2>/dev/null || true; done | wc -l | tr -d ' ')
   [ "$busy" = 0 ] || fail "Tota is still busy with $busy task(s), or they wait for you. Finish or stop them first, or add --force."
   # A finished task may still be opening its pull request. Between two steps of that it is quiet for a moment.
   for _ in $(seq 1 150); do
