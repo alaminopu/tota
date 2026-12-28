@@ -488,6 +488,7 @@ impl Engine {
             care: false,
             caring: false,
             care_rounds: 0,
+            care_tries: 0,
             care_seen: vec![],
             asked: vec![],
             auto_sha: None,
@@ -1950,6 +1951,8 @@ impl Engine {
             r.worktree = None;
             r.branch = None;
             r.outcome = Some("discarded".into());
+            r.care = false;
+            r.asked.clear();
             r.status = Status::Done;
         });
         self.say(id, "info", "Discarded the changes.");

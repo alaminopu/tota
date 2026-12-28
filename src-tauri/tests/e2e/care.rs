@@ -22,6 +22,9 @@ fn thread(id: &str, comments: &[Value]) -> Value {
 fn maya(n: &str, body: &str) -> Value {
     thread(&format!("T{n}"), &[said(&format!("m{n}"), "maya", "MEMBER", OLD, body)])
 }
+fn comments(threads: &[Value]) -> String {
+    json!({ "data": { "viewer": { "login": "sam" }, "repository": { "p7": { "latestReviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } }).to_string()
+}
 
 /// A task whose pull request the user has opened.
 async fn opened(name: &str) -> Option<C> {
@@ -50,7 +53,7 @@ impl C {
         let put = |file: &str, v: Value| std::fs::write(self.t.repo.join("../gh.d").join(file), v.to_string()).unwrap();
         put("pr-view", json!({ "url": URL, "number": 7, "state": "OPEN", "isDraft": false, "reviewDecision": "APPROVED", "headRefOid": self.tip(),
             "statusCheckRollup": [{ "name": "test", "conclusion": checks, "detailsUrl": "https://github.com/acme/app/actions/runs/1/job/2" }] }));
-        put("api-graphql", json!({ "data": { "viewer": { "login": "sam" }, "repository": { "p7": { "latestReviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } }));
+        std::fs::write(self.t.repo.join("../gh.d/api-graphql"), comments(threads)).unwrap();
     }
     fn log(&self) -> String {
         std::fs::read_to_string(self.t.repo.join("../gh.log")).unwrap_or_default()
@@ -173,6 +176,60 @@ async fn nothing_is_answered_before_its_change_is_out() {
     let id = c.t.start(&tools(&[]), "ask").await;
     c.t.done(&id).await;
     assert!(care::set(e, &id, true).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_that_were_not_posted_are_not_forgotten() {
+    let Some(c) = opened("care-unposted").await else { return };
+    let e = &c.t.engine;
+    let mut cfg = e.config();
+    cfg.workspaces.entry(c.run().workspace).or_default().auto_merge = true;
+    e.save_config(cfg).unwrap();
+    e.set_access(&c.id, true, false).await.unwrap();
+    let fail = c.t.repo.join("../gh.d/mutation.fail");
+    std::fs::write(&fail, "GitHub is down").unwrap();
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    care::set(e, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the news", |r| r.messages.iter().any(|m| m.role == "error" && m.text.contains("GitHub is down"))).await;
+    let pushed = c.tip();
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    let r = c.round().await;
+    assert!(r.asked.len() == 1 && r.care_tries >= 1 && !c.log().contains("pr merge"), "it waits with merging: {r:#?}");
+
+    // Once it works again they are posted, and the agent has nothing to do for that.
+    std::fs::remove_file(&fail).unwrap();
+    let r = c.round().await;
+    assert_eq!((r.asked.len(), r.care_tries, c.told("Answered 1 review comment and resolved 1."), c.told("Looking at")), (0, 0, 1, 1));
+    assert!(c.tip() == pushed && !c.log().contains("pr merge"));
+
+    // What the agent leaves out is asked again. If it says nothing at all, the user hears of it, and nothing is merged.
+    c.show("SUCCESS", &[maya("2", "And z"), maya("3", "SKIP this")]);
+    c.round().await;
+    assert_eq!((c.told("Looking at 2"), c.told("Answered 1")), (1, 2));
+    c.show("SUCCESS", &[maya("3", "SKIP this")]);
+    let r = c.round().await;
+    assert!(r.auto_held && c.told("without an answer") == 1 && c.told("Looking at 1") == 2, "{r:#?}");
+    c.round().await;
+    assert!(!c.log().contains("pr merge"));
+
+    // GitHub that keeps refusing is not asked forever.
+    std::fs::write(&fail, "Not allowed").unwrap();
+    care::set(e, &c.id, true).await.unwrap();
+    c.show("SUCCESS", &[maya("4", "And w")]);
+    for _ in 0..7 {
+        c.round().await;
+    }
+    assert!(c.run().auto_held && c.told("could not be posted: ") == 1, "{:#?}", c.run());
+
+    // With the changes thrown away, there is nothing left to look after.
+    e.discard(&c.id).await.unwrap();
+    std::fs::remove_file(&fail).unwrap();
+    let state = || (sh(&c.t.repo, "git --git-dir ../github.git for-each-ref"), c.log().matches("mutation").count(), c.told("Looking at"));
+    let before = state();
+    std::fs::write(c.t.repo.join("../gh.d/api-graphql"), comments(&[maya("5", "One more")])).unwrap();
+    let r = c.round().await;
+    assert!(!r.care && care::set(e, &c.id, true).await.is_err());
+    assert_eq!(state(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]

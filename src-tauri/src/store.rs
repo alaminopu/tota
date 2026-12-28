@@ -705,6 +705,9 @@ pub struct Run {
     pub caring: bool,
     #[serde(default)]
     pub care_rounds: u32,
+    /// How often its answers could not be posted. They wait in `asked`.
+    #[serde(default)]
+    pub care_tries: u32,
     /// The last word of each talk it has taken up.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub care_seen: Vec<String>,

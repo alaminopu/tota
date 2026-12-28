@@ -108,9 +108,9 @@ fn fake_gh(bin: &Path) {
     } else {
         let gh = bin.join("gh");
         // A test can answer `gh pr list` with a file ../gh.d/pr-list (pr-list-review
-        // for the ones that wait for the user's review, pr-list-named if only some of those ask by name, pr-list-open for every open one), and so on, let it fail with pr-list.fail, or
+        // for the ones that wait for the user's review, pr-list-named if only some of those ask by name, pr-list-open for every open one), and so on, let it fail with pr-list.fail (mutation.fail for what changes something), or
         // say what GitHub reports about PR 7 in ../gh.json, and read what was asked in ../gh.log.
-        let script = format!("#!/bin/sh\ncase \"$*\" in *user-review-requested*) if [ -f ../gh.d/pr-list-named ]; then set -- pr list-named \"$@\"; else set -- pr list-review \"$@\"; fi;; *review-requested*) set -- pr list-review \"$@\";; *'--limit 1000'*) [ -f ../gh.d/pr-list-open ] && set -- pr list-open;; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\ncase \"$*\" in *'--input -'*) cat >> ../gh.log; echo >> ../gh.log; [ -f ../gh.d/refuse ] && {{ cat ../gh.d/refuse >&2; exit 1; }};; esac\n[ -f \"../gh.d/$1-$2.fail\" ] && {{ cat \"../gh.d/$1-$2.fail\" >&2; exit 1; }}\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
+        let script = format!("#!/bin/sh\ncase \"$*\" in *user-review-requested*) if [ -f ../gh.d/pr-list-named ]; then set -- pr list-named \"$@\"; else set -- pr list-review \"$@\"; fi;; *review-requested*) set -- pr list-review \"$@\";; *'--limit 1000'*) [ -f ../gh.d/pr-list-open ] && set -- pr list-open;; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\ncase \"$*\" in *'--input -'*) cat >> ../gh.log; echo >> ../gh.log; [ -f ../gh.d/refuse ] && {{ cat ../gh.d/refuse >&2; exit 1; }};; esac\ncase \"$*\" in *mutation*) [ -f ../gh.d/mutation.fail ] && {{ cat ../gh.d/mutation.fail >&2; exit 1; }};; esac\n[ -f \"../gh.d/$1-$2.fail\" ] && {{ cat \"../gh.d/$1-$2.fail\" >&2; exit 1; }}\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
         std::fs::write(&gh, script).unwrap();
         assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
     }
@@ -167,7 +167,7 @@ fn script(messages: &[Value]) -> Value {
         "Reviewers" if prompt.contains("answer_comments") => {
             let ids: Vec<&str> = prompt.split("## [").skip(1).filter_map(|p| p.split(']').next()).collect();
             // Every comment is settled, except one it doesn't agree with.
-            let answers: Vec<Value> = prompt.split("## [").skip(1).zip(&ids).map(|(p, id)| json!({ "comment": id, "reply": format!("Reply to {id}"), "settled": !p.contains("DISAGREE") })).collect();
+            let answers: Vec<Value> = prompt.split("## [").skip(1).zip(&ids).filter(|(p, _)| !p.contains("SKIP")).map(|(p, id)| json!({ "comment": id, "reply": format!("Reply to {id}"), "settled": !p.contains("DISAGREE") })).collect();
             let file = if prompt.contains("SENSITIVE") { "src/auth/login.ts" } else { "auto.txt" };
             vec![call("write", json!({ "path": file, "content": format!("care {users}\n") })), call("answer_comments", json!({ "answers": answers })), say("Answered.")]
         }

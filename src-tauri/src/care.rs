@@ -19,6 +19,8 @@ const WAIT_MS: u64 = 120_000;
 const MAX_ROUNDS: u32 = 10;
 /// More would not fit a careful look. The rest comes next.
 const AT_ONCE: usize = 15;
+/// How often posting an answer is tried, one look apart.
+const MAX_TRIES: u32 = 5;
 const MAX_REPLY: usize = 3000;
 const HEAD: &str = "Reviewers commented on the pull request.";
 
@@ -45,6 +47,10 @@ pub async fn set(e: &Arc<Engine>, id: &str, on: bool) -> Result<(), String> {
     e.audit(if on { "look_after" } else { "look_after_off" }, r.pr.as_ref().map_or("", |p| &p.url), Some(id));
     e.update(id, |r| {
         r.care = on;
+        r.care_tries = 0;
+        if !on && !r.caring {
+            r.asked.clear();
+        }
         if on {
             r.care_rounds = 0;
             r.auto_rounds = 0;
@@ -68,11 +74,15 @@ pub async fn set(e: &Arc<Engine>, id: &str, on: bool) -> Result<(), String> {
 pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
     let Ok(r) = e.get_run(id) else { return Now::Quiet };
     let Some(pr) = r.pr.as_ref().filter(|p| p.state == "OPEN") else { return Now::Quiet };
-    if !r.care || r.auto_held {
+    if !r.care || r.auto_held || r.worktree.is_none() {
         return Now::Quiet;
     }
     // Not knowing is no reason to go on as if there were none.
     if e.paused() || r.caring || r.active() || r.status != Status::Done || e.held(id) {
+        return Now::Busy;
+    }
+    if !r.asked.is_empty() {
+        deliver(e, id, &r).await;
         return Now::Busy;
     }
     let repo = Path::new(&r.workspace);
@@ -194,24 +204,43 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
     if !r.caring {
         return;
     }
-    post(e, id, &r).await;
-    // Only now, so that nothing else happens to the pull request before, and closing the app doesn't lose them.
-    e.update(id, |r| {
-        r.caring = false;
-        r.asked.clear();
-    });
+    if may(&r) && r.asked.iter().all(|a| a.answer.is_none()) {
+        e.hand_back(id, "It left the review comments without an answer.");
+    }
+    deliver(e, id, &r).await;
 }
 
-async fn post(e: &Engine, id: &str, r: &Run) {
+/// Post the answers. The round only counts as done after that, so that nothing else happens to the pull request before,
+/// and closing the app doesn't lose them. What can't be posted is tried again at the next look.
+async fn deliver(e: &Engine, id: &str, r: &Run) {
+    let failed = post(e, id, r).await;
+    let tries = if failed.is_some() { r.care_tries + 1 } else { 0 };
+    let (left, why) = failed.unwrap_or_default();
+    e.update(id, |now| {
+        // What it left out is asked again.
+        now.care_seen.retain(|s| !r.asked.iter().any(|a| a.answer.is_none() && a.last == *s));
+        now.caring = false;
+        now.care_tries = tries;
+        now.asked = left;
+    });
+    if tries == 1 {
+        e.say(id, "error", format!("Not every answer to the reviewers could be posted: {why} Tota tries again."));
+    } else if tries >= MAX_TRIES {
+        e.hand_back(id, &format!("Its answers to the reviewers could not be posted: {why}"));
+    }
+}
+
+/// The answers that could not be posted, and why.
+async fn post(e: &Engine, id: &str, r: &Run) -> Option<(Vec<Ask>, String)> {
     let answers: Vec<&Ask> = r.asked.iter().filter(|a| a.answer.is_some()).collect();
-    let (Some(pr), false) = (&r.pr, answers.is_empty()) else { return };
+    let (Some(pr), false) = (&r.pr, answers.is_empty()) else { return None };
     let repo = Path::new(&r.workspace);
     // Someone may have settled or added something meanwhile.
     let now = match integrations::talks(e, &pr.url, repo).await {
         Ok(now) => now,
-        Err(why) => return e.say(id, "error", format!("The answers to the reviewers were not posted: {why}")),
+        Err(why) => return Some((answers.into_iter().cloned().collect(), why)),
     };
-    let (mut said, mut done, mut failed) = (0, 0, None);
+    let (mut said, mut done, mut left, mut reason) = (0, 0, vec![], String::new());
     for a in answers {
         let (Some((text, settled)), Some(t)) = (&a.answer, now.iter().find(|t| t.id == a.thread)) else { continue };
         let settle = *settled && !a.whole && t.last == a.last;
@@ -220,7 +249,10 @@ async fn post(e: &Engine, id: &str, r: &Run) {
                 said += 1;
                 done += usize::from(resolved);
             }
-            Err(why) => failed = Some(why),
+            Err(why) => {
+                left.push(a.clone());
+                reason = why;
+            }
         }
     }
     if said > 0 {
@@ -228,9 +260,7 @@ async fn post(e: &Engine, id: &str, r: &Run) {
         let resolved = if done > 0 { format!(" and resolved {done}") } else { String::new() };
         e.say(id, "info", format!("Answered {said} review comment{}{resolved}.", if said == 1 { "" } else { "s" }));
     }
-    if let Some(why) = failed {
-        e.say(id, "error", format!("Not every answer could be posted: {why}"));
-    }
+    (!left.is_empty()).then_some((left, reason))
 }
 
 /// This round did not come to its end, so what was asked counts as new again.
