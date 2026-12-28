@@ -2554,6 +2554,22 @@ fn own_group(cmd: &mut Command) {
     cmd.process_group(0);
 }
 
+/// How long to wait until a worker and its children stand still. One that hangs in the system never does.
+#[cfg(unix)]
+const FREEZE: Duration = Duration::from_secs(1);
+
+/// Every process with its parent, and whether it can start others no more. Empty if that can't be told.
+#[cfg(unix)]
+fn processes() -> Vec<(u32, u32, bool)> {
+    let out = std::process::Command::new("ps").args(["-axo", "pid=,ppid=,stat="]).output();
+    let out = out.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let row = |line: &str| {
+        let mut it = line.split_whitespace();
+        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.starts_with(['T', 't', 'Z'])))
+    };
+    out.lines().filter_map(row).collect()
+}
+
 /// Kill a worker and everything below it. pi starts shells in their own
 /// process groups, so killing only the worker's group would leave them behind.
 fn kill_tree(pid: u32) {
@@ -2566,25 +2582,26 @@ fn kill_tree(pid: u32) {
             // SAFETY: plain syscall on this worker's own group and descendants.
             unsafe { libc::kill(p, sig) };
         };
-        // Freeze before looking, or a child started in between would escape.
+        // Freeze before looking, or a child started in between would escape. A busy computer takes a moment to freeze
+        // them, so a look only counts once they all are.
         signal(-(pid as i32), libc::SIGSTOP);
         let mut tree = vec![pid];
+        let until = std::time::Instant::now() + FREEZE;
         loop {
-            let table = std::process::Command::new("ps").args(["-axo", "pid=,ppid="]).output();
-            let table = table.map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+            let table = processes();
             let before = tree.len();
-            for line in table.lines() {
-                let mut it = line.split_whitespace().filter_map(|n| n.parse::<u32>().ok());
-                if let (Some(p), Some(parent)) = (it.next(), it.next())
-                    && tree.contains(&parent)
-                    && !tree.contains(&p)
-                {
-                    signal(p as i32, libc::SIGSTOP);
-                    tree.push(p);
+            for (p, parent, _) in &table {
+                if tree.contains(parent) && !tree.contains(p) {
+                    signal(*p as i32, libc::SIGSTOP);
+                    tree.push(*p);
                 }
             }
-            if tree.len() == before {
+            let frozen = !table.is_empty() && table.iter().all(|(p, _, still)| *still || !tree.contains(p));
+            if (frozen && tree.len() == before) || std::time::Instant::now() > until {
                 break;
+            }
+            if !frozen {
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
         signal(-(pid as i32), libc::SIGKILL);
@@ -2888,6 +2905,31 @@ pub fn unmarked(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each command runs in a group of its own, so it has to be found, also when it starts at that very moment.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_escapes_while_it_is_being_started() {
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+        for round in 0..20u32 {
+            let mark = format!("{}.{round}", 700_000 + std::process::id());
+            // Says that it starts a command, and then does.
+            let script = "use POSIX; $| = 1; print 'x'; my $t = $ARGV[1]; 1 while $t-- > 0; if (!fork) { POSIX::setsid(); exec '/bin/bash', '-c', \"sleep $ARGV[0]; true\" } sleep 60";
+            let mut cmd = Command::new("perl");
+            cmd.args(["-e", script, &mark, &(round * 1000).to_string()]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+            let mut worker = cmd.spawn().unwrap();
+            worker.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+            let at = std::time::Instant::now();
+            kill_tree(worker.id());
+            // It stands still long before the wait ends.
+            assert!(at.elapsed() < FREEZE, "{:?}", at.elapsed());
+            let _ = worker.wait();
+            let left = Command::new("pgrep").args(["-f", &format!("sleep {mark}")]).output().unwrap().stdout;
+            assert!(left.is_empty(), "round {round} left {}", String::from_utf8_lossy(&left));
+        }
+    }
 
     #[test]
     fn nothing_ends_a_block_early() {
