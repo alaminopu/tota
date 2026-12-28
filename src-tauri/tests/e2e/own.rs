@@ -157,7 +157,7 @@ async fn only_a_task_the_user_talks_to_changes_tota() {
     let below = all[2].clone();
     let id = t.start_with(&steps, "ask", |r| r.parent = Some(below)).await;
     t.done(&id).await;
-    all.push(id);
+    all.push(id.clone());
     for id in &all {
         let r = t.engine.get_run(id).unwrap();
         assert!(changes(&r).is_empty() && !own::may(&t.engine, &r), "{r:#?}");
