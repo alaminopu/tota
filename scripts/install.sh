@@ -58,7 +58,12 @@ started() {
 # Where a running app keeps its tasks: ~/.tota, unless it was started with another folder.
 home_of() {
   local own
-  own=$(ps -Eww -o command= -p "$1" | tr ' ' '\n' | sed -n 's/^TOTA_HOME=//p' | head -1)
+  # Up to the next variable, as a folder can have spaces in its name.
+  own=$(ps -Eww -o command= -p "$1" | sed -nE 's/.* TOTA_HOME=//;t found
+b
+:found
+s/ [A-Za-z_][A-Za-z0-9_]*=.*//
+p')
   echo "${own:-$HOME/.tota}"
 }
 
