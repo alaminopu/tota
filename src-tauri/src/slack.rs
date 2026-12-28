@@ -111,8 +111,15 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
             if t.wrote {
                 all.retain(|m| !same(m));
             }
-            if let Some(m) = t.item.clone().filter(|m| recent(&m.latest) && !all.iter().any(same)) {
-                all.push(m);
+            let Some(new) = t.item.clone().filter(|m| recent(&m.latest)) else { continue };
+            // Named, but silent so far: one line, with the replies since.
+            match all.iter_mut().find(|m| same(m)) {
+                Some(m) if slack_time(&new.latest) > slack_time(&m.latest) => {
+                    m.text = if new.text.contains(&m.text) { new.text } else { format!("{}\n{}", m.text, new.text) };
+                    (m.latest, m.user) = (new.latest, new.user);
+                }
+                Some(_) => {}
+                None => all.push(new),
             }
         }
     }
