@@ -375,7 +375,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .tool-dot.ok { background: var(--hover); color: var(--ink-3); }
 .tool-dot.ok:is(.did-edit, .did-write) { background: var(--accent-bg); color: var(--accent-ink); }
 .tool-dot.ok:is(.did-bash, .did-setup) { background: var(--amber-bg); color: var(--amber); }
-.tool-dot.ok:is(.did-serve, .did-look, .did-submit_evidence, .did-submit_review) { background: var(--sage-bg); color: var(--sage); }
+.tool-dot.ok:is(.did-serve, .did-look, .did-submit_evidence, .did-submit_review, .did-open_pull_request) { background: var(--sage-bg); color: var(--sage); }
 .tool-dot.ok:is(.did-propose, .did-save_project_notes) { background: var(--violet-bg); color: var(--violet); }
 .tool-dot.bad { background: var(--coral-bg); color: var(--coral); }
 .tool-arg { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -513,6 +513,10 @@ button.feed-title:hover { color: var(--accent-ink); }
 .diff-more { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 8px; color: var(--accent-ink); border-top: 1px solid var(--line); position: sticky; left: 0; }
 .decide { position: sticky; bottom: -28px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 18px calc(-1 * var(--pad)) -28px; padding: 12px var(--pad); background: var(--sheet); border-top: 1px solid var(--line); }
 .pr-form { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+/* Where a pull request goes, and what it brings along. */
+.going { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 16px; font-size: 13px; color: var(--ink-2); }
+.going summary { display: flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px; }
+.going ul { max-height: 130px; margin: 6px 0 0; padding-left: 19px; overflow: auto; color: var(--ink-3); }
 .pr-form-foot { display: flex; align-items: center; gap: 16px; }
 .pr-form-foot .btns { margin-left: auto; }
 
@@ -720,8 +724,6 @@ button.feed-title:hover { color: var(--accent-ink); }
 .gate ~ .need-open:hover { color: var(--ink); }
 .run-chev.fold { transform: rotate(90deg); }
 .run-chev.fold.open { transform: rotate(-90deg); }
-.run-row:hover .run-chev.fold:not(.open) { transform: rotate(90deg); }
-.run-row:hover .run-chev.fold.open { transform: rotate(-90deg); }
 
 .desk-row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 52px; margin: 0 -10px; padding: 7px 10px; border-radius: 8px; }
 .desk-row:hover { background: var(--subtle); }
@@ -866,6 +868,10 @@ button.feed-title:hover { color: var(--accent-ink); }
 /* ---- task lists ---- */
 .run-line { position: relative; }
 .run-line .run-row { padding-right: 46px; }
+/* Beside the row, which opens the task. */
+.run-chev-gap { flex: none; width: 15px; }
+.run-fold { position: absolute; right: 30px; top: 50%; display: grid; place-items: center; width: 28px; height: 32px; margin-top: -16px; border-radius: 8px; }
+.run-fold:hover { background: var(--hover); }
 .run-line > .menu-wrap { position: absolute; right: -2px; top: 50%; margin-top: -16px; }
 .run-line > .menu-wrap > .btn { opacity: 0.6; box-shadow: none; background: none; color: var(--ink-3); transition: opacity 0.15s; }
 .run-line:hover > .menu-wrap > .btn, .run-line > .menu-wrap > .btn:focus-visible, .run-line > .menu-wrap > .btn[aria-expanded='true'] { opacity: 1; }

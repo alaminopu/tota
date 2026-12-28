@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Check, CheckCheck, CircleHelp, ClipboardList, FileWarning, Gauge, Pencil, Plug, Send, Terminal, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCheck, CircleHelp, ClipboardList, FileDiff, FileWarning, Gauge, GitPullRequest, Pencil, Plug, Send, Terminal, X } from 'lucide-react';
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { canEdit } from '../lib/format';
+import { canEdit, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
 import { Code } from './Code';
 import Logo from './Logo';
+import { Bit, Bits, Going, Lines } from './marks';
 import { Md } from './ui';
 
 /** One decision the agent is waiting on. Used in Today and inside a task. */
@@ -169,6 +170,8 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
     );
   }
 
+  if (gate.kind === 'pr') return <PrGate run={run} p={p} busy={busy} answer={answer} />;
+
   if (gate.kind === 'steps') {
     return (
       <Shell icon={<Gauge size={16} />} title="Keep going?" sub={`This task has taken ${p.steps} steps, which is your limit.`}>
@@ -224,6 +227,52 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   );
 }
 
+/** The agent was asked for a pull request. This is all that would go out. */
+function PrGate({ run, p, busy, answer }: { run: Run; p: Gate['payload']; busy: boolean; answer: (r: Record<string, unknown>) => Promise<void> }) {
+  const [title, setTitle] = useState(String(p.title ?? ''));
+  const [draft, setDraft] = useState(!!p.draft);
+  const [note, setNote] = useState('');
+  const warnings: string[] = Array.isArray(p.warnings) ? p.warnings : [];
+  return (
+    <Shell tone="sage" icon={<GitPullRequest size={16} />} title={p.update ? 'Update the pull request?' : 'Open this pull request?'}>
+      <input className="field" aria-label={p.update ? 'Commit message' : 'Pull request title'} value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+      {p.body && (
+        <div className="gate-doc">
+          <Md text={String(p.body)} />
+        </div>
+      )}
+      <Bits>
+        {p.files > 0 && <Bit icon={FileDiff} tone="blue" name="Changed files">{plural(Number(p.files), 'changed file')}</Bit>}
+        {p.files > 0 && <Lines add={Number(p.additions)} del={Number(p.deletions)} />}
+      </Bits>
+      {!p.update && <Going to={{ base: String(p.base), commits: Array.isArray(p.commits) ? p.commits : [] }} from={run.baseBranch} />}
+      {[...(p.uncommitted ? ['It also includes the uncommitted edits you started from.'] : []), ...warnings].map((w) => (
+        <div key={w} className="warn">
+          <AlertTriangle size={14} />
+          {w}
+        </div>
+      ))}
+      <input className="field" placeholder="If you decline, say what to change (optional)" value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} />
+      <div className="gate-actions">
+        {!p.update && (
+          <label className="check">
+            <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
+            Draft
+          </label>
+        )}
+        <button className="btn no" disabled={busy} onClick={() => void answer({ approved: false, feedback: note.trim() || undefined })}>
+          <X size={14} />
+          Not yet
+        </button>
+        <button className="btn yes" disabled={busy || !title.trim()} onClick={() => void answer({ approved: true, title: title.trim(), draft })}>
+          <Check size={14} />
+          {busy ? 'Pushing…' : p.update ? 'Push update' : `Open${draft ? ' draft' : ''}`}
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
 function Shell({
   icon,
   tone = 'amber',
@@ -232,7 +281,7 @@ function Shell({
   children,
 }: {
   icon: React.ReactNode;
-  tone?: 'amber' | 'violet' | 'coral';
+  tone?: 'amber' | 'violet' | 'coral' | 'sage';
   title: string;
   sub?: string;
   children: React.ReactNode;

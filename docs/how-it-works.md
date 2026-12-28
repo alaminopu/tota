@@ -5,6 +5,8 @@
 3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
 4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
+**Pull requests:** choose **Open pull request** on a finished task, or just write "open a pull request". The agent then shows you the title, where it goes and what is in it, and it opens once you agree. If the branch you started from is not on GitHub or GitLab, the pull request goes to the main branch instead. Earlier commits of yours that would be in it are listed first.
+
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.
 
 You can run tasks in several projects at once. The sidebar lists your projects and what is waiting in each.
@@ -69,7 +71,7 @@ On Autopilot a task runs without plan approvals or questions, and Tota opens the
 It stops and hands the task back when:
 
 - the change touches a sensitive file, may contain a credential, or is very large
-- the pull request would include your own uncommitted changes
+- the pull request would include your own uncommitted changes, or commits you have not pushed
 - the checks still fail after three attempts, or the agent finds nothing to change
 - the task reaches its step limit or your daily spending limit
 - someone else pushed a commit to the pull request and its checks fail

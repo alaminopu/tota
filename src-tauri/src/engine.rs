@@ -88,6 +88,10 @@ pub struct PublishRequest {
     pub body: String,
     pub draft: bool,
     pub report_back: bool,
+    /// How many of their own earlier commits the user was told would be in it.
+    pub commits: usize,
+    /// The branch the user was told it goes to. Empty when nobody was asked.
+    pub base: String,
 }
 
 pub struct Engine {
@@ -388,6 +392,7 @@ impl Engine {
             autopilot: req.autopilot && edits,
             no_ask: req.no_ask && edits,
             allowed: vec![],
+            pr_ok: None,
             auto_rounds: 0,
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
@@ -629,11 +634,13 @@ impl Engine {
 
     async fn drive(self: Arc<Self>, id: String, mut rx: mpsc::UnboundedReceiver<Cmd>) {
         let finished = loop {
+            // A pull request that is being opened is not cut off halfway: it may exist already.
+            let mut opening = None;
             let end = match self.wait_for_slot(&id, &mut rx).await {
                 Some(end) => end,
                 None => match self.prepare(&id, &mut rx).await {
                     Ok(Some(end)) => end,
-                    Ok(None) => self.work(&id, &mut rx).await,
+                    Ok(None) => self.work(&id, &mut rx, &mut opening).await,
                     Err(e) => End::Failed(e),
                 },
             };
@@ -642,6 +649,10 @@ impl Engine {
             }
             let mut finished = matches!(end, End::Finished);
             self.finish(&id, end).await;
+            // It shows as stopped by now, but nothing else may touch it before that is over.
+            if let Some(opening) = opening {
+                let _ = opening.await;
+            }
 
             // Hand over in one step: either a message arrived while finishing
             // and we carry on, or the run is free for others.
@@ -980,6 +991,9 @@ impl Engine {
             "read,grep,find,ls,ask_user,git_read,pr_read"
         };
         let mut tools = tools.to_string();
+        if r.edits() && !r.sets_up {
+            tools += ",open_pull_request";
+        }
         if r.mode == "review" {
             tools += ",submit_review";
         }
@@ -1054,7 +1068,7 @@ impl Engine {
         })
     }
 
-    async fn work(&self, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>) -> End {
+    async fn work(self: &Arc<Self>, id: &str, rx: &mut mpsc::UnboundedReceiver<Cmd>, opening: &mut Option<tokio::task::JoinHandle<()>>) -> End {
         let r = match self.get_run(id) {
             Ok(r) => r,
             Err(e) => return End::Failed(e),
@@ -1161,6 +1175,31 @@ impl Engine {
                                     };
                                     let answer = proposals::reply(answer).to_string();
                                     let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer }));
+                                });
+                                calls.insert(key, task.abort_handle());
+                            }
+                            Flow::Pr(call, args) => {
+                                let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
+                                let agreed = args.is_null().then(|| {
+                                    let (me, id) = (me.clone(), id.clone());
+                                    let (tx, rx) = tokio::sync::oneshot::channel();
+                                    *opening = Some(tokio::spawn(async move {
+                                        // With nobody left to tell, the user should still know.
+                                        if let Err(Err(why)) = tx.send(me.open_agreed(&id).await) {
+                                            me.say(&id, "error", format!("The pull request was not opened: {why}"));
+                                        }
+                                    }));
+                                    rx
+                                });
+                                let task = tokio::spawn(async move {
+                                    let answer = match agreed {
+                                        Some(opened) => proposals::reply(opened.await.unwrap_or_else(|_| Err("Stopped.".into()))),
+                                        None => match me.offer_pr(&id, &args).await {
+                                            Ok(gate) => json!({ "ok": true, "gate": gate }),
+                                            Err(text) => json!({ "ok": false, "text": text }),
+                                        },
+                                    };
+                                    let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer.to_string() }));
                                 });
                                 calls.insert(key, task.abort_handle());
                             }
@@ -1274,6 +1313,16 @@ impl Engine {
             if gate.kind == "plan" && response["approved"] == true {
                 r.plan_first = false;
             }
+            if gate.kind == "pr" && response["approved"] == true {
+                let mut p = gate.payload.clone();
+                if let Some(title) = response["title"].as_str().filter(|t| !t.trim().is_empty()) {
+                    p["title"] = json!(title);
+                }
+                if let Some(draft) = response["draft"].as_bool() {
+                    p["draft"] = json!(draft);
+                }
+                r.pr_ok = Some(p);
+            }
             if response["approved"] == true && response["remember"] == true {
                 // Its next message starts a new worker, which has to know too.
                 let kinds = gate.payload["kinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from));
@@ -1291,6 +1340,7 @@ impl Engine {
             "plan" => (if approved { "You approved the plan.".into() } else { "You asked for a different plan.".to_string() }, "plan"),
             "command" => (format!("{word}: {}", s(&gate.payload["command"])), "command"),
             "tool" => (format!("{word}: {} in {}", s(&gate.payload["tool"]), s(&gate.payload["server"])), "integration"),
+            "pr" => (format!("{word}: {} \"{}\"", if gate.payload["update"].is_string() { "updating the pull request with" } else { "opening a pull request," }, s(&gate.payload["title"])), "prompt"),
             "path" => (format!("{word} editing {}", s(&gate.payload["path"])), "sensitive_path"),
             "steps" => (if approved { "You let it keep going.".into() } else { "You stopped it at the step limit.".to_string() }, "step_limit"),
             "question" => (format!("You answered: {}", response["answer"].as_str().unwrap_or("(skipped)")), "question"),
@@ -1427,27 +1477,111 @@ impl Engine {
     }
 
     fn settle(&self, id: &str, outcome: &str, tree: &str) {
+        // The agent's own pull request came through, but the agent broke off. That stays as it is.
+        let own = matches!(self.live.lock().unwrap().get(id), Some(Owner::Worker(_)));
         self.update(id, |r| {
             r.outcome = Some(outcome.into());
             r.settled_tree = Some(tree.into());
-            r.status = Status::Done;
+            // The agent may still be at it, when it opened the pull request itself.
+            let broke_off = own && r.status == Status::Error;
+            if !r.active() && !broke_off {
+                r.status = Status::Done;
+            }
         });
     }
 
     /// Commit the reviewed tree, push it, and open or update the PR. Returns
     /// the PR and anything that went wrong after it was opened.
     pub async fn publish(&self, req: PublishRequest) -> Result<(PullRequest, Option<String>), String> {
+        let _hold = self.reserve(&req.run_id)?;
+        self.publish_held(req).await
+    }
+
+    /// Where this task's pull request would go. None when it has an open one already.
+    pub async fn pr_target(&self, id: &str) -> Result<Option<git::Target>, String> {
+        let r = self.get_run(id)?;
+        if r.onto.is_some() || r.pr.as_ref().is_some_and(|p| p.state == "OPEN") {
+            return Ok(None);
+        }
+        // After a push without a pull request, what Tota pushed is no commit of the user's.
+        let from = if r.pr.is_none() { r.head_sha.as_deref().or(r.base_sha.as_deref()).ok_or("This task has no base commit.")? } else { builds_on(&r)? };
+        git::target(Path::new(&r.workspace), r.base_branch.as_deref().unwrap_or_default(), from).await.map(Some)
+    }
+
+    /// The agent wants to open a pull request, because the user asked for one. Gives what the user is shown.
+    async fn offer_pr(&self, id: &str, args: &Value) -> Result<Value, String> {
+        let r = self.get_run(id)?;
+        let s = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
+        if !r.edits() || r.sets_up || r.tries.is_some() {
+            return Err("This task can't open pull requests.".into());
+        }
+        if r.autopilot {
+            return Err("Tota opens or updates the pull request by itself when you finish. Just finish.".into());
+        }
+        if r.plan_first {
+            return Err("The user wants to approve a plan first. Call submit_plan.".into());
+        }
+        if s("title").is_empty() {
+            return Err("Give the pull request a title.".into());
+        }
+        if proposals::secret(self, &format!("{}\n{}", s("title"), s("body"))) {
+            return Err("The text looks like it contains a password or key. Take it out.".into());
+        }
+        let c = self.diff(&r, true).await?.ok_or("This task has no copy of the project to open a pull request from.")?;
+        let target = self.pr_target(id).await?;
+        let new = target.is_some();
+        let target = target.unwrap_or_default();
+        if c.files.is_empty() && target.commits.is_empty() {
+            return Err("There are no changes to open a pull request with.".into());
+        }
+        if !new && r.settled_tree.as_deref() == Some(&c.tree) && r.outcome.as_deref() == Some("pr") {
+            return Err("The pull request already has all of this.".into());
+        }
+        Ok(json!({
+            "kind": "pr", "title": s("title"), "body": s("body"), "tree": c.tree, "base": target.base, "commits": target.commits,
+            "update": if new { None } else { r.pr.map(|p| p.url) }, "draft": self.config().github_draft_default, "files": c.files.len(),
+            "additions": c.files.iter().map(|f| f.additions).sum::<u64>(), "deletions": c.files.iter().map(|f| f.deletions).sum::<u64>(),
+            "warnings": c.warnings, "uncommitted": r.base_sha != r.head_sha,
+        }))
+    }
+
+    /// Open the one the user just approved: exactly what they saw, whatever the agent says now.
+    async fn open_agreed(&self, id: &str) -> Result<String, String> {
+        let p = self.update(id, |r| r.pr_ok.take()).flatten().ok_or("The user has not approved this.")?;
+        let s = |k: &str| p[k].as_str().unwrap_or("").to_string();
+        let (pr, warning) = self
+            .publish_held(PublishRequest {
+                run_id: id.into(),
+                tree: s("tree"),
+                title: s("title"),
+                body: s("body"),
+                draft: p["draft"] == true,
+                report_back: false,
+                commits: p["commits"].as_array().map_or(0, Vec::len),
+                base: s("base"),
+            })
+            .await?;
+        Ok(format!("Done: {}{}", pr.url, warning.map(|w| format!("\n{w}")).unwrap_or_default()))
+    }
+
+    /// For whoever has the task to themselves.
+    async fn publish_held(&self, req: PublishRequest) -> Result<(PullRequest, Option<String>), String> {
         let id = req.run_id.as_str();
-        let _hold = self.reserve(id)?;
         let title = req.title.trim();
         if title.is_empty() {
             return Err("Give the pull request a title.".into());
         }
         let (r, repo) = self.reviewed(id, &req.tree).await?;
         let branch = r.branch.clone().ok_or("This task has no branch.")?;
-        let base = r.base_branch.clone().unwrap_or_default();
-        if r.pr.is_none() && !git::remote_has_branch(&repo, &base).await {
-            return Err(format!("The base branch `{base}` is not on the `origin` remote, so a pull request can't target it. Push it first, or use Apply."));
+        let to = self.pr_target(id).await?;
+        if let Some(to) = to.as_ref().filter(|t| !req.base.is_empty() && t.base != req.base) {
+            return Err(format!("It would go to `{}` now, not to `{}`. Look at it again.", to.base, req.base));
+        }
+        if let Some(to) = to.as_ref().filter(|t| t.commits.len() != req.commits) {
+            return Err(match to.commits.len() {
+                0 => "What the pull request would contain has changed. Look at it again.".into(),
+                n => format!("It would also include {n} earlier commit{} of yours that {} not on `{}` yet. Look at {} first.", if n == 1 { "" } else { "s" }, if n == 1 { "is" } else { "are" }, to.base, if n == 1 { "it" } else { "them" }),
+            });
         }
         // The user's own pull request may have been merged or closed since.
         if let (Some(_), Some(pr)) = (&r.onto, &r.pr) {
@@ -1457,9 +1591,17 @@ impl Engine {
             }
         }
         let target = r.onto.as_ref().map_or(&branch, |o| &o.branch);
-        // Tasks from before head_sha existed fall back to their own base.
-        let parent = r.published_sha.as_ref().or(r.head_sha.as_ref()).or(r.base_sha.as_ref()).ok_or("This task has no base commit.")?;
-        let commit = git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?;
+        let parent = builds_on(&r)?;
+        let commit = if to.is_some() && git::tree_of(&repo, parent).await? == req.tree {
+            // Pushed before, when opening it failed? Then that is what still has to be opened.
+            if req.commits == 0 && (r.published_sha.is_none() || r.pr.is_some()) {
+                return Err("There are no changes to open a pull request with.".into());
+            }
+            // An empty commit on top would add nothing.
+            parent.to_string()
+        } else {
+            git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?
+        };
         // Never forced, so a commit someone else pushed stays.
         git::push(&repo, &commit, target).await.map_err(|e| match &r.onto {
             // `[remote rejected]` is the server's own refusal, and it says why.
@@ -1472,9 +1614,10 @@ impl Engine {
         self.update(id, |r| r.published_sha = Some(commit));
         self.audit("push", &format!("{target} to origin"), Some(id));
 
-        let url = match &r.pr {
-            Some(pr) if pr.state == "OPEN" => pr.url.clone(),
-            _ => integrations::open_pr(self, title, req.body.trim(), &base, &branch, req.draft, &repo).await?,
+        let url = match (&r.pr, &to) {
+            (_, Some(to)) => integrations::open_pr(self, title, req.body.trim(), &to.base, &branch, req.draft, &repo).await?,
+            (Some(pr), None) => pr.url.clone(),
+            (None, None) => return Err("The pull request to update is gone.".into()),
         };
         let pr = integrations::pr_status(self, &url, &repo).await.unwrap_or(PullRequest {
             url: url.clone(),
@@ -1629,6 +1772,7 @@ impl Engine {
             body: body.into_iter().filter(|b| !b.is_empty()).collect::<Vec<_>>().join("\n\n"),
             draft: self.config().github_draft_default,
             report_back: false,
+            ..Default::default()
         };
         let fresh = r.pr.is_none();
         match self.publish(req).await {
@@ -1761,6 +1905,8 @@ enum Flow {
     Reply(Value),
     /// A merge request the agent wants to read. Only the app has the token.
     ReadMr(String, Value),
+    /// A pull request the agent would open, or null for the one that was just approved.
+    Pr(String, Value),
     Integration(String, Value),
     End(End),
 }
@@ -1924,6 +2070,8 @@ impl Worker<'_> {
         let title = v["title"].as_str().unwrap_or("");
         let gate = match title.strip_prefix("tota:").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
             Some(p) if p["kind"] == "mcp" => return Flow::Integration(id, p),
+            Some(p) if p["kind"] == "pr_ask" => return Flow::Pr(id, p["args"].clone()),
+            Some(p) if p["kind"] == "pr_open" => return Flow::Pr(id, Value::Null),
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
             Some(p) if ["propose", "review", "howto"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
@@ -1982,6 +2130,11 @@ impl Worker<'_> {
 }
 
 /// The answer to a request that the user, by the access the task has now, does not want to see.
+/// The commit a pull request adds to. Tasks from before head_sha existed fall back to their own base.
+fn builds_on(r: &Run) -> Result<&str, String> {
+    r.published_sha.as_ref().or(r.head_sha.as_ref()).or(r.base_sha.as_ref()).map(String::as_str).ok_or("This task has no base commit.".into())
+}
+
 fn settled(r: &Run, gate: &Gate) -> Option<Value> {
     let p = &gate.payload;
     if p["native"] == true {
@@ -2224,8 +2377,9 @@ Report only real problems.\n";
     }
     if r.edits() {
         p += "You are in a dedicated git worktree on your own branch, so edit freely here. Dependencies may need installing. \
-Verify changes by running the project's tests or build. Do not push, open pull requests or merge: the user does that from Tota after reviewing. \
-You don't need to commit. After making changes, call submit_evidence once, then give a short summary.\n";
+Verify changes by running the project's tests or build. You don't need to commit. Do not push or merge yourself. \
+When the user asks for a pull request, or for theirs to be updated, finish the work and call open_pull_request: it shows them the result, and opens it once they agree. Don't call it when they did not ask, because Tota offers it when you are done. \
+After making changes, call submit_evidence once, then give a short summary.\n";
         if r.mode != "code" || r.session_file.is_some() {
             p += "This is a separate copy: files you read earlier in the conversation may have been in the user's own folder, so read them again here before editing.\n";
         }

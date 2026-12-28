@@ -141,6 +141,7 @@ const boot: Boot = {
 };
 
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
+if (new URLSearchParams(location.search).has('pr')) boot.runs.find((r) => r.id === 'cmd')!.gates = [{ id: 'g', kind: 'pr', payload: { title: 'Retry checkout when the payment service is slow', body: 'Checkout failed after 2 seconds without an answer. It now waits 10 seconds and tries once more.\n\n**Checked:** `bun test checkout`, 31 passed', base: 'main', commits: ['Log slow payments'], files: 3, additions: 41, deletions: 6, warnings: [], draft: true } }];
 const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.

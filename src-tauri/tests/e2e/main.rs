@@ -150,6 +150,12 @@ fn script(messages: &[Value]) -> Value {
             evidence,
             say("Done."),
         ],
+        "ASK_PR" => vec![
+            call("write", json!({ "path": "asked.txt", "content": "yes\n" })),
+            call("open_pull_request", json!({ "title": "Add asked", "body": "Why" })),
+            say("It is up."),
+        ],
+        "ONLY_PR" => vec![call("open_pull_request", json!({ "title": "My work", "body": "Why" })), say("Tried.")],
         "AUTO_SENSITIVE" => vec![call("write", json!({ "path": "src/auth/login.ts", "content": "x" })), say("Done.")],
         "Reviewers" => vec![call("write", json!({ "path": "auto.txt", "content": format!("answer {users}\n") })), say("Answered.")],
         "The" if prompt.contains("assert failed: boom") => vec![call("write", json!({ "path": "auto.txt", "content": format!("fix {users}\n") })), say("Fixed.")],
@@ -960,6 +966,131 @@ async fn limits_are_enforced() {
     assert!(e.unwrap_err().contains("spending limit"));
 }
 
+fn remote(t: &T) {
+    sh(&t.repo, "git init -q --bare -b main ../remote.git && git remote add origin \"$PWD/../remote.git\" && git push -q origin main");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agent_opens_a_pull_request_when_asked() {
+    let Some(t) = setup("ask-pr") else { return };
+    remote(&t);
+    let pushed = |b: &str| sh(&t.repo, &format!("git --git-dir ../remote.git log --format=%s main..{b}"));
+    // Even who does not want to be asked sees what leaves the computer.
+    let id = t.start_with("ASK_PR", "code", |r| r.no_ask = true).await;
+    let g = t.until(&id, "the question", |r| !r.gates.is_empty()).await.gates[0].clone();
+    assert_eq!((g.kind.as_str(), &g.payload["title"], &g.payload["base"], &g.payload["files"], &g.payload["commits"]), ("pr", &json!("Add asked"), &json!("main"), &json!(1), &json!([])));
+    assert_eq!(sh(&t.repo, "git --git-dir ../remote.git branch --format='%(refname:short)'"), "main", "nothing is pushed before that");
+    t.gate(&id, "pr", json!({ "approved": true, "title": "Add what was asked" })).await;
+    let r = t.done(&id).await;
+    assert_eq!((r.status, r.outcome.as_deref(), r.pr.as_ref().map(|p| p.number)), (Status::Done, Some("pr"), Some(7)), "{r:#?}");
+    assert!(tool(&r, "open_pull_request")[0].output.as_ref().unwrap().contains("/pull/7"));
+    assert_eq!(pushed(&r.branch.unwrap()), "Add what was asked");
+
+    // Stopped while it is pushed: that shows at once, and it is opened all the same.
+    #[cfg(unix)]
+    {
+        let hook = t.repo.join("../remote.git/hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\ntouch ../begun\nsleep 6\n").unwrap();
+        sh(&t.repo, "chmod +x ../remote.git/hooks/pre-receive");
+        let id = t.start("ASK_PR", "code").await;
+        t.gate(&id, "pr", json!({ "approved": true })).await;
+        while !t.repo.join("../begun").exists() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        t.engine.stop(&id);
+        t.until(&id, "to stop", |r| r.status == Status::Stopped && r.pr.is_none()).await;
+        assert!(t.engine.discard(&id).await.unwrap_err().contains("Wait"), "nothing else touches it meanwhile");
+        t.until(&id, "the pull request", |r| r.pr.is_some() && r.status == Status::Done).await;
+
+        // When the agent breaks off meanwhile, the pull request does not hide that.
+        std::fs::remove_file(t.repo.join("../begun")).unwrap();
+        let id = t.start("ASK_PR", "code").await;
+        t.gate(&id, "pr", json!({ "approved": true })).await;
+        while !t.repo.join("../begun").exists() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        t.engine.kill_all();
+        t.until(&id, "to fail", |r| r.status == Status::Error && r.pr.is_none()).await;
+        t.engine.mark_seen(std::slice::from_ref(&id));
+        t.until(&id, "the pull request", |r| r.pr.is_some()).await;
+        while t.engine.held(&id) {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let r = t.engine.get_run(&id).unwrap();
+        assert!(r.status == Status::Error && r.seen, "seen before, so it is no news: {r:#?}");
+        std::fs::remove_file(hook).unwrap();
+    }
+
+    // Declined, nothing goes out, and the change is still there to look at.
+    let id = t.start("ASK_PR", "code").await;
+    t.gate(&id, "pr", json!({ "approved": false })).await;
+    let r = t.done(&id).await;
+    assert!(r.status == Status::Review && r.pr.is_none(), "{r:#?}");
+    // Nothing to send, nothing to ask.
+    let r = t.done(&t.start("ONLY_PR", "code").await).await;
+    assert!(tool(&r, "open_pull_request")[0].output.as_ref().unwrap().contains("no changes"), "{r:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_that_is_only_here_does_not_stop_a_pull_request() {
+    let Some(t) = setup("local-base") else { return };
+    remote(&t);
+    // On a side branch that was never pushed, or is gone from the remote after its merge.
+    sh(&t.repo, "git checkout -q -b side");
+    let id = t.start("BUILD it", "code").await;
+    t.done(&id).await;
+    let to = t.engine.pr_target(&id).await.unwrap().unwrap();
+    assert_eq!((to.base.as_str(), to.commits.len()), ("main", 0));
+    let req = |id: &str, tree: String, commits| PublishRequest { run_id: id.into(), tree, title: "T".into(), commits, ..Default::default() };
+    let tree = t.engine.changes(&id, true).await.unwrap().tree;
+    t.engine.publish(req(&id, tree, 0)).await.unwrap();
+
+    // Someone else pushed meanwhile, and the user has commits of their own. Those are named first.
+    sh(&t.repo, "git clone -q ../remote.git ../else && cd ../else && git config user.email t@t && git config user.name t && echo z > z && git add z && git commit -qm else && git push -q origin main");
+    sh(&t.repo, "echo m > mine.txt && git add mine.txt && git commit -qm 'my own'");
+    let refs = sh(&t.repo, "git for-each-ref refs/remotes");
+    let id = t.start("BUILD it", "code").await;
+    t.done(&id).await;
+    assert_eq!(t.engine.pr_target(&id).await.unwrap().unwrap().commits, ["my own"]);
+    assert_eq!(sh(&t.repo, "git for-each-ref refs/remotes"), refs, "the user's view of the remote is theirs");
+    let tree = t.engine.changes(&id, true).await.unwrap().tree;
+    let no = t.engine.publish(req(&id, tree.clone(), 0)).await.unwrap_err();
+    assert!(no.contains("1 earlier commit of yours"), "{no}");
+    t.engine.publish(req(&id, tree, 1)).await.unwrap();
+
+    // Opening it can fail after the push. The next try opens what was pushed, and what Tota pushed is not listed as the user's.
+    let gh = t.repo.join("../gh.d");
+    std::fs::create_dir_all(&gh).unwrap();
+    std::fs::write(gh.join("pr-create.fail"), "GitHub is down").unwrap();
+    let id = t.start("BUILD it", "code").await;
+    t.done(&id).await;
+    let tree = t.engine.changes(&id, true).await.unwrap().tree;
+    #[cfg(unix)]
+    {
+        assert!(t.engine.publish(req(&id, tree.clone(), 1)).await.unwrap_err().contains("GitHub is down"));
+        assert_eq!(t.engine.pr_target(&id).await.unwrap().unwrap().commits, ["my own"]);
+    }
+    std::fs::remove_file(gh.join("pr-create.fail")).unwrap();
+    // The target the user saw is the target it gets.
+    let other = PublishRequest { base: "side".into(), ..req(&id, tree.clone(), 1) };
+    assert!(t.engine.publish(other).await.unwrap_err().contains("go to `main`"));
+    t.engine.publish(req(&id, tree, 1)).await.unwrap();
+
+    // Asked for a pull request of work that is already committed, that is what goes out.
+    let id = t.start("ONLY_PR", "code").await;
+    let g = t.until(&id, "the question", |r| !r.gates.is_empty()).await.gates[0].clone();
+    assert_eq!((&g.payload["files"], &g.payload["commits"]), (&json!(0), &json!(["my own"])));
+    t.gate(&id, "pr", json!({ "approved": true })).await;
+    let r = t.done(&id).await;
+    assert_eq!(sh(&t.repo, &format!("git --git-dir ../remote.git rev-parse {}", r.branch.unwrap())), sh(&t.repo, "git rev-parse side"));
+
+    // Without a remote it says so.
+    sh(&t.repo, "git remote remove origin");
+    let id = t.start("BUILD it", "code").await;
+    t.done(&id).await;
+    assert!(t.engine.pr_target(&id).await.unwrap_err().contains("no remote"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn publish_pushes_exactly_what_was_reviewed_and_reports_back() {
     let Some(t) = setup("publish") else { return };
@@ -972,7 +1103,7 @@ async fn publish_pushes_exactly_what_was_reviewed_and_reports_back() {
     let c = t.engine.changes(&id, false).await.unwrap();
     let wt = PathBuf::from(r.worktree.unwrap());
     sh(&wt, "git checkout -q --detach HEAD~1 && git reset -q --hard && echo c > c.txt");
-    let req = |tree: &str| PublishRequest { run_id: id.clone(), tree: tree.into(), title: "Add c".into(), body: "Why".into(), draft: true, report_back: true };
+    let req = |tree: &str| PublishRequest { run_id: id.clone(), tree: tree.into(), title: "Add c".into(), body: "Why".into(), draft: true, report_back: true, ..Default::default() };
 
     std::fs::write(wt.join("late.txt"), "sneaky").unwrap();
     assert!(t.engine.publish(req(&c.tree)).await.unwrap_err().contains("different"));
@@ -1223,7 +1354,7 @@ async fn live_github() {
     assert_eq!(r.status, Status::Review, "{r:#?}");
     let tree = t.engine.changes(&id, false).await.unwrap().tree;
     let body = "Opened by Tota's live test. It will be closed without merging.".to_string();
-    let publish = |tree: String| PublishRequest { run_id: id.clone(), tree, title: "Tota live test".into(), body: body.clone(), draft: true, report_back: false };
+    let publish = |tree: String| PublishRequest { run_id: id.clone(), tree, title: "Tota live test".into(), body: body.clone(), draft: true, report_back: false, ..Default::default() };
     let (pr, warning) = t.engine.publish(publish(tree)).await.unwrap();
     println!("opened {} branch {}", pr.url, r.branch.as_deref().unwrap());
     assert_eq!((pr.state.as_str(), pr.is_draft, warning), ("OPEN", true, None));

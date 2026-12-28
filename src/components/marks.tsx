@@ -1,13 +1,13 @@
 import React, { useId } from 'react';
 import {
-NotebookPen,   AtSign, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
+  AlertTriangle, AtSign, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
   Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft,
-  Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search,
+  Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search,
   SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon,
 } from 'lucide-react';
-import type { DeskItem, Run } from '../lib/types';
+import type { DeskItem, PrTarget, Run } from '../lib/types';
 import { itemState, type BriefKind, type BriefPart } from '../lib/desk';
-import { baseName, isActive, statusText } from '../lib/format';
+import { baseName, isActive, plural, statusText } from '../lib/format';
 import { prLabel } from '../lib/pr';
 
 export type Tone = '' | 'blue' | 'sage' | 'amber' | 'coral' | 'violet';
@@ -87,6 +87,7 @@ const GATE_MARKS: Record<string, Mark> = {
   path: { icon: FileWarning, tone: 'coral', short: 'Sensitive' },
   steps: { icon: Gauge, tone: 'amber', short: 'Limit' },
   tool: { icon: Plug, tone: 'amber', short: 'Tool' },
+  pr: { icon: GitPullRequest, tone: 'sage', short: 'Pull request' },
 };
 const SEND_MARKS: Record<string, Mark> = {
   slack_reply: { icon: MessageSquareReply, tone: 'violet', short: 'Reply' },
@@ -184,7 +185,7 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, setup: Hammer,
-  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked,
+  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked, open_pull_request: GitPullRequest,
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
@@ -205,3 +206,25 @@ export function ActionIcon({ action }: { action: string }) {
 }
 
 export const HEADS = { needs: Bell, done: CheckCheck, mention: AtSign, error: Bug };
+
+/** Where a pull request goes, and the earlier commits it brings along. */
+export function Going({ to, from }: { to: PrTarget; from?: string | null }) {
+  const n = to.commits.length;
+  return (
+    <div className="going">
+      <Bit icon={GitPullRequest} tone="sage" name="Into">{to.base}</Bit>
+      {n > 0 && (
+        <details>
+          <summary>
+            <AlertTriangle size={13} className="ink-amber" />
+            Also includes {plural(n, 'earlier commit')} of yours{from && from !== to.base ? ` from ${from}` : ''}
+          </summary>
+          <ul>
+            {to.commits.slice(0, 20).map((c, i) => <li key={i}>{c}</li>)}
+            {n > 20 && <li>and {n - 20} more</li>}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
