@@ -7,10 +7,12 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-apps=${TOTA_APPS:-/Applications}
-target=${CARGO_TARGET_DIR:-$root/src-tauri/target}
-home=${TOTA_HOME:-$HOME/.tota}
+apps=$(cd "${TOTA_APPS:-/Applications}" && pwd -P)
 app="$apps/Tota.app"
+target=${CARGO_TARGET_DIR:-target}
+# Cargo runs in src-tauri, and that is what a relative folder is relative to.
+case $target in /*) ;; *) target="$root/src-tauri/$target" ;; esac
+built="$target/release/bundle/macos/Tota.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -40,12 +42,43 @@ running() {
   done
 }
 
+# Everything a program started, and what that started.
+below() {
+  local child
+  for child in $(pgrep -P "$1" || true); do
+    echo "$child"
+    below "$child"
+  done
+}
+started() {
+  local pid
+  for pid in $(running); do below "$pid"; done
+}
+
 # Tasks would be cut off. Without a running app, nothing works on them.
 check_tasks() {
   [ -z "$force" ] && [ -n "$(running)" ] || return 0
-  local busy
-  busy=$( (grep -lE '"status": *"(queued|running|waiting)"' "$home"/runs/*.json 2>/dev/null || true) | wc -l | tr -d ' ')
+  local busy quiet=0
+  # The app in Applications always uses ~/.tota. A development version may use another folder.
+  busy=$( (grep -lE '"status": *"(queued|running|waiting)"' "$HOME"/.tota/runs/*.json "${TOTA_HOME:-$HOME/.tota}"/runs/*.json 2>/dev/null || true) | sort -u | wc -l | tr -d ' ')
   [ "$busy" = 0 ] || fail "Tota is still busy with $busy task(s), or they wait for you. Finish or stop them first, or add --force."
+  # A finished task may still be opening its pull request. Between two steps of that it is quiet for a moment.
+  for _ in $(seq 1 150); do
+    if started | while read -r pid; do ps -o comm= -p "$pid"; done | grep -qE '(^|/)(git|gh|glab|git-remote-https|ssh)$'; then quiet=0; else quiet=$((quiet + 1)); fi
+    [ "$quiet" -lt 10 ] || return 0
+    sleep 0.2
+  done
+  fail 'Tota is still working with git or GitHub. Try again in a moment, or add --force.'
+}
+
+# Only the installed app should show up in Spotlight, Launchpad and "Open with".
+no_copies() {
+  local copy
+  for copy in "$built" "$target/debug/bundle/macos/Tota.app"; do
+    [ -e "$copy" ] || continue
+    "$lsregister" -u "$copy" >/dev/null 2>&1 || true
+    rm -rf "$copy"
+  done
 }
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/tota-install.XXXXXX")
@@ -57,7 +90,9 @@ clean_up() {
     mv "$old" "$app" && echo 'The version from before is back in place.' >&2
   fi
   rm -rf "$work" "$new" "$old"
+  [ -z "$building" ] || no_copies
 }
+building=''
 trap clean_up EXIT
 trap 'exit 130' INT TERM HUP
 
@@ -75,7 +110,7 @@ fi
 
 cd "$src"
 bun install --frozen-lockfile
-built="$target/release/bundle/macos/Tota.app"
+building=yes
 # An older build must never pass for this one.
 rm -rf "$built"
 CARGO_TARGET_DIR="$target" bun run tauri build --bundles app
@@ -88,6 +123,7 @@ check_tasks
 pids=$(running)
 if [ -n "$pids" ]; then
   say 'Closing Tota'
+  left=$(started)
   # shellcheck disable=SC2086
   kill $pids 2>/dev/null || true
   for _ in $(seq 1 50); do
@@ -95,16 +131,14 @@ if [ -n "$pids" ]; then
     sleep 0.2
   done
   [ -z "$(running)" ] || fail 'Tota did not close. Quit it and try again. Nothing was changed.'
+  # Tasks run in groups of their own, which don't end with the app.
+  # shellcheck disable=SC2086
+  [ -z "$left" ] || kill $left 2>/dev/null || true
 fi
 [ ! -e "$app" ] || mv "$app" "$old"
 mv "$new" "$app" || fail 'The new version could not be put in place.'
 
-# Only the installed app should show up in Spotlight, Launchpad and "Open with".
-for kind in release debug; do
-  copy="$target/$kind/bundle/macos/Tota.app"
-  "$lsregister" -u "$copy" >/dev/null 2>&1 || true
-  rm -rf "$copy"
-done
+no_copies
 "$lsregister" -f "$app" || true
 
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
