@@ -72,14 +72,14 @@ export function deskGroups(items: DeskItem[], runs: Run[], hidden: Set<string> =
     ...k,
     items: shown
       .filter((i) => i.kind === k.kind)
-      .sort((a, b) => Number(!!a.runId) - Number(!!b.runId) || urgency(a) - urgency(b) || b.at - a.at),
+      .sort((a, b) => Number(!!a.viaTeam) - Number(!!b.viaTeam) || Number(!!a.runId) - Number(!!b.runId) || urgency(a) - urgency(b) || b.at - a.at),
   })).filter((g) => g.items.length > 0);
 }
 function urgency(i: DeskItem) {
   // Linear counts from urgent (1) to low (4), and 0 is "none".
   if (i.kind === 'issue' || i.kind === 'error') return i.priority || FAR;
   if (i.kind === 'pr') return i.checks === 'fail' || i.comments || i.review === 'CHANGES_REQUESTED' ? 0 : i.review === 'APPROVED' ? 1 : i.isDraft ? 3 : 2;
-  return i.viaTeam ? 1 : 0;
+  return 0;
 }
 
 const PRIORITY = ['', 'Urgent', 'High', 'Medium', 'Low'];

@@ -103,6 +103,8 @@ test('every kind of work has exactly one place on Today, and no choice of list h
   // Someone who asked for you by name comes first.
   const reviews = reviewsFor(desk, []).map((i) => i.key);
   expect(reviews).toEqual(['review', 'team review']);
+  const reviewed = desk.items.map((i) => (i.key === 'review' ? { ...i, runId: 'done' } : i));
+  expect(reviewsFor({ items: reviewed }, []).map((i) => i.key)).toEqual(['review', 'team review']);
   const rest = (w: 'all' | 'mine') => listFor(w, desk, []).flatMap((g) => g.items.map((i) => i.key));
   expect([...reviews, ...rest('all')].sort()).toEqual(desk.items.map((i) => i.key).sort());
   expect(rest('mine')).toEqual(rest('all'));

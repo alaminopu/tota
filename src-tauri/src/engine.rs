@@ -953,7 +953,6 @@ impl Engine {
                 "sensitive": cfg.sensitive_paths,
                 "gateSensitive": cfg.plan_gate_sensitive,
                 "planFirst": r.plan_first,
-                "allowed": r.allowed,
                 "approveCommands": r.untrusted,
                 "maxSteps": cfg.max_steps_per_run,
                 "credentials": credentials(&self.paths),
@@ -1990,13 +1989,16 @@ fn settled(r: &Run, gate: &Gate) -> Option<Value> {
     }
     let alone = r.autopilot || r.sets_up;
     let yes = || Some(json!({ "approved": true }));
+    // Allowed before, for the whole task. A command can be of several kinds, and all of them have to be.
+    let before = p["kinds"].as_array().is_some_and(|k| !k.is_empty() && k.iter().all(|k| k.as_str().is_some_and(|k| r.allowed.iter().any(|a| a == k))));
     match gate.kind.as_str() {
         "command" | "path" if r.no_ask && p["auto"] == true => yes(),
-        _ if !alone => None,
-        "command" if p["risky"] == true => {
+        "command" if alone && p["risky"] == true => {
             let why = p["reason"].as_str().unwrap_or("").to_lowercase();
             Some(json!({ "approved": false, "refused": format!("Not allowed while nobody is watching: {why}. Find another way, or leave it out and say so.") }))
         }
+        _ if before => yes(),
+        _ if !alone => None,
         // Others wrote some of what this task goes by.
         "command" if p["outside"] == true => None,
         // The edit stays in the copy, and Tota stops before publishing it.
