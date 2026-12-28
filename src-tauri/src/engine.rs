@@ -641,11 +641,7 @@ impl Engine {
     /// The same, with pictures as data addresses.
     pub fn send_with(self: &Arc<Self>, id: &str, text: &str, pictures: &[String]) -> Result<(), String> {
         let kept = self.keep_pictures(&self.get_run(id)?.id, pictures)?;
-        self.pass_on(id, text, None, &kept).inspect_err(|_| {
-            for name in &kept {
-                let _ = std::fs::remove_file(self.paths.shots(id).join(name));
-            }
-        })
+        self.pass_on(id, text, None, &kept).inspect_err(|_| self.drop_pictures(id, &kept))
     }
 
     /// Puts pictures from the user in the task's folder. Gives the names of the files.
@@ -657,13 +653,23 @@ impl Engine {
             return Err("One of the pictures can't be used. Try a PNG or JPEG under 5 MB.".into());
         }
         let folder = self.paths.shots(id);
-        pictures
-            .iter()
-            .map(|p| {
-                let name = format!("said-{}-{}.txt", now_ms(), self.seq.fetch_add(1, Ordering::Relaxed));
-                write_atomic(&folder.join(&name), p, true).map(|_| name)
-            })
-            .collect()
+        let mut names = vec![];
+        for p in pictures {
+            let name = format!("said-{}-{}.txt", now_ms(), self.seq.fetch_add(1, Ordering::Relaxed));
+            if let Err(why) = write_atomic(&folder.join(&name), p, true) {
+                self.drop_pictures(id, &names);
+                return Err(why);
+            }
+            names.push(name);
+        }
+        Ok(names)
+    }
+
+    /// Of a message that did not go.
+    fn drop_pictures(&self, id: &str, names: &[String]) {
+        for name in names {
+            let _ = std::fs::remove_file(self.paths.shots(id).join(name));
+        }
     }
 
     /// A picture the user sent, as a data address.

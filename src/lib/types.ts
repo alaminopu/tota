@@ -445,6 +445,8 @@ export interface PiConfig {
   models: { provider: string; model: string; context: string; thinking: boolean }[];
   /** pi's suggested model for each provider that is ready. */
   recommended: Record<string, string>;
+  /** The model a task gets that has none of its own, as `provider/model`. */
+  usual?: string | null;
   /** Models that can't be shown a picture, as `provider/model`. */
   blind?: string[];
   kinds: Record<string, 'api_key' | 'oauth'>;

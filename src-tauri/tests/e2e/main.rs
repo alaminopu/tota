@@ -1742,6 +1742,13 @@ async fn pictures_go_with_the_message_to_either_agent() {
         assert!(t.engine.send_with(&id, "SEE", &[PIXEL.into(), bad.into()]).is_err(), "{bad}");
     }
     assert!(t.engine.send_with(&id, "SEE", &vec![PIXEL.to_string(); 9]).unwrap_err().contains("at most 8"));
+    // One that can't be saved takes those before it along.
+    if cfg!(unix) {
+        let shots = t.engine.paths.shots(&id);
+        sh(&shots, "chmod 500 .");
+        assert!(t.engine.send_with(&id, "SEE", &two).is_err());
+        sh(&shots, "chmod 700 .");
+    }
     // Nor is one left behind when the message itself can't go.
     t.engine.set_paused(true);
     assert!(t.engine.send_with(&id, "SEE", &two).unwrap_err().contains("paused"));
@@ -1749,7 +1756,8 @@ async fn pictures_go_with_the_message_to_either_agent() {
     assert_eq!((t.engine.get_run(&id).unwrap().messages.len(), files()), (before, kept));
 
     // A model that can't see still gets the words, and Tota knows which ones those are.
-    assert_eq!(tota_lib::pi_config::get_pi_config().await.blind, ["mock/m"]);
+    let pi = tota_lib::pi_config::get_pi_config().await;
+    assert_eq!((pi.blind, pi.usual.as_deref()), (vec!["mock/m".to_string()], Some("mock/m")));
     let id = t.start_with("SEE this", "ask", |r| (r.pictures, r.model) = (two.clone(), Some("mock/m".into()))).await;
     let r = t.done(&id).await;
     assert!(r.status == Status::Done && said(&r) == "sees 0 of 0", "{r:#?}");

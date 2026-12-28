@@ -28,6 +28,8 @@ pub struct PiConfig {
     pub models: Vec<PiModelInfo>,
     /// The model pi suggests for each provider that is ready to use.
     pub recommended: BTreeMap<String, String>,
+    /// The model a task gets that has none of its own, as `provider/model`.
+    pub usual: Option<String>,
     /// Models that can't be shown a picture, as `provider/model`.
     pub blind: Vec<String>,
     /// How each saved provider signs in: `api_key` or `oauth`.
@@ -127,6 +129,7 @@ pub async fn get_pi_config() -> PiConfig {
     };
 
     PiConfig {
+        usual: if default_model.is_empty() { pick_model(&default_provider, &info.recommended) } else { Some(format!("{default_provider}/{default_model}")) },
         recommended: info.recommended,
         blind: info.blind,
         kinds: info.kinds,

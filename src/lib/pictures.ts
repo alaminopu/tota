@@ -6,6 +6,7 @@ import type { Tota } from './useTota';
 export interface Picture {
   id: string;
   name: string;
+  /** Empty while it is being opened. */
   src: string;
 }
 
@@ -45,27 +46,25 @@ export function fit(width: number, height: number) {
 }
 
 /** Ready to send: a kind that models read, and no larger than useful. */
-export async function readPicture(file: File): Promise<Picture> {
-  const name = file.name || 'Picture';
+export async function readPicture(file: File): Promise<string> {
   try {
     const src = await address(file);
     const img = await load(src);
     const [w, h] = fit(img.naturalWidth, img.naturalHeight);
-    const done = (s: string) => ({ id: crypto.randomUUID(), name, src: s });
-    if (READABLE.test(src) && w === img.naturalWidth && src.length <= MAX_LENGTH) return done(src);
+    if (READABLE.test(src) && w === img.naturalWidth && src.length <= MAX_LENGTH) return src;
     const canvas = document.createElement('canvas');
     [canvas.width, canvas.height] = [w, h];
     const c = canvas.getContext('2d')!;
     c.drawImage(img, 0, 0, w, h);
     const sharp = canvas.toDataURL('image/png');
-    if (sharp.length <= MAX_LENGTH) return done(sharp);
+    if (sharp.length <= MAX_LENGTH) return sharp;
     // A photo. JPEG has no transparency, which would turn black.
     c.globalCompositeOperation = 'destination-over';
     c.fillStyle = '#fff';
     c.fillRect(0, 0, w, h);
-    return done(canvas.toDataURL('image/jpeg', 0.85));
+    return canvas.toDataURL('image/jpeg', 0.85);
   } catch {
-    throw new Error(`${name} could not be opened as a picture.`);
+    throw new Error(`${file.name || 'That'} could not be opened as a picture.`);
   }
 }
 
@@ -75,8 +74,8 @@ export function blindModel(tota: Tota, run: Run | null, workspace?: string): str
   if (!pi?.blind?.length) return null;
   const own = run?.model || (workspace && config?.workspaces[workspace]?.model);
   if (!own && config?.agent === 'claude-code') return null;
-  const model = own || `${pi.defaultProvider}/${pi.defaultModel || pi.recommended[pi.defaultProvider]}`;
-  return pi.blind.includes(model) ? model.slice(model.indexOf('/') + 1) : null;
+  const model = own || pi.usual;
+  return model && pi.blind.includes(model) ? model.slice(model.indexOf('/') + 1) : null;
 }
 
 // Pictures never change, and the same one shows in more than one place.

@@ -22,14 +22,14 @@ test('large pictures shrink in shape and small ones stay', () => {
 });
 
 test('warns only when the model that gets the picture cannot see it', () => {
-  const tota = (config = {}, pi = {}) => ({ config: { agent: '', workspaces: {}, ...config }, pi: { defaultProvider: 'p', defaultModel: 'text', recommended: { p: 'text' }, blind: ['p/text', 'x/y/z'], ...pi } }) as unknown as Tota;
+  const tota = (config = {}, pi = {}) => ({ config: { agent: '', workspaces: {}, ...config }, pi: { usual: 'p/text', blind: ['p/text', 'x/y/z'], ...pi } }) as unknown as Tota;
   const run = (model?: string) => ({ model }) as Run;
   expect(blindModel(tota(), null)).toBe('text');
-  expect(blindModel(tota({}, { defaultModel: '' }), null)).toBe('text');
-  expect(blindModel(tota({}, { defaultModel: 'eyes' }), null)).toBeNull();
+  expect(blindModel(tota({}, { usual: 'p/eyes' }), null)).toBeNull();
+  expect(blindModel(tota({}, { usual: null }), null)).toBeNull();
   // The task's own model counts, then the project's, then the usual one.
   expect(blindModel(tota(), run('p/eyes'))).toBeNull();
-  expect(blindModel(tota({ workspaces: { '/a': { model: 'x/y/z' } } }, { defaultModel: 'eyes' }), null, '/a')).toBe('y/z');
+  expect(blindModel(tota({ workspaces: { '/a': { model: 'x/y/z' } } }, { usual: 'p/eyes' }), null, '/a')).toBe('y/z');
   expect(blindModel(tota({ agent: 'claude-code' }), null)).toBeNull();
   expect(blindModel(tota({ agent: 'claude-code' }), run('p/text'))).toBe('text');
 });

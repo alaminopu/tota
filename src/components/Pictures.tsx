@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ImageOff, X } from 'lucide-react';
+import { ImageOff, LoaderCircle, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useKept, type Picture } from '../lib/pictures';
 import { Full } from './Shot';
@@ -12,8 +12,8 @@ export function Waiting({ pictures, disabled, onRemove }: { pictures: Picture[];
     <ul className="pictures" aria-label="Pictures to send">
       {pictures.map((p) => (
         <li key={p.id}>
-          <button className="picture" aria-label={`Enlarge ${p.name}`} title={p.name} onClick={() => setFull(p)}>
-            <img src={p.src} alt="" />
+          <button className="picture" aria-label={`Enlarge ${p.name}`} title={p.name} disabled={!p.src} onClick={() => setFull(p)}>
+            {p.src ? <img src={p.src} alt="" /> : <LoaderCircle size={15} className="spin" />}
           </button>
           <button className="picture-remove" aria-label={`Remove ${p.name}`} title="Remove" disabled={disabled} onClick={() => onRemove(p.id)}>
             <X size={11} strokeWidth={2.6} />

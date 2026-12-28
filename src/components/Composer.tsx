@@ -89,14 +89,22 @@ export default function Composer({
   const projects = tota.config?.recentWorkspaces ?? [];
   const blind = pictures.length > 0 && blindModel(tota, run, ws?.path);
   const setPictures = (change: (now: Picture[]) => Picture[]) => drafts.setPictures((d) => ({ ...d, [key]: change(d[key] ?? []) }));
-  const add = async (files: File[]) => {
+  const opening = pictures.some((p) => !p.src);
+  const add = (files: File[]) => {
     if (!files.length || busy || !ws?.exists) return;
-    const read = await Promise.allSettled(files.slice(0, MAX_PICTURES).map(readPicture));
-    const good = read.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
-    const bad = read.find((r) => r.status === 'rejected');
-    setPictures((now) => [...now, ...good].slice(0, MAX_PICTURES));
-    if (bad) tota.say(bad.reason.message, true);
-    else if (pictures.length + files.length > MAX_PICTURES) tota.say(`A message takes up to ${MAX_PICTURES} pictures.`, true);
+    const room = MAX_PICTURES - pictures.length;
+    if (files.length > room) tota.say(`A message takes up to ${MAX_PICTURES} pictures.`, true);
+    // Each has its place at once. Sending waits until all are open.
+    const added = files.slice(0, room).map((file) => ({ file, id: crypto.randomUUID(), name: file.name || 'Picture', src: '' }));
+    setPictures((now) => [...now, ...added.map(({ id, name, src }) => ({ id, name, src }))]);
+    for (const { file, id } of added)
+      void readPicture(file).then(
+        (src) => setPictures((now) => now.map((p) => (p.id === id ? { ...p, src } : p))),
+        (e: Error) => {
+          setPictures((now) => now.filter((p) => p.id !== id));
+          tota.say(e.message, true);
+        },
+      );
     inputRef.current?.focus();
   };
   const closed = run?.outcome === 'discarded';
@@ -125,7 +133,7 @@ export default function Composer({
   const submit = async () => {
     const prompt = text.trim() || (pictures.length ? ONLY_PICTURES : '');
     const sent = pictures.map((p) => p.src);
-    if (!prompt || drafts.locks.has(key)) return;
+    if (!prompt || opening || drafts.locks.has(key)) return;
     drafts.locks.add(key);
     drafts.setSending((s) => ({ ...s, [key]: true }));
     const ok = await tota.attempt(async () => {
@@ -169,7 +177,7 @@ export default function Composer({
         if (!files.length) return;
         const images = files.filter((f) => f.type.startsWith('image/'));
         if (images.length < files.length) tota.say('Only pictures can be added to a message.', true);
-        void add(images);
+        add(images);
       }}
     >
       <div className="composer">
@@ -187,7 +195,7 @@ export default function Composer({
             const images = picturesIn(e.clipboardData);
             if (!images.length) return;
             e.preventDefault();
-            void add(images);
+            add(images);
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -232,7 +240,7 @@ export default function Composer({
             multiple
             hidden
             onChange={(e) => {
-              void add([...(e.target.files ?? [])]);
+              add([...(e.target.files ?? [])]);
               // So that the same file can be chosen again.
               e.target.value = '';
             }}
@@ -240,7 +248,7 @@ export default function Composer({
           <button className="attach" aria-label="Add a picture" title="Add a picture. You can also paste or drop one" disabled={busy || !ws?.exists || pictures.length >= MAX_PICTURES} onClick={() => fileRef.current?.click()}>
             <ImagePlus size={16} />
           </button>
-          <button className="send" aria-label="Send" disabled={(!text.trim() && !pictures.length) || busy || !ws?.exists} onClick={() => void submit()}>
+          <button className="send" aria-label="Send" disabled={(!text.trim() && !pictures.length) || opening || busy || !ws?.exists} onClick={() => void submit()}>
             <ArrowUp size={16} strokeWidth={2.4} />
           </button>
         </div>
