@@ -188,12 +188,13 @@ async fn nobody_waits_for_a_thread_that_is_gone() {
     let id = t.start_with("FAN_WAIT", "code", |r| r.no_ask = true).await;
     t.done(&id).await;
     let kid = below(&t, &id)[0].id.clone();
+    t.until(&kid, "its question", |r| !r.gates.is_empty()).await;
     t.engine.stop(&kid);
     t.done(&kid).await;
     quiet(&t, &id).await;
     t.engine.send(&id, "FAN_WAIT").unwrap();
     t.until(&id, "to wait", |r| !r.active() && r.relays == 1).await;
-    let kid = below(&t, &id)[0].clone();
+    let kid = t.until(&below(&t, &id)[0].id, "its question", |r| !r.gates.is_empty()).await;
     assert!(!kid.report_to.is_empty(), "{kid:#?}");
 
     // Tota is closed meanwhile. After a start the parent waits for nothing, and hears why.
