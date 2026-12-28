@@ -57,21 +57,23 @@ started() {
 
 # Where a running app keeps its tasks: ~/.tota, unless it was started with another folder.
 home_of() {
-  local own
-  # Up to the next variable, as a folder can have spaces in its name.
-  own=$(ps -Eww -o command= -p "$1" | sed -nE 's/.* TOTA_HOME=//;t found
-b
-:found
-s/ [A-Za-z_][A-Za-z0-9_]*=.*//
-p')
-  echo "${own:-$HOME/.tota}"
+  local all own
+  all=$(ps -Eww -o command= -p "$1" || true)
+  case $all in *' TOTA_HOME='*) own=${all##* TOTA_HOME=} ;; *) echo "$HOME/.tota"; return ;; esac
+  own=${own%%$'\n'*}
+  # The other variables follow, with nothing but a space between them, and a folder can have spaces in its name.
+  # Tota makes its folder when it starts, so it is the longest one that exists.
+  while [ ! -d "$own" ]; do
+    case $own in *' '*) own=${own% *} ;; *) fail "Can't tell where the running Tota keeps its tasks. Close it first, or add --force." ;; esac
+  done
+  echo "$own"
 }
 
 # Tasks would be cut off. Without a running app, nothing works on them.
 check_tasks() {
   [ -z "$force" ] && [ -n "$(running)" ] || return 0
   local busy quiet=0 homes
-  homes=$(for pid in $(running); do home_of "$pid"; done | sort -u)
+  homes=$(for pid in $(running); do home_of "$pid"; done | sort -u) || exit 1
   # What an app that is not open left unfinished holds up nothing.
   busy=$(echo "$homes" | while read -r home; do grep -lE '"status": *"(queued|running|waiting)"' "$home"/runs/*.json 2>/dev/null || true; done | wc -l | tr -d ' ')
   [ "$busy" = 0 ] || fail "Tota is still busy with $busy task(s), or they wait for you. Finish or stop them first, or add --force."
@@ -108,6 +110,18 @@ clean_up() {
 building=''
 trap clean_up EXIT
 trap 'exit 130' INT TERM HUP
+
+# Closing Tota closes its terminals too, and this with them.
+inside() {
+  local pid=$$ apps_open
+  apps_open=$(running)
+  while [ "${pid:-0}" -gt 1 ]; do
+    if echo "$apps_open" | grep -qx "$pid"; then return 0; fi
+    pid=$(ps -o ppid= -p "$pid" | tr -d ' ' || true)
+  done
+  return 1
+}
+if inside; then fail "This has to close Tota, so it can't run in Tota's own terminal. Run it in another one."; fi
 
 check_tasks
 if [ -n "$here" ]; then
