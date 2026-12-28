@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { needsYou } from '../src/lib/format';
-import { awaited, nested, settled, shelves, threadsOf } from '../src/lib/tasks';
+import { awaited, family, nested, settled, shelves } from '../src/lib/tasks';
 import type { Run } from '../src/lib/types';
 
 const run = (id: string, status: string, archived = false) => ({ id, status, archived }) as Run;
@@ -23,5 +23,9 @@ test('threads are listed under the task that started them, each once', () => {
   expect(nested(all).map((n) => `${n.run.id}${n.depth}`)).toEqual(['b0', 'a0', 'k11', 'k22', 'k41', 'k30']);
   // Even a list that goes round in a circle ends.
   expect(nested([kid('k1', 'k2'), kid('k2', 'k1')]).length).toBe(0);
-  expect([threadsOf(all, 'a').map((r) => r.id), awaited(all, 'a').map((r) => r.id)]).toEqual([['k4', 'k1'], ['k1']]);
+  expect(awaited(all, 'a').map((r) => r.id)).toEqual(['k1']);
+  // The same tree, whichever of them is open.
+  const tasks = all.map((r) => ({ ...r, createdAt: r.createdAt ?? 0 }));
+  for (const id of ['a', 'k1', 'k2', 'k4']) expect(family(tasks, id).map((n) => `${n.run.id}${n.depth}`)).toEqual(['a0', 'k11', 'k22', 'k41']);
+  expect(family(tasks, 'b').length).toBe(1);
 });

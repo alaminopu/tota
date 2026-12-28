@@ -135,9 +135,17 @@ async fn threads_cannot_keep_each_other_busy_forever() {
     let kid = t.start_with("PLAIN", "ask", |r| r.parent = Some(id.clone())).await;
     let k = t.done(&kid).await;
     assert!(k.parent.as_deref() == Some(id.as_str()) && k.report_to.is_empty());
-    let before = t.engine.get_run(&id).unwrap().messages.len();
-    assert_eq!(before, t.engine.get_run(&id).unwrap().messages.len());
     t.engine.delete(&id).await.unwrap();
+    // What it may start does not grow when the one above it is gone.
+    let grand = t.start_with("FAN_MANY", "ask", |r| r.parent = Some(kid.clone())).await;
+    t.engine.set_paused(false);
+    while t.engine.get_run(&grand).unwrap().active() {
+        match t.engine.get_run(&grand).unwrap().gates.first() {
+            Some(g) => drop(t.engine.answer(&grand, &g.id, json!({ "approved": true }))),
+            None => tokio::time::sleep(Duration::from_millis(30)).await,
+        }
+    }
+    assert!(below(&t, &grand).is_empty() && tool(&t.engine.get_run(&grand).unwrap(), "threads")[0].output.as_ref().unwrap().contains("this deep"));
     t.engine.send(&kid, "PLAIN").unwrap();
     assert_eq!(t.done(&kid).await.status, Status::Done);
 }
@@ -155,7 +163,38 @@ async fn a_stopped_task_is_not_woken_by_its_threads() {
     let r = quiet(&t, &id).await;
     assert_eq!(r.status, Status::Stopped, "{r:#?}");
     assert_eq!((from(&r).len(), r.unsent.len()), (1, 1), "it hears of it when it goes on");
+    // Nor by a message from another.
+    let other = t.start_with(format!("THREAD_SEND {id}").leak(), "code", |r| r.no_ask = true).await;
+    let o = t.done(&other).await;
+    let r = t.engine.get_run(&id).unwrap();
+    assert!(r.status == Status::Stopped && r.unsent.len() == 2 && tool(&o, "threads")[0].output.as_ref().unwrap().contains("not started again"), "{r:#?}");
     t.engine.send(&id, "PLAIN").unwrap();
     let r = t.done(&id).await;
     assert!(r.unsent.is_empty() && r.status == Status::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_waits_for_a_thread_that_is_gone() {
+    let Some(t) = setup("threads-gone") else { return };
+    // Stopped before it was done: the parent goes on without it.
+    let id = t.start_with("FAN_WAIT", "code", |r| r.no_ask = true).await;
+    t.done(&id).await;
+    let kid = below(&t, &id)[0].id.clone();
+    t.engine.stop(&kid);
+    t.done(&kid).await;
+    quiet(&t, &id).await;
+    t.engine.send(&id, "FAN_WAIT").unwrap();
+    t.until(&id, "to wait", |r| !r.active() && r.relays == 1).await;
+    let kid = below(&t, &id)[0].clone();
+    assert!(!kid.report_to.is_empty());
+
+    // Tota is closed meanwhile. After a start the parent waits for nothing, and hears why.
+    let again = Engine::new(t.engine.paths.home.clone(), Arc::new(|_, _| {}));
+    let (p, k) = (again.get_run(&id).unwrap(), again.get_run(&kid.id).unwrap());
+    assert!(k.report_to.is_empty() && p.unsent.len() == 1 && from(&p).last().unwrap().text.contains("closed"), "{p:#?}");
+    let heard = from(&t.engine.get_run(&id).unwrap()).len();
+    t.engine.stop(&kid.id);
+    t.done(&kid.id).await;
+    quiet(&t, &id).await;
+    assert_eq!(from(&t.engine.get_run(&id).unwrap()).len(), heard + 1);
 }

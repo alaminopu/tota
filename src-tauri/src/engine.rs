@@ -159,11 +159,22 @@ impl Engine {
                 }
                 r.push("info", "Tota closed while this was running. Send a message to pick it up again.");
                 let _ = save(&paths.run(&r.id), &r, true);
-            } else if r.status != Status::Stopped {
-                // Closed right before it could report. Nobody should wait for that forever.
-                r.report_to.clear();
             }
             runs.insert(r.id.clone(), r);
+        }
+        // Nobody should wait forever for what was cut off. They hear it, and go on when the user does.
+        let cut: Vec<Run> = runs.values_mut().filter(|r| !r.report_to.is_empty()).map(|r| Run { report_to: std::mem::take(&mut r.report_to), ..r.clone() }).collect();
+        for r in cut {
+            for to in &r.report_to {
+                let Some(p) = runs.get_mut(to) else { continue };
+                p.push("user", "Tota was closed before I could report back. Look at what I have, or ask me again.");
+                let m = p.messages.last_mut().expect("just added");
+                m.from = Some(threads::thread_ref(&r));
+                let told = threads::told(m);
+                p.unsent.push(told);
+                let _ = save(&paths.run(to), &*p, true);
+            }
+            let _ = save(&paths.run(&r.id), &runs[&r.id], true);
         }
         let send = emit.clone();
         let mcp = Arc::new(Mcp::new(&paths, Box::new(move |all| send("tota:integrations", all))));
@@ -437,6 +448,7 @@ impl Engine {
             published_sha: None,
             archived: false,
             sets_up: req.sets_up,
+            depth: req.parent.as_deref().and_then(|p| self.get_run(p).ok()).map_or(0, |p| p.depth + 1),
             parent: req.parent.filter(|p| self.get_run(p).is_ok()),
             report_to: req.report_to,
             relays: 0,
@@ -1740,7 +1752,7 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn delete(&self, id: &str) -> Result<(), String> {
+    pub async fn delete(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
         self.remove_files(&r).await?;
@@ -1753,7 +1765,7 @@ impl Engine {
         let _ = std::fs::remove_dir_all(claude_code::folder(&self.paths.worker(), id));
         let _ = std::fs::remove_dir_all(self.paths.shots(id));
         let sessions = self.paths.home.join("sessions");
-        if let Some(f) = r.session_file.filter(|f| Path::new(f).starts_with(&sessions)) {
+        if let Some(f) = r.session_file.clone().filter(|f| Path::new(f).starts_with(&sessions)) {
             let _ = std::fs::remove_file(f);
         }
         drop(_g);
@@ -1761,9 +1773,9 @@ impl Engine {
         for other in self.list_runs().iter().filter(|o| o.report_to.iter().any(|to| to == id)) {
             self.update(&other.id, |o| o.report_to.retain(|to| to != id));
         }
-        for to in &r.report_to {
-            let why = format!("The thread \"{}\" was deleted, so its result won't come.", r.title);
-            if self.get_run(to).is_ok_and(|p| p.autopilot) { self.hand_back(to, &why) } else { self.say(to, "info", why) }
+        if !r.report_to.is_empty() {
+            let me = self.clone();
+            tokio::spawn(async move { threads::deliver(&me, &r, "The user deleted me, so my result won't come. Go on without it.").await });
         }
         Ok(())
     }

@@ -22,11 +22,12 @@ import { Act, Bit, Bits, Going, Lines, TOOL_ICONS, Under, type Tone } from './ma
 import ProposalCard from './ProposalCard';
 import { PrChanges, postReview, usePr } from './PullRequest';
 import ReportView from './Report';
-import { putAway, RunRow } from './Today';
-import { awaited, threadsOf } from '../lib/tasks';
+import { putAway } from './Today';
+import { FamilyTree, ThreadCard, threadOf } from './Family';
+import { awaited, family } from '../lib/tasks';
 import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
-type Tab = 'report' | 'chat' | 'changes' | 'threads';
+type Tab = 'report' | 'chat' | 'changes';
 
 export default function RunView({
   run,
@@ -53,7 +54,7 @@ export default function RunView({
   const report = active ? null : run.report;
   const pictures = report ? (messages ?? []).filter(isPicture).slice(-6) : [];
   const parent = tota.runs.find((r) => r.id === run.parent);
-  const threads = threadsOf(tota.runs, run.id);
+  const related = family(tota.runs, run.id).length > 1;
   const waits = active ? 0 : awaited(tota.runs, run.id).length;
   const hasTree = canEdit(run) && !!run.worktree;
   // A task that only reads a pull request shows that one's changes.
@@ -89,7 +90,6 @@ export default function RunView({
     { label: 'Open in terminal', icon: <Terminal size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'terminal')) },
     { label: 'Show folder', icon: <Folder size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'folder')) },
   ];
-  menu.push({ label: 'New sub-thread', icon: <Split size={14} />, run: onSub });
   if (!active) {
     if (hasTree) {
       menu.push({
@@ -154,9 +154,11 @@ export default function RunView({
             {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
           </button>
         )}
+        {!related && <Act icon={Split} tone="violet" name="New sub-thread" onClick={onSub} />}
         <Menu items={menu} />
       </header>
 
+      {(canEdit(run) || report || prUrl) && (
       <div className="tabs" role="tablist" ref={tabs}>
           {report && (
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
@@ -176,30 +178,26 @@ export default function RunView({
               {(prUrl ? (pr.pr?.files.length ?? 0) : run.filesChanged) > 0 && <span className="count">{prUrl ? pr.pr!.files.length : run.filesChanged}</span>}
             </button>
           )}
-          <button role="tab" aria-selected={tab === 'threads'} onClick={() => setTab('threads')}>
-            <Split size={14} className="ink-amber" />
-            Threads
-            {threads.length > 0 && <span className="count">{threads.length}</span>}
-          </button>
       </div>
+      )}
 
       {run.pr && <PrBar run={run} tota={tota} />}
 
+      <div className={related ? 'run-body with-family' : 'run-body'}>
+      <FamilyTree run={run} runs={tota.runs} onOpen={onStarted} onSub={onSub} />
       <div key={tab} className="tab-body">
       {tab === 'report' && report ? (
         <>
           <ReportView report={report} onGo={prUrl ? goTo : undefined} pictures={pictures.length > 0 && pictures.map((m) => <Shot key={m.id} run={run.id} m={m} />)} />
           {proposals}
         </>
-      ) : tab === 'threads' ? (
-        <ThreadsTab threads={threads} tota={tota} onOpen={onStarted} onSub={onSub} />
       ) : tab === 'changes' && prUrl ? (
         <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
       ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (
         <>
-          {messages === null ? null : <Transcript run={run} messages={messages} waits={waits} onOpen={onStarted} onSettings={onSettings} />}
+          {messages === null ? null : <Transcript run={run} runs={tota.runs} messages={messages} waits={waits} onOpen={onStarted} onSettings={onSettings} />}
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
@@ -221,6 +219,7 @@ export default function RunView({
           )}
         </>
       )}
+      </div>
       </div>
     </section>
   );
@@ -258,26 +257,9 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
   );
 }
 
-/** Work handed on from this task, by you or by its agent, in this project or another. */
-function ThreadsTab({ threads, tota, onOpen, onSub }: { threads: Run[]; tota: Tota; onOpen: (id: string) => void; onSub: () => void }) {
-  const add = (
-    <button className="btn" onClick={onSub}>
-      <Plus size={14} />
-      New sub-thread
-    </button>
-  );
-  if (threads.length === 0) return <Empty title="No sub-threads yet"><p>Start one for work on the side, in this project or another. The agent can start them too: just ask.</p>{add}</Empty>;
-  return (
-    <div className="threads">
-      {threads.map((r) => <RunRow key={r.id} run={r} tota={{ ...tota, runs: [] }} onOpen={onOpen} showRepo />)}
-      {add}
-    </div>
-  );
-}
-
 // ---- conversation -----------------------------------------------------------
 
-function Transcript({ run, messages, waits, onOpen, onSettings }: { run: Run; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
+function Transcript({ run, runs, messages, waits, onOpen, onSettings }: { run: Run; runs: Run[]; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
   const end = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -303,7 +285,8 @@ function Transcript({ run, messages, waits, onOpen, onSettings }: { run: Run; me
       if (m.role === 'tool' && (m.tool === 'submit_plan' || m.tool === 'ask_user')) continue;
       if (m.role === 'assistant' && !m.text.trim()) continue;
       const last = out[out.length - 1];
-      if (m.role === 'tool' && Array.isArray(last)) last.push(m);
+      if (threadOf(m)) out.push(m);
+      else if (m.role === 'tool' && Array.isArray(last)) last.push(m);
       else out.push(m.role === 'tool' ? [m] : m);
     }
     return out;
@@ -317,6 +300,8 @@ function Transcript({ run, messages, waits, onOpen, onSettings }: { run: Run; me
       {blocks.map((b, i) =>
         Array.isArray(b) ? (
           <Tools key={b[0].id} run={run.id} tools={b} live={i === blocks.length - 1 && run.status === 'running'} />
+        ) : threadOf(b) ? (
+          <ThreadCard key={b.id} m={b} thread={runs.find((r) => r.id === threadOf(b))} onOpen={onOpen} />
         ) : (
           <Bubble key={b.id} m={b} onOpen={onOpen} onSettings={onSettings} />
         ),

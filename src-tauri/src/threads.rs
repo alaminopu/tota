@@ -63,13 +63,15 @@ fn project(e: &Engine, r: &Run, name: &str) -> Result<String, String> {
     let found: Vec<&String> = all.iter().filter(|p| *p == name || base_name(Path::new(p)).eq_ignore_ascii_case(name)).collect();
     match found[..] {
         [one] => Ok(one.clone()),
+        // What it is told must not say what else there is.
+        _ if r.untrusted => Err(format!("There is no single project called {name}.")),
         [] => Err(format!("There is no project called {name}. Projects: {}.", all.iter().map(|p| base_name(Path::new(p))).collect::<Vec<_>>().join(", "))),
         _ => Err(format!("Several projects are called {name}. Give the path: {}", found.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
 
-fn budget(e: &Engine, r: &Run) -> Result<(), String> {
-    let max = if parent(e, r).is_some() { RELAYS_BELOW } else { RELAYS };
+fn budget(r: &Run) -> Result<(), String> {
+    let max = if r.depth > 0 { RELAYS_BELOW } else { RELAYS };
     if r.relays >= max {
         return Err(format!("This task has already started or messaged {max} threads since the user last wrote. Finish with what you have, and tell the user what is left."));
     }
@@ -96,7 +98,7 @@ fn plan(e: &Engine, id: &str, args: &Value) -> Result<Plan, String> {
     if text.is_empty() {
         return Err("Write the message first.".into());
     }
-    budget(e, &r)?;
+    budget(&r)?;
     if args["op"] == "send" {
         let to = e.get_run(&s("thread")).map_err(|_| "There is no such thread. Look it up with op list.".to_string())?;
         if to.id == r.id {
@@ -111,7 +113,7 @@ fn plan(e: &Engine, id: &str, args: &Value) -> Result<Plan, String> {
         }
         return Ok(Plan::Send { to: Box::new(to), text });
     }
-    if parent(e, &r).is_some_and(|p| parent(e, &p).is_some()) {
+    if r.depth >= 2 {
         return Err("Threads this deep can't start others. Do it here, or tell the thread that started this one.".into());
     }
     let workspace = project(e, &r, &s("project"))?;
@@ -172,11 +174,15 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
                 e.update(&id, |r| r.relays += 1);
                 let made = e.start(*q).await?;
                 e.audit("thread", &format!("Started in {}: {}", base_name(Path::new(&made.workspace)), made.title), Some(&id));
-                Ok(format!("Started \"{}\" as {}. Its result comes to you as a message, so don't wait for it or check on it. If nothing else is left to do, end your turn.", made.title, made.id))
+                Ok(format!("Started {}, \"{}\". Its result comes to you as a message, so don't wait for it or check on it. If nothing else is left to do, end your turn.", made.id, made.title))
             }
             Plan::Send { to, text } => {
                 e.update(&id, |r| r.relays += 1);
                 let from = e.get_run(&id)?;
+                if to.status == Status::Stopped {
+                    e.leave(&to.id, &text, &from);
+                    return Ok(format!("The user stopped \"{}\", so it was not started again. It reads your message when they go on with it. Don't wait for an answer.", to.title));
+                }
                 e.tell(&to.id, &text, Some(&from))?;
                 // An answer to whoever waits for this task needs no answer of its own.
                 let answers = from.report_to.contains(&to.id);
@@ -184,7 +190,7 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
                     e.update(&to.id, |r| if !r.report_to.contains(&id) { r.report_to.push(id.clone()) });
                 }
                 e.audit("thread", &format!("Sent to {} in {}: {}", to.title, base_name(Path::new(&to.workspace)), truncate(&text, 300)), Some(&id));
-                Ok(format!("Sent to \"{}\".{}", to.title, if answers { "" } else { " Its answer comes to you as a message, so don't wait for it. If nothing else is left to do, end your turn." }))
+                Ok(format!("Sent to {}, \"{}\".{}", to.id, to.title, if answers { "" } else { " Its answer comes to you as a message, so don't wait for it. If nothing else is left to do, end your turn." }))
             }
         }
     };
@@ -280,7 +286,11 @@ pub(crate) async fn report_back(e: &Arc<Engine>, id: &str) {
     if r.active() || r.report_to.is_empty() || (matches!(r.status, Status::Done | Status::Review) && waits(e, id)) {
         return;
     }
-    let text = result(&r);
+    deliver(e, &r, &result(&r)).await;
+}
+
+/// Tell the ones that wait for this task, and let them go on.
+pub(crate) async fn deliver(e: &Arc<Engine>, r: &Run, text: &str) {
     for to in &r.report_to {
         // Tota may be busy with its changes. That does not take long.
         for n in 0..60 {
@@ -288,16 +298,16 @@ pub(crate) async fn report_back(e: &Arc<Engine>, id: &str) {
             let rests = p.outcome.as_deref() == Some("discarded") || matches!(p.status, Status::Stopped | Status::Error) || e.paused();
             if rests || n == 59 {
                 // Whoever stopped it decides when it goes on, and then it hears this.
-                e.leave(to, &text, &r);
+                e.leave(to, text, r);
                 break;
             }
-            if e.tell(to, &text, Some(&r)).is_ok() {
+            if e.tell(to, text, Some(r)).is_ok() {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
-    e.update(id, |now| now.report_to.retain(|to| !r.report_to.contains(to)));
+    e.update(&r.id, |now| now.report_to.retain(|to| !r.report_to.contains(to)));
 }
 
 /// What the agent should know about threads.
