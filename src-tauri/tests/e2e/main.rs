@@ -1038,11 +1038,14 @@ async fn the_agent_opens_a_pull_request_when_asked() {
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
         t.engine.kill_all();
+        t.until(&id, "to fail", |r| r.status == Status::Error && r.pr.is_none()).await;
+        t.engine.mark_seen(std::slice::from_ref(&id));
         t.until(&id, "the pull request", |r| r.pr.is_some()).await;
         while t.engine.held(&id) {
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
-        assert_eq!(t.engine.get_run(&id).unwrap().status, Status::Error);
+        let r = t.engine.get_run(&id).unwrap();
+        assert!(r.status == Status::Error && r.seen, "seen before, so it is no news: {r:#?}");
         std::fs::remove_file(hook).unwrap();
     }
 
