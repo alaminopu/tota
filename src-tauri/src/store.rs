@@ -31,6 +31,8 @@ pub struct Config {
     pub plan_gate_sensitive: bool,
     pub sensitive_paths: Vec<String>,
     pub sandbox: bool,
+    /// Plan my day also starts work on what is in the plan.
+    pub plan_starts: bool,
     pub notifications: bool,
     /// Show the icon in the menu bar, and keep working when the window closes.
     pub menu_bar: bool,
@@ -72,6 +74,7 @@ impl Default for Config {
                 .map(String::from)
                 .to_vec(),
             sandbox: true,
+            plan_starts: false,
             notifications: true,
             menu_bar: true,
             quick_keys: true,
@@ -379,6 +382,8 @@ pub struct Routine {
     pub mode: String,
     /// For Code: open and look after the pull request without asking.
     pub autopilot: bool,
+    /// For Ask: what it picks from the user's day starts without asking.
+    pub starts_work: bool,
     pub created_at: u64,
     pub last_fired_at: Option<u64>,
     pub last_checked_at: Option<u64>,
@@ -674,6 +679,9 @@ pub struct Run {
     /// It counts as that because it read the user's day.
     #[serde(default)]
     pub read_day: bool,
+    /// How much work it handed out from there.
+    #[serde(default)]
+    pub day_started: usize,
     #[serde(default)]
     pub routine_id: Option<String>,
     #[serde(default)]

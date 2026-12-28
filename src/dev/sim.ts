@@ -174,6 +174,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     };
     void emit('tota:desk', structuredClone(desk));
     say(r, { role: 'tool', tool: 'your_day', text: 'A plan for today', ok: true });
+    show(r, { readDay: true });
     say(r, { role: 'assistant', text: 'Begin with Lena’s question about the staging deploys: it holds up everyone who ships today.' });
     show(r, { status: 'done' });
   };

@@ -1,6 +1,6 @@
 import type { Desk, DeskItem, Message, PlanStep, Run, StartRequest } from './types';
 import { taskOf } from './desk';
-import { isActive, needsYou } from './format';
+import { canEdit, isActive, needsYou } from './format';
 
 /** Known by its title, so the button on Today can show that it is on its way. */
 export const PLAN_TITLE = 'Plan my day';
@@ -9,6 +9,11 @@ export const planRequest: Omit<StartRequest, 'workspace'> = {
   mode: 'ask',
   prompt: 'What should I work on today? Look at my calendar, what waits for me and what is new, and put it in the best order.',
 };
+/** What it may do is asked for in the same words, so that the plan and the work belong together. */
+export const planFor = (starts: boolean): typeof planRequest =>
+  starts ? { ...planRequest, prompt: `${planRequest.prompt} Then have Tota start on what it can do in that plan.`, noAsk: true } : planRequest;
+/** A task that hands out work from the day. It edits nothing itself. */
+export const plansDay = (r: Run) => r.mode === 'ask' && !canEdit(r) && !r.source && !r.parent && (!!r.readDay || r.title === PLAN_TITLE);
 export const planning = (runs: Run[]) => runs.find((r) => r.title === PLAN_TITLE && isActive(r.status));
 
 export type Step = PlanStep & { item?: DeskItem; run?: Run; done: boolean };

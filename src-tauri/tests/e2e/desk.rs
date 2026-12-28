@@ -1058,6 +1058,27 @@ async fn the_day_is_seen_planned_and_handed_out() {
     let r = d.t.done(&id).await;
     assert!(tool(&r, "your_day").last().unwrap().ok == Some(false) && d.runs().len() == before + 2, "{r:#?}");
 
+    // The user can let it start work by itself. What it asks about right then goes ahead too.
+    LINEAR.lock().unwrap().extend((74..81).map(|n| issue("ENG", n, T1)));
+    let desk = d.refresh().await;
+    let more: Vec<String> = (74..81).map(|n| desk.items.iter().find(|i| i.title == format!("Fix {n}")).unwrap().key.clone()).collect();
+    let id = d.t.start(&tools(&[day(json!({ "op": "start", "items": [more[0]] })), day(json!({ "op": "start", "items": more[1..5] })), day(json!({ "op": "start", "items": [more[5]] }))]), "ask").await;
+    d.t.until(&id, "the question", |r| !r.gates.is_empty()).await;
+    assert!(e.set_access(&id, true, true).await.is_err());
+    e.set_access(&id, false, true).await.unwrap();
+    // After five it asks again, however often it was told not to.
+    let r = d.t.until(&id, "the sixth", |r| !r.gates.is_empty() && r.day_started == 5).await;
+    assert!(r.no_ask && !r.edits() && r.gates[0].payload["items"][0]["title"] == "Fix 79", "{r:#?}");
+    d.t.gate(&id, "day", json!({ "approved": false })).await;
+    d.t.done(&id).await;
+    let now = desk::current(e);
+    for (i, k) in more.iter().enumerate() {
+        assert_eq!(item(&now, k).run_id.is_some(), i < 5, "{i}");
+    }
+    let alone = d.t.start_with(&tools(&[day(json!({ "op": "start", "items": [more[6]] }))]), "ask", |r| r.no_ask = true).await;
+    let r = d.t.done(&alone).await;
+    assert!(r.day_started == 1 && tool(&r, "your_day")[0].ok == Some(true), "{r:#?}");
+
     // It is kept, but only for the day it was made for, and goes when the user says so.
     desk::set_plan(e, Some(desk::Plan { at: tota_lib::util::now_ms() - 26 * 3_600_000, ..plan.clone() })).unwrap();
     assert!(desk::current(e).plan.is_none());
@@ -1075,6 +1096,8 @@ async fn only_the_users_own_questions_see_the_day() {
     for (mode, source) in [("code", None), ("ask", Some(Source { kind: "slack".into(), id: "1".into(), label: "#eng".into(), ..Default::default() }))] {
         let r = t.done(&t.start_with(&look, mode, |r| r.source = source.clone()).await).await;
         assert!(tool(&r, "your_day").iter().all(|m| m.ok == Some(false)) && !r.read_day, "{r:#?}");
+        // Nor can it be told to stop asking about something it may not do.
+        assert!(mode == "code" || t.engine.set_access(&r.id, false, true).await.is_err());
     }
     let id = t.start(&look, "ask").await;
     let r = t.done(&id).await;
