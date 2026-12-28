@@ -95,6 +95,8 @@ pub struct PublishRequest {
     pub report_back: bool,
     /// How many of their own earlier commits the user was told would be in it.
     pub commits: usize,
+    /// The branch the user was told it goes to. Empty when nobody was asked.
+    pub base: String,
 }
 
 pub struct Engine {
@@ -157,11 +159,22 @@ impl Engine {
                 }
                 r.push("info", "Tota closed while this was running. Send a message to pick it up again.");
                 let _ = save(&paths.run(&r.id), &r, true);
-            } else if r.status != Status::Stopped {
-                // Closed right before it could report. Nobody should wait for that forever.
-                r.report_to.clear();
             }
             runs.insert(r.id.clone(), r);
+        }
+        // Nobody should wait forever for what was cut off. They hear it, and go on when the user does.
+        let cut: Vec<Run> = runs.values_mut().filter(|r| !r.report_to.is_empty()).map(|r| Run { report_to: std::mem::take(&mut r.report_to), ..r.clone() }).collect();
+        for r in cut {
+            for to in &r.report_to {
+                let Some(p) = runs.get_mut(to) else { continue };
+                p.push("user", "Tota was closed before I could report back. Look at what I have, or ask me again.");
+                let m = p.messages.last_mut().expect("just added");
+                m.from = Some(threads::thread_ref(&r));
+                let told = threads::told(m);
+                p.unsent.push(told);
+                let _ = save(&paths.run(to), &*p, true);
+            }
+            let _ = save(&paths.run(&r.id), &runs[&r.id], true);
         }
         let send = emit.clone();
         let mcp = Arc::new(Mcp::new(&paths, Box::new(move |all| send("tota:integrations", all))));
@@ -436,6 +449,7 @@ impl Engine {
             published_sha: None,
             archived: false,
             sets_up: req.sets_up,
+            depth: req.parent.as_deref().and_then(|p| self.get_run(p).ok()).map_or(0, |p| p.depth + 1),
             parent: req.parent.filter(|p| self.get_run(p).is_ok()),
             report_to: req.report_to,
             relays: 0,
@@ -526,7 +540,7 @@ impl Engine {
             return Err("This task is read-only.".into());
         }
         self.update(id, |r| {
-            if r.autopilot != autopilot {
+            if r.autopilot != autopilot || r.auto_held {
                 r.auto_rounds = 0;
                 r.auto_sha = None;
             }
@@ -1190,6 +1204,8 @@ impl Engine {
         // Integration calls run beside the task, so a slow one can still be stopped.
         let (bridge, mut bridged) = mpsc::unbounded_channel::<Value>();
         let mut calls: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
+        // A pull request that is being opened is not cut off halfway: it may exist already.
+        let mut opening: Option<tokio::task::JoinHandle<()>> = None;
         let far = || Instant::now() + Duration::from_secs(86_400);
         let end = loop {
             let settle_at = w.settle.unwrap_or_else(far);
@@ -1235,14 +1251,21 @@ impl Engine {
                             }
                             Flow::Pr(call, args) => {
                                 let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
+                                let agreed = args.is_null().then(|| {
+                                    let (me, id) = (me.clone(), id.clone());
+                                    let (tx, rx) = tokio::sync::oneshot::channel();
+                                    opening = Some(tokio::spawn(async move {
+                                        let _ = tx.send(me.open_agreed(&id).await);
+                                    }));
+                                    rx
+                                });
                                 let task = tokio::spawn(async move {
-                                    let answer = if args.is_null() {
-                                        proposals::reply(me.open_agreed(&id).await)
-                                    } else {
-                                        match me.offer_pr(&id, &args).await {
+                                    let answer = match agreed {
+                                        Some(opened) => proposals::reply(opened.await.unwrap_or_else(|_| Err("Stopped.".into()))),
+                                        None => match me.offer_pr(&id, &args).await {
                                             Ok(gate) => json!({ "ok": true, "gate": gate }),
                                             Err(text) => json!({ "ok": false, "text": text }),
-                                        }
+                                        },
                                     };
                                     let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer.to_string() }));
                                 });
@@ -1328,6 +1351,9 @@ impl Engine {
             }
         };
         calls.values().for_each(|c| c.abort());
+        if let Some(opening) = opening {
+            let _ = opening.await;
+        }
         // Closing stdin lets pi clean up the shells it started before we insist.
         drop(stdin);
         if tokio::time::timeout(Duration::from_millis(1500), child.wait()).await.is_err() {
@@ -1551,7 +1577,9 @@ impl Engine {
         if r.onto.is_some() || r.pr.as_ref().is_some_and(|p| p.state == "OPEN") {
             return Ok(None);
         }
-        git::target(Path::new(&r.workspace), r.base_branch.as_deref().unwrap_or_default(), builds_on(&r)?).await.map(Some)
+        // After a push without a pull request, what Tota pushed is no commit of the user's.
+        let from = if r.pr.is_none() { r.head_sha.as_deref().or(r.base_sha.as_deref()).ok_or("This task has no base commit.")? } else { builds_on(&r)? };
+        git::target(Path::new(&r.workspace), r.base_branch.as_deref().unwrap_or_default(), from).await.map(Some)
     }
 
     /// The agent wants to open a pull request, because the user asked for one. Gives what the user is shown.
@@ -1604,6 +1632,7 @@ impl Engine {
                 draft: p["draft"] == true,
                 report_back: false,
                 commits: p["commits"].as_array().map_or(0, Vec::len),
+                base: s("base"),
             })
             .await?;
         Ok(format!("Done: {}{}", pr.url, warning.map(|w| format!("\n{w}")).unwrap_or_default()))
@@ -1619,6 +1648,9 @@ impl Engine {
         let (r, repo) = self.reviewed(id, &req.tree).await?;
         let branch = r.branch.clone().ok_or("This task has no branch.")?;
         let to = self.pr_target(id).await?;
+        if let Some(to) = to.as_ref().filter(|t| !req.base.is_empty() && t.base != req.base) {
+            return Err(format!("It would go to `{}` now, not to `{}`. Look at it again.", to.base, req.base));
+        }
         if let Some(to) = to.as_ref().filter(|t| t.commits.len() != req.commits) {
             return Err(match to.commits.len() {
                 0 => "What the pull request would contain has changed. Look at it again.".into(),
@@ -1635,10 +1667,11 @@ impl Engine {
         let target = r.onto.as_ref().map_or(&branch, |o| &o.branch);
         let parent = builds_on(&r)?;
         let commit = if to.is_some() && git::tree_of(&repo, parent).await? == req.tree {
-            if req.commits == 0 {
+            // Pushed before, when opening it failed? Then that is what still has to be opened.
+            if req.commits == 0 && (r.published_sha.is_none() || r.pr.is_some()) {
                 return Err("There are no changes to open a pull request with.".into());
             }
-            // Only the user's own commits go out. An empty one on top would add nothing.
+            // An empty commit on top would add nothing.
             parent.to_string()
         } else {
             git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?
@@ -1726,7 +1759,7 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn delete(&self, id: &str) -> Result<(), String> {
+    pub async fn delete(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
         self.remove_files(&r).await?;
@@ -1739,7 +1772,7 @@ impl Engine {
         let _ = std::fs::remove_dir_all(claude_code::folder(&self.paths.worker(), id));
         let _ = std::fs::remove_dir_all(self.paths.shots(id));
         let sessions = self.paths.home.join("sessions");
-        if let Some(f) = r.session_file.filter(|f| Path::new(f).starts_with(&sessions)) {
+        if let Some(f) = r.session_file.clone().filter(|f| Path::new(f).starts_with(&sessions)) {
             let _ = std::fs::remove_file(f);
         }
         drop(_g);
@@ -1747,9 +1780,9 @@ impl Engine {
         for other in self.list_runs().iter().filter(|o| o.report_to.iter().any(|to| to == id)) {
             self.update(&other.id, |o| o.report_to.retain(|to| to != id));
         }
-        for to in &r.report_to {
-            let why = format!("The thread \"{}\" was deleted, so its result won't come.", r.title);
-            if self.get_run(to).is_ok_and(|p| p.on_autopilot()) { self.hand_back(to, &why) } else { self.say(to, "info", why) }
+        if !r.report_to.is_empty() {
+            let me = self.clone();
+            tokio::spawn(async move { threads::deliver(&me, &r, "The user deleted me, so my result won't come. Go on without it.").await });
         }
         Ok(())
     }
@@ -1819,7 +1852,7 @@ impl Engine {
             body: body.into_iter().filter(|b| !b.is_empty()).collect::<Vec<_>>().join("\n\n"),
             draft: self.config().github_draft_default,
             report_back: false,
-            commits: 0,
+            ..Default::default()
         };
         let fresh = r.pr.is_none();
         match self.publish(req).await {

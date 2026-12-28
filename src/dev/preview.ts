@@ -144,16 +144,18 @@ if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorksp
 if (new URLSearchParams(location.search).has('threads')) {
   const api = '/Users/you/projects/api';
   boot.runs.push(
-    run({ id: 't1', title: 'Which image sizes does the API accept?', workspace: api, mode: 'ask', parent: 'go', updatedAt: now - 6e4 }),
-    run({ id: 't2', title: 'Accept WebP uploads', workspace: api, status: 'running', worktree: '/w', parent: 'go', reportTo: ['go'], updatedAt: now }),
+    run({ id: 'run-t1', title: 'Which image sizes does the API accept?', workspace: api, mode: 'ask', parent: 'go', updatedAt: now - 6e4 }),
+    run({ id: 'run-t2', title: 'Accept WebP uploads', workspace: api, status: 'running', worktree: '/w', parent: 'go', reportTo: ['go'], updatedAt: now }),
+    run({ id: 'run-t3', title: 'Find who still sends BMP', workspace: api, mode: 'ask', status: 'queued', parent: 'run-t2', reportTo: ['run-t2'], updatedAt: now }),
   );
   boot.runs.find((r) => r.id === 'cmd')!.gates = [{ id: 'g', kind: 'thread', payload: { op: 'start', project: 'api', elsewhere: true, title: 'Find out why payments take 9 seconds', mode: 'ask', message: 'Checkout in the storefront waits 9 seconds on `POST /payments` since the last deploy. Find what changed and why it is slow.', auto: true, kinds: ['read-only threads in api'] } }];
   boot.runs.find((r) => r.id === 'go')!.status = 'done';
   transcript.go = [
     msg('1', 'user', 'Move the image pipeline to sharp. The API has to accept the new sizes too.'),
-    { ...msg('2', 'tool', 'Which image sizes does the API accept? in api'), tool: 'threads', ok: true },
-    { ...msg('3', 'user', 'It accepts PNG and JPEG up to 4,000 pixels, checked in `uploads/limits.ts:12`. WebP is refused.'), from: { id: 't1', title: 'Which image sizes does the API accept?', workspace: api } },
+    { ...msg('2', 'tool', 'Which image sizes does the API accept? in api'), tool: 'threads', ok: true, output: 'Started run-t1, "Which"' },
+    { ...msg('3', 'user', 'It accepts PNG and JPEG up to 4,000 pixels, checked in `uploads/limits.ts:12`. WebP is refused.'), from: { id: 'run-t1', title: 'Which image sizes does the API accept?', workspace: api } },
     msg('4', 'assistant', 'The API refuses WebP, which sharp writes by default. I asked a thread in **api** to accept it, and go on once that is done.'),
+    { ...msg('5', 'tool', 'Accept WebP uploads in api'), tool: 'threads', ok: true, output: 'Started run-t2, "Accept"' },
   ];
 }
 if (new URLSearchParams(location.search).has('pr')) boot.runs.find((r) => r.id === 'cmd')!.gates = [{ id: 'g', kind: 'pr', payload: { title: 'Retry checkout when the payment service is slow', body: 'Checkout failed after 2 seconds without an answer. It now waits 10 seconds and tries once more.\n\n**Checked:** `bun test checkout`, 31 passed', base: 'main', commits: ['Log slow payments'], files: 3, additions: 41, deletions: 6, warnings: [], draft: true } }];

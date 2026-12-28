@@ -20,8 +20,17 @@ export function shelves(runs: Run[]): Record<Shelf, Run[]> {
   };
 }
 
-/** The threads started from a task, newest first. */
-export const threadsOf = (runs: Run[], id: string) => runs.filter((r) => r.parent === id).sort((a, b) => b.createdAt - a.createdAt);
+/** The task at the top of the one with this id, and everything below that, oldest first. */
+export function family(runs: Run[], id: string) {
+  const by = new Map(runs.map((r) => [r.id, r]));
+  let top = by.get(id);
+  for (let n = 0; top?.parent && by.has(top.parent) && n < 20; n++) top = by.get(top.parent);
+  if (!top) return [];
+  const under = nested([...runs].sort((a, b) => a.createdAt - b.createdAt));
+  const from = under.findIndex((n) => n.run.id === top.id);
+  const next = under.findIndex((n, i) => i > from && n.depth <= (under[from]?.depth ?? 0));
+  return from < 0 ? [] : under.slice(from, next < 0 ? undefined : next);
+}
 
 /** Threads this task still waits to hear from. */
 export const awaited = (runs: Run[], id: string) => runs.filter((r) => r.reportTo?.includes(id));

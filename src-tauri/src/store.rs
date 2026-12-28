@@ -615,6 +615,9 @@ pub struct Run {
     /// The task it was started from. That one may be gone by now.
     #[serde(default)]
     pub parent: Option<String>,
+    /// How many tasks are above it, also when those are deleted.
+    #[serde(default)]
+    pub depth: u8,
     /// The tasks that asked for this one's result and still wait for it.
     #[serde(default)]
     pub report_to: Vec<String>,
