@@ -53,7 +53,7 @@ export default function RunView({
   const prUrl = !canEdit(run) && isPr(run.source?.url) ? run.source!.url : null;
   const pr = usePr(prUrl, run.workspace);
   const [focus, setFocus] = useState<Focus | null>(null);
-  // The pull request form, which the button at the top opens too.
+  // The pull request form, which the button in the header opens too.
   const [prForm, setPrForm] = useState(false);
   const goTo = (path: string, line?: number | null) => {
     setTab('changes');
@@ -139,7 +139,7 @@ export default function RunView({
             Stop
           </button>
         )}
-        {run.status === 'review' && !(tab === 'changes' && prForm) && (
+        {run.status === 'review' && tab !== 'changes' && (
           <button className="btn primary" onClick={() => { setPrForm(true); setTab('changes'); }}>
             <GitPullRequest size={14} />
             {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
@@ -428,7 +428,6 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [target, setTarget] = useState<PrTarget | null | undefined>();
-  const end = useRef<HTMLDivElement>(null);
   const [file, setFile] = useState<OpenFile | null>(null);
   const [outgoing, setOutgoing] = useState<Changes | null>(null);
   // The task began from the user's uncommitted edits, which a pull request would include.
@@ -470,9 +469,6 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
     if (form) void prepare();
   }, [form, prepare]);
   const ready = form && target !== undefined && !!changes;
-  useEffect(() => {
-    if (ready) end.current?.scrollIntoView({ block: 'end' });
-  }, [ready]);
 
   if (error) return <Empty title="Could not read the changes">{error}</Empty>;
   if (!changes) return null;
@@ -561,7 +557,7 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
       )}
 
       {!active && (
-        <div className="decide" ref={end}>
+        <div className="decide">
           {ready ? (
             <PrForm
               target={target}
