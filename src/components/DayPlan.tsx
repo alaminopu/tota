@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Check, ChevronRight, ListOrdered, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronRight, ListOrdered, RefreshCw, Rocket, X } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
-import { planning, planRequest, stepsOf, type Step } from '../lib/plan';
+import { planFor, planning, stepsOf, type Step } from '../lib/plan';
 import { clock } from '../lib/desk';
 import { DeskRow } from './DeskList';
 import NeedBody, { hasMore } from './NeedBody';
 import { Act, Bits, Head, ProjectBit } from './marks';
+import Picker from './Picker';
 import type { PrPageOf } from './PullRequest';
 import { ModeIcon, Reveal, StatusTag } from './ui';
 
@@ -17,7 +18,7 @@ export function usePlanning(tota: Tota) {
   const place = tota.workspace?.exists ? tota.workspace.path : tota.config?.recentWorkspaces[0];
   const make = async () => {
     setStarting(true);
-    await tota.attempt(() => api.start({ ...planRequest, workspace: place! }));
+    await tota.attempt(() => api.start({ ...planFor(!!tota.config?.planStarts), workspace: place! }));
     setStarting(false);
   };
   return { run, busy: starting || !!run, can: !!place, make };
@@ -27,10 +28,30 @@ export function PlanButton({ tota, onOpen }: { tota: Tota; onOpen: (id: string) 
   const { run, busy, can, make } = usePlanning(tota);
   if (!can) return null;
   return (
-    <button className="btn small" title={run ? 'See how it goes' : 'Puts everything that waits for you in the best order'} disabled={busy && !run} onClick={() => (run ? onOpen(run.id) : void make())}>
-      {busy ? <span className="spinner" /> : <ListOrdered size={13} className="ink-blue" />}
-      {busy ? 'Planning your day…' : 'Plan my day'}
-    </button>
+    <span className="plan-button">
+      <button className="btn small" title={run ? 'See how it goes' : 'Puts everything that waits for you in the best order'} disabled={busy && !run} onClick={() => (run ? onOpen(run.id) : void make())}>
+        {busy ? <span className="spinner" /> : <ListOrdered size={13} className="ink-blue" />}
+        {busy ? 'Planning your day…' : 'Plan my day'}
+      </button>
+      {!busy && <PlanChoice tota={tota} />}
+    </span>
+  );
+}
+
+/** What Plan my day does. It is remembered. */
+function PlanChoice({ tota }: { tota: Tota }) {
+  return (
+    <Picker
+      label="What it does"
+      below
+      className="plan-choice"
+      value={tota.config?.planStarts ? 'start' : 'plan'}
+      options={[
+        { value: 'plan', label: 'Plan only', icon: <ListOrdered size={13} />, note: 'You decide what to start' },
+        { value: 'start', label: 'Plan and start', icon: <Rocket size={13} />, note: 'Tota also starts up to 5 things it can do' },
+      ]}
+      onChange={(v) => void tota.updateConfig({ planStarts: v === 'start' })}
+    />
   );
 }
 
@@ -51,6 +72,7 @@ export default function DayPlan({ tota, onOpen, onPr, onAgain }: { tota: Tota; o
         </span>
         {onAgain && (
           <span className="btns">
+            {can && !busy && <PlanChoice tota={tota} />}
             {can && <Act icon={RefreshCw} spin={busy} name={busy ? 'Planning your day…' : `Plan again. This one is from ${clock(plan.at)}`} onClick={() => (run ? onOpen(run.id) : void make())} />}
             <Act icon={X} name="Take the plan away" onClick={() => void tota.attempt(() => api.clearPlan())} />
           </span>

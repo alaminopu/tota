@@ -480,7 +480,7 @@ impl Engine {
             model,
             plan_first: req.plan_first && edits && !req.autopilot,
             autopilot: req.autopilot && edits,
-            no_ask: req.no_ask && edits,
+            no_ask: req.no_ask,
             allowed: vec![],
             pr_ok: None,
             change_ok: vec![],
@@ -498,6 +498,7 @@ impl Engine {
             tries: req.tries.filter(|_| !edits),
             heard_others: false,
             read_day: false,
+            day_started: 0,
             desk_key: req.desk_key,
             auto_send: req.auto_send,
             proposals: vec![],
@@ -543,6 +544,7 @@ impl Engine {
             messages: vec![],
             id: id.clone(),
         };
+        r.no_ask &= r.edits() || crate::plan::may(&r);
         let pictures = self.keep_pictures(&id, &req.pictures)?;
         r.push("user", prompt);
         r.messages.last_mut().expect("just added").pictures = pictures.clone();
@@ -619,7 +621,9 @@ impl Engine {
     /// for now is answered the same way.
     pub async fn set_access(&self, id: &str, autopilot: bool, no_ask: bool) -> Result<(), String> {
         let _held = if self.get_run(id)?.active() { None } else { Some(self.reserve_soon(id).await?) };
-        if !self.get_run(id)?.edits() {
+        let now = self.get_run(id)?;
+        // A plan for the day changes no files, but it can hand out work.
+        if !now.edits() && (autopilot || !crate::plan::may(&now)) {
             return Err("This task is read-only.".into());
         }
         self.update(id, |r| {
@@ -2468,6 +2472,7 @@ impl Worker<'_> {
             let action = match gate.kind.as_str() {
                 "command" => Some(("command", &gate.payload["command"])),
                 "path" => Some(("sensitive_path", &gate.payload["path"])),
+                "day" => Some(("day", &gate.payload["names"])),
                 _ => None,
             };
             if let Some((action, what)) = action {
@@ -2516,7 +2521,9 @@ fn settled(r: &Run, gate: &Gate) -> Option<Value> {
     // Allowed before, for the whole task. A command can be of several kinds, and all of them have to be.
     let before = p["kinds"].as_array().is_some_and(|k| !k.is_empty() && k.iter().all(|k| k.as_str().is_some_and(|k| r.allowed.iter().any(|a| a == k))));
     match gate.kind.as_str() {
-        "command" | "path" | "thread" if r.no_ask && p["auto"] == true => yes(),
+        // For a task that only reads, it is about the user's day and nothing else.
+        "command" | "path" | "thread" if r.no_ask && r.edits() && p["auto"] == true => yes(),
+        "day" if crate::plan::starts_alone(r, p["items"].as_array().map_or(0, Vec::len)) => yes(),
         "command" if alone && p["risky"] == true => {
             let why = p["reason"].as_str().unwrap_or("").to_lowercase();
             Some(json!({ "approved": false, "refused": format!("Not allowed while nobody is watching: {why}. Find another way, or leave it out and say so.") }))

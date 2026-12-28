@@ -4,8 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import DayPlan, { PlanButton } from '../src/components/DayPlan';
 import DeskList from '../src/components/DeskList';
 import { Board } from '../src/components/Today';
+import Composer from '../src/components/Composer';
 import GateCard from '../src/components/GateCard';
-import { PLAN_TITLE, planIn, stepsOf } from '../src/lib/plan';
+import { PLAN_TITLE, planFor, planIn, stepsOf } from '../src/lib/plan';
 import type { Desk, DeskItem, Message, PlanStep, Run } from '../src/lib/types';
 import type { Tota } from '../src/lib/useTota';
 
@@ -78,4 +79,26 @@ test('a task in the plan is not listed a second time', () => {
   expect(card()).not.toContain('Show what');
   // A project has no plan of its own, so there nothing may be missing.
   expect(board('/a/shop').match(/run-title">Only once/g)).toHaveLength(1);
+});
+
+test('a plan can start work by itself, wherever the user meets it', () => {
+  const t = (planStarts: boolean) => ({ ...tota(desk({})), config: { ...tota(desk({})).config, planStarts } }) as Tota;
+  const button = (on: boolean) => renderToStaticMarkup(<PlanButton tota={t(on)} onOpen={none} />);
+  expect(button(false)).toContain('Plan only');
+  expect(button(true)).toContain('Plan and start');
+  expect(planFor(true).noAsk).toBe(true);
+  expect(planFor(false).noAsk).toBeUndefined();
+
+  const card = (r: Partial<Run>) => renderToStaticMarkup(<GateCard run={run({ status: 'waiting', mode: 'ask', ...r })} gate={{ id: 'g', kind: 'day', payload: { items: [item({ key: 'a' })] } }} tota={{ integrations: [] } as unknown as Tota} />);
+  expect(card({ readDay: true })).toContain('ask again');
+  // It was already told so, and asks because it reached its limit.
+  expect(card({ readDay: true, dayStarted: 4 })).toContain('ask again');
+  expect(card({ readDay: true, dayStarted: 5 })).not.toContain('ask again');
+  expect(card({ readDay: true, noAsk: true })).not.toContain('ask again');
+
+  const box = (r: Partial<Run>) => renderToStaticMarkup(<Composer tota={{ ...t(false), workspace: null } as Tota} run={run({ mode: 'ask', ...r })} drafts={{ texts: {}, pictures: {}, options: { mode: 'code', withLocal: null }, access: {}, sending: {}, locks: new Set() } as never} onStarted={none} />);
+  for (const status of ['running', 'waiting', 'done'] as const) expect(box({ title: PLAN_TITLE, status })).toContain('Asks first');
+  expect(box({ title: PLAN_TITLE, status: 'running', noAsk: true })).toContain('Starts work');
+  // Any other question has nothing to start.
+  expect(box({ title: 'Why?', status: 'running' })).not.toContain('Asks first');
 });

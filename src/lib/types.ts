@@ -196,6 +196,10 @@ export interface Run {
   /** Unset on tasks from older versions. */
   allowEdits?: boolean | null;
   autopilot?: boolean;
+  /** It read the user's day, and can hand out work from there. */
+  readDay?: boolean;
+  /** How much work it handed out from there. */
+  dayStarted?: number;
   noAsk?: boolean;
   /** Attempts to fix failing checks since your last message. */
   autoRounds?: number;
@@ -351,6 +355,8 @@ export interface Config {
   quickKeys: boolean;
   /** Find out how a project runs as soon as it is added. */
   setUpProjects: boolean;
+  /** Plan my day also starts work on what is in the plan. */
+  planStarts: boolean;
   /** 'claude-code', or else pi, which has its own settings. */
   agent: string;
   claudeModel: string;
@@ -378,6 +384,8 @@ export interface Routine {
   instruction: string;
   mode: Mode;
   autopilot?: boolean;
+  /** For Ask: what it picks from the user's day starts without asking. */
+  startsWork?: boolean;
   createdAt: number;
   lastFiredAt?: number | null;
   lastCheckedAt?: number | null;

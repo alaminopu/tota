@@ -1081,6 +1081,10 @@ button.feed-title:hover { color: var(--accent-ink); }
 
 /* The plan for today. */
 .day-plan { margin-bottom: 30px; padding: 14px 18px 10px; border-radius: 14px; box-shadow: var(--lift); animation: rise 0.28s var(--ease); }
+/* The button, and beside it what it does. */
+.plan-button { display: inline-flex; align-items: center; gap: 2px; }
+.plan-choice { flex-shrink: 0; }
+.plan-choice .picker-list { font-weight: 400; }
 .day-plan-head { display: flex; align-items: center; gap: 12px; min-height: var(--control); }
 .day-plan-head h2 { margin: 0; }
 .day-plan-head .btns { margin-left: auto; }
