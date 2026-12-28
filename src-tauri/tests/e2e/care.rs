@@ -228,8 +228,9 @@ async fn answers_that_were_not_posted_are_not_forgotten() {
 
     // GitHub that keeps refusing is not asked forever.
     std::fs::write(&fail, "Not allowed").unwrap();
-    care::set(e, &c.id, true).await.unwrap();
+    // Turning it on looks at once, so the comment has to be there before.
     c.show("SUCCESS", &[maya("4", "And w")]);
+    care::set(e, &c.id, true).await.unwrap();
     for _ in 0..7 {
         c.round().await;
     }

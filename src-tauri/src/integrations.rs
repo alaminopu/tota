@@ -259,7 +259,7 @@ impl Endpoint {
             return Ok(v);
         }
         Err(match v["error"].as_str().unwrap_or("unknown error") {
-            "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" => "Slack rejected the token. Paste a current one on the Integrations page.".into(),
+            "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" => "Slack rejected the token. Paste a current one in Settings under Integrations.".into(),
             "missing_scope" => format!("The Slack token is missing the `{}` permission.", v["needed"].as_str().unwrap_or("?")),
             "not_in_channel" | "channel_not_found" => "Slack won't show that channel. Join it, or invite the bot, first.".into(),
             other => format!("Slack: {other}"),
@@ -1021,11 +1021,11 @@ pub async fn linear_create(e: &Engine, chosen: &str, title: &str, body: &str) ->
     let teams: Vec<(String, String)> = d["teams"]["nodes"].as_array().into_iter().flatten().map(|t| (text(&t["id"]), text(&t["key"]))).collect();
     let (id, team) = match &teams[..] {
         [one] => one.clone(),
-        [] if !chosen.is_empty() => return Err(format!("Linear has no team {chosen}. Check the team key on the Integrations page.")),
+        [] if !chosen.is_empty() => return Err(format!("Linear has no team {chosen}. Check the team key in Settings under Integrations.")),
         [] => return Err("Your Linear account has no team to create issues in.".into()),
         many => {
             let keys = many.iter().take(8).map(|(_, k)| k.as_str()).collect::<Vec<_>>().join(", ");
-            return Err(format!("Choose which Linear team gets new issues first, on the Integrations page. Yours: {keys}."));
+            return Err(format!("Choose which Linear team gets new issues first, in Settings under Integrations. Yours: {keys}."));
         }
     };
     let q = "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { identifier url } } }";

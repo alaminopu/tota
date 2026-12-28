@@ -41,11 +41,8 @@ export default function ActivityView({ tota, onOpen }: { tota: Tota; onOpen: (id
 
   return (
     <section>
-      <header className="page-head">
-        <div>
-          <h1>Activity</h1>
-          <p>Last 30 days</p>
-        </div>
+      <header className="tab-head">
+        <p>Last 30 days</p>
         <input className="field search" type="search" placeholder="Search tasks" aria-label="Search tasks" value={q} onChange={(e) => setQ(e.target.value)} />
       </header>
       {!q && (

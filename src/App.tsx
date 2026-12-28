@@ -1,23 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plug, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou } from './lib/format';
 import { nested } from './lib/tasks';
 import type { Run } from './lib/types';
 import { useTota } from './lib/useTota';
-import ActivityView from './components/ActivityView';
 import Composer, { useDrafts } from './components/Composer';
 import { hueOf } from './components/marks';
-import IntegrationsView, { type InboxSource } from './components/IntegrationsView';
+import type { InboxSource } from './components/IntegrationsView';
 import ProjectView, { type ProjectTab } from './components/ProjectView';
 import PullRequest, { type PrPageOf } from './components/PullRequest';
 import RoutinesView from './components/RoutinesView';
 import RunView from './components/RunView';
-import SettingsView, { type SettingsTab } from './components/SettingsView';
+import SettingsView, { signIns, type SettingsTab } from './components/SettingsView';
 import Today from './components/Today';
 import { still, useMarker } from './components/ui';
 
-type View = 'today' | 'project' | 'routines' | 'integrations' | 'activity' | 'settings';
+type View = 'today' | 'project' | 'routines' | 'settings';
 
 export default function App() {
   const tota = useTota();
@@ -44,13 +43,13 @@ export default function App() {
     setRunId(null);
     setPr(null);
   };
+  const settings = (tab: SettingsTab) => {
+    setSettingsTab(tab);
+    go('settings');
+  };
   const connect = (id: InboxSource) => {
     setSource(id);
-    go('integrations');
-  };
-  const agentSettings = () => {
-    setSettingsTab('agent');
-    go('settings');
+    settings('integrations');
   };
   // A file dropped beside the message box would open in place of the app.
   useEffect(() => {
@@ -109,8 +108,6 @@ export default function App() {
       else if (k === ',') go('settings');
       else if (k === '1') go('today');
       else if (k === '2') go('routines');
-      else if (k === '3') go('integrations');
-      else if (k === '4') go('activity');
       else return;
       e.preventDefault();
     };
@@ -164,8 +161,6 @@ export default function App() {
         <nav ref={pages}>
           {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs)}
           {nav('routines', 'Routines', <Repeat size={16} className="nav-routines" />)}
-          {nav('integrations', 'Integrations', <Plug size={16} className="nav-integrations" />, tota.integrations.filter((s) => s.enabled && s.status === 'signin').length)}
-          {nav('activity', 'Activity', <Activity size={16} className="nav-activity" />)}
         </nav>
         <div className="side-projects">
           <div className="side-label">
@@ -222,7 +217,7 @@ export default function App() {
           </div>
         )}
         <div className="side-foot">
-          {nav('settings', 'Settings', <Settings size={16} className="nav-settings" />)}
+          {nav('settings', 'Settings', <Settings size={16} className="nav-settings" />, signIns(tota))}
         </div>
       </aside>
 
@@ -248,7 +243,7 @@ export default function App() {
               {ws && ws.path && <p className="dim">The last project, {ws.path}, was not found.</p>}
             </div>
           ) : run ? (
-            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSub={() => subThread(run)} onPr={(p) => { setRunId(null); setPr(p); }} onSettings={agentSettings} />
+            <RunView key={run.id} run={run} tota={tota} onBack={() => setRunId(null)} onStarted={setRunId} onSub={() => subThread(run)} onPr={(p) => { setRunId(null); setPr(p); }} onSettings={() => settings('agent')} />
           ) : pr ? (
             <PullRequest key={pr.url} of={pr} tota={tota} onBack={() => setPr(null)} onOpen={setRunId} />
           ) : view === 'today' ? (
@@ -256,11 +251,9 @@ export default function App() {
               onPr={setPr}
               tota={tota}
               onOpen={setRunId}
-              onSettings={agentSettings}
-              onCalendar={() => {
-                setSource('calendar');
-                go('integrations');
-              }}
+              onSettings={() => settings('agent')}
+              onCalendar={() => connect('calendar')}
+              onAll={() => settings('activity')}
             />
           ) : inProject ? (
             <ProjectView
@@ -273,21 +266,14 @@ export default function App() {
               onRemove={() => void remove(inProject.path)}
               onOpen={setRunId}
               onPr={setPr}
-              onSettings={agentSettings}
-              onAutomation={() => {
-                setSettingsTab('automation');
-                go('settings');
-              }}
+              onSettings={() => settings('agent')}
+              onAutomation={() => settings('automation')}
               onConnect={connect}
             />
           ) : view === 'routines' ? (
             <RoutinesView tota={tota} onShowToday={() => go('today')} onConnect={connect} />
-          ) : view === 'integrations' ? (
-            <IntegrationsView tota={tota} source={source} onSource={setSource} />
-          ) : view === 'activity' ? (
-            <ActivityView tota={tota} onOpen={setRunId} />
           ) : (
-            <SettingsView tota={tota} tab={settingsTab} onTab={setSettingsTab} onProject={(p) => void openProject(p, 'settings')} />
+            <SettingsView tota={tota} tab={settingsTab} onTab={setSettingsTab} source={source} onSource={setSource} onOpen={setRunId} onProject={(p) => void openProject(p, 'settings')} />
           )}
         </div>
         {(run || (!pr && ((view === 'today' && ws?.exists) || (inProject && !inProject.missing && ['overview', 'inbox', 'tasks'].includes(inProject.tab))))) && (

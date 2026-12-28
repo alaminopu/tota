@@ -1,6 +1,6 @@
 # Integrations
 
-The **Integrations** page connects [MCP](https://modelcontextprotocol.io) servers so tasks can use other services: Sentry, Linear, Slack, GitHub, PostHog, Grafana, Datadog, Notion, Atlassian, Vercel, Supabase, Cloudflare and Stripe, or any server you add by web address or command.
+**Integrations**, in Settings, connects [MCP](https://modelcontextprotocol.io) servers so tasks can use other services: Sentry, Linear, Slack, GitHub, PostHog, Grafana, Datadog, Notion, Atlassian, Vercel, Supabase, Cloudflare and Stripe, or any server you add by web address or command.
 
 - Most sign in with your browser. GitHub needs a token, because it doesn't let new apps register themselves.
 - Slack needs an app in your workspace. Tota opens Slack's page with the app filled in; install it and paste its User OAuth Token. That one token fills Today and your inbox, gives tasks Slack's tools, and covers the channels you are in and your direct messages. If you made the app before Tota showed direct messages, open it on Slack, add `im:read`, `im:history`, `mpim:read` and `mpim:history` under **OAuth & Permissions → User Token Scopes**, and reinstall it. Replies you send are posted under your name. A bot token works too, without the tools.
