@@ -80,6 +80,15 @@ A task can also prepare something to send: a reply in the Slack thread it came f
 
 On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While the app is open, Tota then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
 
+**Looking after a pull request:** choose **Look after it** on a task's pull request, or turn on **Look after pull requests** in the project's settings for every new one. This works with any access, not only on Autopilot. While the app is open, Tota checks the pull request every two minutes until it is merged or closed:
+
+- failing checks are fixed as above
+- when reviewers have written nothing new for two minutes, the agent goes through their open comments, changes what is right and pushes one commit
+- each comment gets a reply in your name. What is settled is resolved. Where the agent disagrees, it says why and leaves the comment open for the reviewer
+- if someone adds commits, such as with **Update branch**, it goes on from there
+
+Only comments from people who can change the repository, and from apps installed there, are taken up. It never merges while a reviewer waits for an answer. After ten rounds of comments it stops until you write to the task.
+
 It stops and waits for you when the list below applies. The task keeps the access you chose, so Autopilot goes on with your next message:
 
 - the change touches a sensitive file, may contain a credential, or is very large

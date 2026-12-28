@@ -332,6 +332,10 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
         return false;
     }
     if f.item.kind == "pr" {
+        // Its own task sees to it.
+        if runs.iter().any(|r| r.care && r.pr.as_ref().is_some_and(|p| p.url == f.item.url)) {
+            return false;
+        }
         // While a change waits for the user, more comments only join the next round.
         let settled = now_ms().saturating_sub(f.asked_at) >= COMMENTS_WAIT_MS && run.is_none_or(|r| r.status != Status::Review);
         return fails(f, runs, before) || (unanswered(f, before) && settled);
@@ -696,7 +700,7 @@ fn from_message(m: api::SlackMessage, site: Option<&str>) -> Found {
     }
 }
 
-fn iso_time(s: &str) -> u64 {
+pub(crate) fn iso_time(s: &str) -> u64 {
     chrono::DateTime::parse_from_rfc3339(s).map(|d| d.timestamp_millis().max(0) as u64).unwrap_or(0)
 }
 

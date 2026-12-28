@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::engine::Engine;
 use crate::git::FileChange;
-use crate::integrations::{Checks, Comments, MyPr, Pr, client, emulated, net_error, text};
+use crate::integrations::{Checks, Comments, MyPr, Pr, Talk, client, emulated, net_error, text};
 use crate::pr::{LineComment, PrView, ReviewPost};
 use crate::store::{GitlabLogin, PullRequest};
 use crate::util::{now_ms, run, truncate};
@@ -272,7 +272,7 @@ pub fn account(e: &Engine) -> String {
 
 const ABOUT: &str = "iid title description draft updatedAt sourceBranch diffHeadSha author { username } headPipeline { status } diffStatsSummary { additions deletions } sourceProjectId targetProjectId";
 const STATE: &str = "detailedMergeStatus approvedBy(first: 1) { nodes { username } } reviewers { nodes { username mergeRequestInteraction { reviewState } } }";
-const TALK: &str = "discussions(first: 60) { nodes { resolvable resolved notes(first: 30) { nodes { id body createdAt system author { username bot } maxAccessLevelOfAuthor position { filePath newLine oldLine } } } } }";
+const TALK: &str = "discussions(first: 60) { nodes { id resolvable resolved notes(first: 30) { nodes { id body createdAt system author { username bot } maxAccessLevelOfAuthor position { filePath newLine oldLine } } } } }";
 
 fn nodes(v: &Value) -> Vec<Value> {
     v["nodes"].as_array().cloned().unwrap_or_default()
@@ -337,7 +337,11 @@ fn waiting(m: &Value, me: &str) -> Comments {
             _ => "About the whole change".into(),
         };
         let talk: Vec<String> = notes.iter().map(|n| format!("{}: {}", text(&n["author"]["username"]), truncate(text(&n["body"]).trim(), 3000))).collect();
-        parts.push(format!("## {place}\n{}", talk.join("\n\n")));
+        let said = talk.join("\n\n");
+        parts.push(format!("## {place}\n{said}"));
+        // `gid://gitlab/Discussion/<id>`, of which the rest of its interface knows the end.
+        let id = text(&d["id"]).rsplit('/').next().unwrap_or_default().to_string();
+        out.talks.push(Talk { id, last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, whole: false });
     }
     out.open = parts.len() as u32;
     out.text = parts.join("\n\n");
@@ -524,6 +528,20 @@ impl Request {
     }
 
     /// Post what the user wrote about lines, all of it or nothing.
+    pub async fn talks(&self) -> Result<Vec<Talk>, String> {
+        let query = format!("query($path: ID!) {{ project(fullPath: $path) {{ mergeRequest(iid: \"{}\") {{ {TALK} }} }} }}", self.iid);
+        let v = self.repo.graphql(&query).await?;
+        Ok(waiting(&v["mergeRequest"], &self.repo.login.user).talks)
+    }
+
+    pub async fn answer(&self, t: &Talk, reply: &str, settle: bool) -> Result<bool, String> {
+        self.ask(Method::POST, &format!("/discussions/{}/notes", t.id), Some(json!({ "body": reply }))).await?;
+        if settle {
+            self.ask(Method::PUT, &format!("/discussions/{}", t.id), Some(json!({ "resolved": true }))).await?;
+        }
+        Ok(settle)
+    }
+
     pub async fn post(&self, req: &ReviewPost) -> Result<String, String> {
         let v = self.get().await?;
         let refs = &v["diff_refs"];

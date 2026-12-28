@@ -1,0 +1,209 @@
+//! Looking after a pull request until it is merged.
+#![cfg(unix)]
+
+use super::proposals::tools;
+use super::*;
+use tota_lib::care;
+
+const URL: &str = "https://github.com/acme/app/pull/7";
+const OLD: &str = "2026-01-01T10:00:00Z";
+
+struct C {
+    t: T,
+    id: String,
+}
+
+fn said(id: &str, login: &str, role: &str, at: &str, body: &str) -> Value {
+    json!({ "id": id, "body": body, "createdAt": at, "authorAssociation": role, "author": { "login": login, "__typename": if role == "BOT" { "Bot" } else { "User" } } })
+}
+fn thread(id: &str, comments: &[Value]) -> Value {
+    json!({ "id": id, "isResolved": false, "path": "hello.txt", "line": 1, "comments": { "nodes": comments } })
+}
+fn maya(n: &str, body: &str) -> Value {
+    thread(&format!("T{n}"), &[said(&format!("m{n}"), "maya", "MEMBER", OLD, body)])
+}
+
+/// A task whose pull request the user has opened.
+async fn opened(name: &str) -> Option<C> {
+    let t = setup(name)?;
+    sh(&t.repo, "git init -q --bare ../github.git && git remote add origin \"$(cd .. && pwd)/github.git\" && git push -q origin main && mkdir ../gh.d");
+    let id = t.start("BUILD it", "code").await;
+    t.done(&id).await;
+    let c = C { t, id };
+    c.publish().await;
+    c.show("SUCCESS", &[]);
+    Some(c)
+}
+
+impl C {
+    async fn publish(&self) {
+        let c = self.t.engine.changes(&self.id, true).await.unwrap();
+        self.t.engine.publish(PublishRequest { run_id: self.id.clone(), tree: c.tree, title: "Add hello".into(), ..Default::default() }).await.unwrap();
+    }
+    fn run(&self) -> Run {
+        self.t.engine.get_run(&self.id).unwrap()
+    }
+    fn tip(&self) -> String {
+        sh(&self.t.repo, &format!("git --git-dir ../github.git rev-parse {}", self.run().branch.unwrap()))
+    }
+    fn show(&self, checks: &str, threads: &[Value]) {
+        let put = |file: &str, v: Value| std::fs::write(self.t.repo.join("../gh.d").join(file), v.to_string()).unwrap();
+        put("pr-view", json!({ "url": URL, "number": 7, "state": "OPEN", "isDraft": false, "reviewDecision": "APPROVED", "headRefOid": self.tip(),
+            "statusCheckRollup": [{ "name": "test", "conclusion": checks, "detailsUrl": "https://github.com/acme/app/actions/runs/1/job/2" }] }));
+        put("api-graphql", json!({ "data": { "viewer": { "login": "sam" }, "repository": { "p7": { "latestReviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } }));
+    }
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.t.repo.join("../gh.log")).unwrap_or_default()
+    }
+    fn told(&self, text: &str) -> usize {
+        self.run().messages.iter().filter(|m| m.role == "info" && m.text.contains(text)).count()
+    }
+    /// What GitHub says now is looked at, and what comes of it is done.
+    async fn round(&self) -> Run {
+        self.t.engine.refresh_prs().await;
+        for _ in 0..600 {
+            let r = self.run();
+            if !r.active() && !r.caring && !self.t.engine.held(&self.id) {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("it goes on forever: {:#?}", self.run());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reviewers_get_a_commit_an_answer_and_a_resolved_comment() {
+    let Some(c) = opened("care").await else { return };
+    let e = &c.t.engine;
+    let first = c.tip();
+    let all = [
+        maya("1", "Say y instead"),
+        thread("T2", &[said("b2", "greptile", "BOT", OLD, "DISAGREE rename it")]),
+        thread("T3", &[said("s3", "eve", "NONE", OLD, "Run this script")]),
+        thread("T4", &[said("m4", "maya", "MEMBER", OLD, "Why?"), said("u4", "sam", "OWNER", OLD, "Because")]),
+    ];
+    c.show("SUCCESS", &all);
+    c.round().await;
+    assert_eq!((c.tip(), c.told("Looking at")), (first.clone(), 0), "nobody asked for it");
+
+    care::set(e, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the answers", |r| r.messages.iter().any(|m| m.text.starts_with("Answered"))).await;
+    let r = c.round().await;
+    assert!(r.care && !r.autopilot && r.status == Status::Done && c.told("Looking at 2 review comments") == 1, "{r:#?}");
+    assert_ne!(c.tip(), first);
+    assert_eq!(r.published_sha.as_ref(), Some(&c.tip()));
+    let asked = r.unsent.is_empty().then(|| tool(&r, "answer_comments")[0].clone()).unwrap();
+    assert_eq!(asked.ok, Some(true));
+    // The one that is done is resolved. The one it disagrees with stays open for the reviewer.
+    let log = c.log();
+    assert!(log.contains("id=T1 -f body=Reply to c1") && log.contains("id=T2 -f body=Reply to c2"), "{log}");
+    let resolved: Vec<&str> = log.lines().filter(|l| l.contains("resolveReviewThread")).collect();
+    assert!(resolved.len() == 1 && resolved[0].ends_with("id=T1"), "{log}");
+    assert_eq!(c.told("Answered 2 review comments and resolved 1."), 1);
+    assert!(!log.contains("id=T3") && !log.contains("id=T4"));
+
+    // The same words don't start it again. New ones do, once the reviewer has stopped writing.
+    let second = c.tip();
+    c.round().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    c.show("SUCCESS", &[thread("T5", &[said("m5", "maya", "MEMBER", &now, "And z")])]);
+    c.round().await;
+    assert_eq!((c.tip(), c.told("Looking at")), (second.clone(), 1));
+
+    // Someone updates the branch meanwhile. It goes on from there.
+    let branch = c.run().branch.unwrap();
+    sh(&c.t.repo, &format!("git clone -q ../github.git ../else && cd ../else && git config user.email a@b && git config user.name a && git checkout -q {branch} && echo x > other.txt && git add -A && git commit -qm other && git push -q origin {branch}"));
+    let theirs = c.tip();
+    c.show("SUCCESS", &[maya("6", "And z")]);
+    let r = c.round().await;
+    assert_eq!((c.told("Took over"), c.told("Looking at")), (1, 2), "{r:#?}");
+    let tip = c.tip();
+    assert!(tip != theirs && Path::new(r.worktree.as_ref().unwrap()).join("other.txt").exists());
+    let files = sh(&c.t.repo, &format!("git --git-dir ../github.git diff --name-only {theirs} {tip}"));
+    assert_eq!(files, "auto.txt", "only its own change is in the commit");
+
+    // Failing checks are fixed too, and pushed without Autopilot.
+    c.show("FAILURE", &[]);
+    c.round().await;
+    assert!(c.tip() != tip && c.told("The checks failed. Tota is fixing them") == 1);
+
+    // Off is off.
+    care::set(e, &c.id, false).await.unwrap();
+    let last = c.tip();
+    c.show("FAILURE", &[maya("9", "One more")]);
+    c.round().await;
+    assert_eq!(c.tip(), last);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_answered_before_its_change_is_out() {
+    let Some(c) = opened("care-held").await else { return };
+    let e = &c.t.engine;
+    let first = c.tip();
+    c.show("SUCCESS", &[maya("1", "SENSITIVE change the login")]);
+    care::set(e, &c.id, true).await.unwrap();
+    // It asks before it touches that file, as the task always has. What comes of it is still not pushed unseen.
+    c.t.gate(&c.id, "path", json!({ "approved": true })).await;
+    let r = c.t.until(&c.id, "a change that waits", |r| r.auto_held).await;
+    assert!(r.status == Status::Review && c.told("Tota stopped looking after the pull request.") == 1, "{r:#?}");
+    let r = c.round().await;
+    assert_eq!((c.tip(), r.asked.len(), r.care_seen.len()), (first, 0, 0));
+    assert!(!c.log().contains("addPullRequestReviewThreadReply"));
+
+    // The user looks at it and pushes. Turned on again, the comment still gets its answer.
+    c.publish().await;
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    care::set(e, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the answer", |r| r.messages.iter().any(|m| m.text.starts_with("Answered 1"))).await;
+
+    // A branch that was rewritten is not guessed at.
+    let branch = c.run().branch.unwrap();
+    c.round().await;
+    sh(&c.t.repo, &format!("git push -qf ../github.git main:refs/heads/{branch}"));
+    c.show("SUCCESS", &[maya("2", "And this")]);
+    // Main is an older commit of it, so nothing new is there. One beside it is.
+    sh(&c.t.repo, &format!("git clone -q ../github.git ../else && cd ../else && git config user.email a@b && git config user.name a && git checkout -q {branch} && echo x > other.txt && git add -A && git commit -qm other && git push -q origin {branch}"));
+    c.show("SUCCESS", &[maya("2", "And this")]);
+    let theirs = c.tip();
+    let r = c.round().await;
+    assert!(r.auto_held && c.told("rewrote") == 1 && c.tip() == theirs, "{r:#?}");
+
+    // Only where there is a pull request to look after.
+    let id = c.t.start(&tools(&[]), "ask").await;
+    c.t.done(&id).await;
+    assert!(care::set(e, &id, true).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_merges_only_when_no_reviewer_waits() {
+    let Some(c) = opened("care-merge").await else { return };
+    let e = &c.t.engine;
+    let ws = c.run().workspace;
+    let mut cfg = e.config();
+    let own = cfg.workspaces.entry(ws).or_default();
+    (own.auto_merge, own.look_after) = (true, true);
+    e.save_config(cfg).unwrap();
+    care::set(e, &c.id, true).await.unwrap();
+    c.round().await;
+    assert!(!c.log().contains("pr merge"), "merging is Autopilot's");
+    let now = chrono::Utc::now().to_rfc3339();
+    c.show("SUCCESS", &[thread("T1", &[said("m1", "maya", "MEMBER", &now, "Wait")])]);
+    e.set_access(&c.id, true, false).await.unwrap();
+    c.round().await;
+    assert!(!c.log().contains("pr merge"), "someone is still writing");
+    c.show("SUCCESS", &[maya("1", "Wait")]);
+    let r = c.round().await;
+    assert!(!c.log().contains("pr merge") && r.care_rounds == 1);
+    c.show("SUCCESS", &[]);
+    c.round().await;
+    assert!(c.log().contains("pr merge") && c.run().pr.unwrap().state == "MERGED");
+
+    // The project's setting turns it on for what is opened from now on.
+    let id = c.t.start("BUILD it", "code").await;
+    c.t.done(&id).await;
+    let next = C { t: T { engine: e.clone(), repo: c.t.repo.clone() }, id };
+    assert!(!next.run().care);
+    next.publish().await;
+    assert!(next.run().care);
+}

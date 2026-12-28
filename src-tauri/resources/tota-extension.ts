@@ -40,6 +40,8 @@ interface Policy {
 	own: boolean;
 	/** Whether it may see and plan the user's day. */
 	day: boolean;
+	/** There are review comments to answer. */
+	care: boolean;
 	/** Where pictures of the running app are kept for the user. */
 	shots: string;
 	/** Set when a review runs a pull request's code: all that the code gets to see of the environment. */
@@ -183,7 +185,7 @@ export default function (pi: any) {
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
 		const { toolName, input } = event;
-		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "propose", "save_project_notes", "open_pull_request"].includes(toolName)) return undefined;
+		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "answer_comments", "propose", "save_project_notes", "open_pull_request"].includes(toolName)) return undefined;
 
 		steps++;
 		if (steps > limit) {
@@ -462,6 +464,24 @@ A good page starts with the answer in one or two sentences, then the one diagram
 				if (p.op === "look") policy.approveCommands = true;
 				return said;
 			},
+		});
+	}
+
+	if (policy.care) {
+		pi.registerTool({
+			name: "answer_comments",
+			label: "Answer review comments",
+			description: "Answer the review comments you were given. Tota posts the answers on the pull request in the user's name, after your changes are pushed. Calling it again replaces an answer.",
+			parameters: Type.Object({
+				answers: Type.Array(
+					Type.Object({
+						comment: Type.String({ description: "The id in brackets, such as c1" }),
+						reply: Type.String({ description: "One to three plain sentences to the reviewer: what you changed, or why nothing has to change. No greeting, no praise" }),
+						settled: Type.Boolean({ description: "True if you did what was asked, or it was done already. This resolves the comment. False if you disagree or something is still open, which leaves that to the reviewer" }),
+					}),
+				),
+			}),
+			execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "care_do", p),
 		});
 	}
 

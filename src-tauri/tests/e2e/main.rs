@@ -2,6 +2,7 @@
 //! path is covered: worker, guardrails, OS sandbox, worktrees, publishing.
 //! Skipped when `pi` is not installed.
 
+mod care;
 mod claude;
 mod day;
 mod desk;
@@ -162,6 +163,13 @@ fn script(messages: &[Value]) -> Value {
         ],
         "ONLY_PR" => vec![call("open_pull_request", json!({ "title": "My work", "body": "Why" })), say("Tried.")],
         "AUTO_SENSITIVE" => vec![call("write", json!({ "path": "src/auth/login.ts", "content": "x" })), say("Done.")],
+        "Reviewers" if prompt.contains("answer_comments") => {
+            let ids: Vec<&str> = prompt.split("## [").skip(1).filter_map(|p| p.split(']').next()).collect();
+            // Every comment is settled, except one it doesn't agree with.
+            let answers: Vec<Value> = prompt.split("## [").skip(1).zip(&ids).map(|(p, id)| json!({ "comment": id, "reply": format!("Reply to {id}"), "settled": !p.contains("DISAGREE") })).collect();
+            let file = if prompt.contains("SENSITIVE") { "src/auth/login.ts" } else { "auto.txt" };
+            vec![call("write", json!({ "path": file, "content": format!("care {users}\n") })), call("answer_comments", json!({ "answers": answers })), say("Answered.")]
+        }
         "Reviewers" => vec![call("write", json!({ "path": "auto.txt", "content": format!("answer {users}\n") })), say("Answered.")],
         "The" if prompt.contains("assert failed: boom") => vec![call("write", json!({ "path": "auto.txt", "content": format!("fix {users}\n") })), say("Fixed.")],
         "MORE" => vec![call("write", json!({ "path": "more.txt", "content": "more\n" })), say(&format!("users={users}"))],

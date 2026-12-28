@@ -139,7 +139,7 @@ enum Owner {
 }
 
 /// Held while an action uses a run's files; releases the run when dropped.
-struct Reserved<'a>(&'a Engine, String);
+pub(crate) struct Reserved<'a>(&'a Engine, String);
 impl Drop for Reserved<'_> {
     fn drop(&mut self) {
         self.0.live.lock().unwrap().remove(&self.1);
@@ -480,6 +480,11 @@ impl Engine {
             change_ok: vec![],
             auto_held: false,
             auto_rounds: 0,
+            care: false,
+            caring: false,
+            care_rounds: 0,
+            care_seen: vec![],
+            asked: vec![],
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
             onto: req.onto.clone(),
@@ -719,7 +724,10 @@ impl Engine {
         self.check_task(id)?;
         let text = self.hear(id, text, from, pictures);
         self.update(id, |r| {
+            // What it does from here on is about something else.
+            crate::care::forget(r);
             if from.is_none() {
+                r.care_rounds = 0;
                 r.auto_rounds = 0;
                 r.auto_sha = None;
                 r.auto_send = false;
@@ -773,7 +781,7 @@ impl Engine {
         self.live.lock().unwrap().contains_key(id)
     }
 
-    fn reserve(&self, id: &str) -> Result<Reserved<'_>, String> {
+    pub(crate) fn reserve(&self, id: &str) -> Result<Reserved<'_>, String> {
         let mut live = self.live.lock().unwrap();
         if live.contains_key(id) || self.get_run(id)?.active() {
             return Err("Wait for the task to finish, or stop it first.".into());
@@ -869,11 +877,12 @@ impl Engine {
             }
             break finished && !more;
         };
-        let publishes = self.get_run(&id).is_ok_and(|r| r.on_autopilot() && r.status == Status::Review);
+        let publishes = self.get_run(&id).is_ok_and(|r| r.lands() && r.status == Status::Review);
         // Until its threads are done, neither is this.
         let waits = threads::waits(&self, &id);
         if !waits {
             self.land(&id).await;
+            crate::care::finish(&self, &id).await;
         }
         if finished && !waits {
             let published = !publishes || self.get_run(&id).is_ok_and(|r| r.status != Status::Review);
@@ -1185,6 +1194,7 @@ impl Engine {
                 "threads": threads::may(r),
                 "own": own::may(self, r),
                 "day": crate::plan::may(r),
+                "care": crate::care::may(r),
                 "proposals": offers.iter().map(|o| json!({ "kind": o.kind, "target": o.target })).collect::<Vec<_>>(),
             }),
             true,
@@ -1213,6 +1223,9 @@ impl Engine {
         if threads::may(r) {
             tools += ",threads";
         }
+        if crate::care::may(r) {
+            tools += &format!(",{}", crate::care::TOOL);
+        }
         if crate::plan::may(r) {
             tools += &format!(",{}", crate::plan::TOOL);
         }
@@ -1228,7 +1241,7 @@ impl Engine {
         if !services.is_empty() {
             tools += ",integration_tools,integration_call";
         }
-        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::plan::guidance(r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
+        let prompt = system_prompt(r, &cfg, &services, offers) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::plan::guidance(r) + &crate::care::guidance(r) + &crate::howto::guidance(r, &crate::howto::of(self, &r.workspace));
         let session = r.session_file.as_deref().filter(|f| Path::new(f).exists());
         let claude = self.claude_model(r.model.as_deref());
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
@@ -1662,7 +1675,7 @@ impl Engine {
             // It goes on when its threads are done.
             (Ok(Status::Review | Status::Done), None) if threads::waits(self, id) => {}
             // Autopilot carries on from here and says how it went.
-            (Ok(Status::Review | Status::Done), None) if r.on_autopilot() && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
+            (Ok(Status::Review | Status::Done), None) if r.lands() && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
             (Ok(Status::Review), _) => self.notify(id, "Ready for your review"),
             // Nobody has to do anything about that.
             (Ok(Status::Done), None) if r.sets_up => {}
@@ -1888,7 +1901,11 @@ impl Engine {
             ..Default::default()
         });
         let fresh = r.pr.is_none();
-        self.update(id, |r| r.pr = Some(pr.clone()));
+        let look_after = fresh && self.config().workspaces.get(&r.workspace).is_some_and(|w| w.look_after);
+        self.update(id, |r| {
+            r.pr = Some(pr.clone());
+            r.care |= look_after;
+        });
         self.settle(id, "pr", &req.tree);
         self.audit(if fresh { "open_pr" } else { "update_pr" }, &url, Some(id));
         self.say(id, "info", if fresh { format!("Opened {url}") } else { format!("Pushed updates to {url}") });
@@ -1978,10 +1995,11 @@ impl Engine {
     // ---- autopilot --------------------------------------------------------------
 
     /// Autopilot stops here until the user says something. Their choice of access is theirs, so it stays.
-    fn hand_back(&self, id: &str, why: &str) {
+    pub(crate) fn hand_back(&self, id: &str, why: &str) {
         self.audit("autopilot_stopped", why, Some(id));
         self.update(id, |r| r.auto_held = true);
-        self.say(id, "info", format!("Autopilot waits for you. {why}"));
+        let who = if self.get_run(id).is_ok_and(|r| r.autopilot) { "Autopilot waits for you." } else { "Tota stopped looking after the pull request." };
+        self.say(id, "info", format!("{who} {why}"));
         self.notify(id, "Needs you");
     }
 
@@ -1992,7 +2010,7 @@ impl Engine {
     /// A task has finished: on Autopilot, publish what it made.
     async fn land(&self, id: &str) {
         let Ok(r) = self.get_run(id) else { return };
-        if !r.on_autopilot() || self.paused() {
+        if !r.lands() || self.paused() {
             return;
         }
         if r.status == Status::Done && r.auto_rounds > 0 && r.auto_sha.is_some() && r.auto_sha == r.published_sha {
@@ -2011,8 +2029,16 @@ impl Engine {
             Err(_) if self.busy(id) => return,
             Err(e) => return self.hand_back(id, &e),
         };
-        if !changes.warnings.is_empty() {
-            self.hand_back(id, &format!("Look at the changes before they go out: {}", changes.warnings.join(" ")));
+        // The user has decided about what is on the pull request already.
+        let warnings = match r.published_sha.as_ref().filter(|_| r.caring) {
+            Some(out) => match git::changes(Path::new(&r.workspace), out, changes.tree.clone(), &self.config().sensitive_paths).await {
+                Ok(c) => c.warnings,
+                Err(e) => return self.hand_back(id, &e),
+            },
+            None => changes.warnings.clone(),
+        };
+        if !warnings.is_empty() {
+            self.hand_back(id, &format!("Look at the changes before they go out: {}", warnings.join(" ")));
             return;
         }
         let ev = r.evidence.clone().unwrap_or_default();
@@ -2062,12 +2088,19 @@ impl Engine {
         let repo = Path::new(&r.workspace);
         if pr.checks == "fail" && r.auto_sha.as_ref() != Some(sha) {
             let Ok(checks) = integrations::failed_checks(self, &pr.url, sha, repo).await else { return };
+            if r.care && matches!(checks, integrations::Checks::Moved) {
+                // The checks of that commit are looked at next time.
+                if let Err(why) = crate::care::catch_up(self, id).await {
+                    self.hand_back(id, &why);
+                }
+                return;
+            }
             {
                 // Held throughout, so a message from the user can't slip in between.
                 let mut live = self.live.lock().unwrap();
                 let Ok(now) = self.get_run(id) else { return };
                 // Reading the logs takes a while. Paused, switched off or picked up by the user meanwhile: leave it be.
-                if self.paused() || !now.on_autopilot() || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
+                if self.paused() || !now.follows() || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
                     return;
                 }
                 let log = match checks {
@@ -2086,9 +2119,10 @@ impl Engine {
                     "The checks on the pull request failed. Find the cause, fix it, and verify the fix here. If the failure has nothing to do with this change, change nothing and say so.\n\n{}",
                     untrusted_block("the failed checks", &log)
                 );
-                self.say(id, "info", format!("The checks failed. Autopilot is fixing them, attempt {round} of {MAX_FIXES}."));
+                self.say(id, "info", format!("The checks failed. Tota is fixing them, attempt {round} of {MAX_FIXES}."));
                 self.update(id, |r| {
                     r.auto_rounds = round;
+                    r.caring = r.care;
                     r.auto_sha = Some(sha.clone());
                     r.heard_others = true;
                     r.unsent.push(text);
@@ -2102,7 +2136,7 @@ impl Engine {
         let allowed = self.config().workspaces.get(&r.workspace).is_some_and(|w| w.auto_merge);
         let approved = matches!(pr.review.as_str(), "" | "APPROVED");
         // The user opened that one, so the user merges it.
-        if allowed && approved && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
+        if allowed && approved && r.on_autopilot() && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
             let Ok(_held) = self.reserve(id) else { return };
             match integrations::merge(self, pr, sha, repo).await {
                 Ok(()) => {
@@ -2117,6 +2151,26 @@ impl Engine {
                 }
                 Err(e) => self.hand_back(id, &format!("The pull request could not be merged: {e}")),
             }
+        }
+    }
+
+    /// Go on with a finished task by itself, if it still is one and `change` agrees.
+    pub(crate) fn go_on(self: &Arc<Self>, id: &str, why: &str, change: impl FnOnce(&mut Run) -> bool) {
+        // Held throughout, so a message from the user can't slip in between.
+        let mut live = self.live.lock().unwrap();
+        if self.paused() || live.contains_key(id) || self.get_run(id).is_ok_and(|r| r.active()) {
+            return;
+        }
+        let goes = self.update(id, |r| {
+            let goes = change(r);
+            if goes {
+                (r.caring, r.heard_others, r.status) = (true, true, Status::Queued);
+            }
+            goes
+        });
+        if goes == Some(true) {
+            self.say(id, "info", why);
+            self.spawn(&mut live, id);
         }
     }
 
@@ -2148,6 +2202,18 @@ impl Engine {
         let open: Vec<Run> = self.list_runs().into_iter().filter(|r| r.pr.as_ref().is_some_and(|p| p.state == "OPEN")).collect();
         for r in open {
             let old = r.pr.clone().unwrap_or_default();
+            self.refresh_one(r, old).await;
+        }
+    }
+
+    pub(crate) async fn refresh_pr(self: &Arc<Self>, id: &str) {
+        if let Some((r, old)) = self.get_run(id).ok().and_then(|r| r.pr.clone().filter(|p| p.state == "OPEN").map(|p| (r, p))) {
+            self.refresh_one(r, old).await;
+        }
+    }
+
+    async fn refresh_one(self: &Arc<Self>, r: Run, old: PullRequest) {
+        {
             if let Ok(pr) = integrations::pr_status(self, &old.url, Path::new(&r.workspace)).await {
                 let merged = pr.state == "MERGED";
                 let failed = pr.checks == "fail" && old.checks != "fail";
@@ -2155,11 +2221,14 @@ impl Engine {
                 self.update(&r.id, |r| r.pr = Some(pr));
                 if merged {
                     self.notify(&r.id, "Pull request merged");
-                } else if r.on_autopilot() {
+                } else if r.follows() {
                     if passed {
                         self.notify(&r.id, "Pull request checks passed");
                     }
-                    self.follow_pr(&r.id).await;
+                    // Never merged while a reviewer waits for an answer.
+                    if crate::care::look(self, &r.id).await == crate::care::Now::Quiet {
+                        self.follow_pr(&r.id).await;
+                    }
                 } else if failed {
                     self.notify(&r.id, "Pull request checks failed");
                 }
@@ -2349,12 +2418,13 @@ impl Worker<'_> {
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
             Some(p) if p["kind"] == "day_do" => return Flow::Day(id, p["args"].clone()),
             Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "own_ask", "own_do", "day_ask"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "own_ask", "own_do", "day_ask", "care_do"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
                     Some("thread_ask") => threads::check(e, self.id, &p["args"]),
                     Some("day_ask") => crate::plan::check(e, self.id, &p["args"]),
+                    Some("care_do") => crate::care::answer(e, self.id, &p["args"]),
                     Some("own_ask") => own::check(e, self.id, &p["args"]),
                     Some("own_do") => own::act(e, self.id, &p["args"]),
                     Some("thread_look") => threads::look(e, self.id, &p["args"]),

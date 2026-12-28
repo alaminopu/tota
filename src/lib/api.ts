@@ -8,6 +8,7 @@ export const api = {
   openTerm: (id: string, cols: number, rows: number, again: boolean) => invoke<T.TermShown>('open_term', { id, cols, rows, again }),
   writeTerm: (id: string, key: number, text: string) => invoke<void>('write_term', { id, key, text }),
   resizeTerm: (id: string, cols: number, rows: number) => invoke<void>('resize_term', { id, cols, rows }),
+  lookAfter: (id: string, on: boolean) => invoke<void>('look_after', { id, on }),
   picture: (id: string, name: string) => invoke<string>('get_picture', { id, name }),
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
   page: (id: string, message: string) => invoke<string>('get_page', { id, message }),

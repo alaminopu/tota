@@ -197,6 +197,8 @@ pub struct WorkspaceConfig {
     pub setup_command: String,
     /// Merge Autopilot's pull requests once their checks pass.
     pub auto_merge: bool,
+    /// Look after the pull requests Tota opens here until they are merged.
+    pub look_after: bool,
     /// What Tota does by itself here. Unset: as everywhere.
     pub levels: Option<Levels>,
     /// `provider/model` for new tasks. Empty: pi's own choice.
@@ -461,6 +463,21 @@ pub struct Message {
     pub change: Option<Change>,
 }
 
+/// A review comment the agent was given.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ask {
+    /// What the agent calls it.
+    pub n: String,
+    pub thread: String,
+    /// The last thing said in it.
+    pub last: String,
+    /// About the whole change, which can be answered but not resolved.
+    pub whole: bool,
+    /// What to say, and whether that settles it.
+    pub answer: Option<(String, bool)>,
+}
+
 /// Something the agent changed about Tota, for the user to see and take back.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -680,6 +697,20 @@ pub struct Run {
     /// it goes on with their next message.
     #[serde(default)]
     pub auto_held: bool,
+    /// Tota looks after its pull request: failing checks and review comments. See `care`.
+    #[serde(default)]
+    pub care: bool,
+    /// It works on that right now, so what it changes is pushed.
+    #[serde(default)]
+    pub caring: bool,
+    #[serde(default)]
+    pub care_rounds: u32,
+    /// The last word of each talk it has taken up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub care_seen: Vec<String>,
+    /// The review comments of this round.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<Ask>,
     /// The task it was started from. That one may be gone by now.
     #[serde(default)]
     pub parent: Option<String>,
@@ -720,6 +751,16 @@ impl Run {
     /// Whether Autopilot is on and not waiting for the user.
     pub fn on_autopilot(&self) -> bool {
         self.autopilot && !self.auto_held
+    }
+
+    /// Tota looks after its pull request, on Autopilot or because the user asked for that.
+    pub fn follows(&self) -> bool {
+        (self.autopilot || self.care) && !self.auto_held
+    }
+
+    /// What it has changed goes out by itself.
+    pub fn lands(&self) -> bool {
+        self.on_autopilot() || (self.caring && self.follows())
     }
 
     /// Works in its own copy of the project and may change it.

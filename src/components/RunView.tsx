@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
-  GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
+  HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
 import type { Changes, Message, PrTarget, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
@@ -285,7 +285,8 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
   const review = ({ APPROVED: [ThumbsUp, 'sage', 'Approved'], CHANGES_REQUESTED: [MessageSquareWarning, 'amber', 'Changes requested'], REVIEW_REQUIRED: [Eye, '', 'Awaiting review'] } as Record<string, [LucideIcon, Tone, string]>)[pr.review];
   const [Icon, tone, state]: [LucideIcon, Tone, string] =
     pr.state === 'MERGED' ? [GitMerge, 'violet', 'Merged'] : pr.state !== 'OPEN' ? [GitPullRequestClosed, 'coral', 'Closed'] : pr.isDraft ? [GitPullRequestDraft, '', 'Draft'] : [GitPullRequest, 'sage', 'Open'];
-  const watching = run.autopilot && !run.autoHeld && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
+  const cared = !!run.care && !run.autoHeld;
+  const watching = run.autopilot && !cared && !run.autoHeld && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
   return (
     <div className="line boxed">
       <span className="line-left">
@@ -301,6 +302,17 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
         </Bits>
       </span>
       <span className="btns">
+        {pr.state === 'OPEN' && canEdit(run) && !!run.worktree && (
+          <button
+            className={`btn care ${cared ? 'on' : ''}`}
+            aria-pressed={cared}
+            title={cared ? 'Tota fixes failing checks, takes up review comments, pushes, and replies in your name. Click to stop' : 'Fix failing checks and take up review comments until it is merged. Tota pushes, replies in your name and resolves what is settled'}
+            onClick={() => void tota.attempt(() => api.lookAfter(run.id, !cared), cared ? 'Tota no longer looks after it' : 'Tota looks after it from here')}
+          >
+            <HeartHandshake size={14} />
+            {cared ? 'Looking after it' : 'Look after it'}
+          </button>
+        )}
         <Act icon={RefreshCw} name="Refresh" onClick={() => void tota.attempt(() => api.refreshPrs(), 'Status updated')} />
         <button className="btn" title={`Open on ${hostOf(pr.url)}`} onClick={() => openLink(pr.url)}>
           <Logo id={isMr(pr.url) ? 'gitlab' : 'github'} name={hostOf(pr.url)} size={17} />
