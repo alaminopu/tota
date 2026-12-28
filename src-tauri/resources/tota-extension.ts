@@ -26,8 +26,6 @@ interface Policy {
 	gateSensitive: boolean;
 	planFirst: boolean;
 	approveCommands: boolean;
-	/** What the user already allowed for the whole task. */
-	allowed: string[];
 	maxSteps: number;
 	credentials: string[];
 	/** Names of the services the user connected. */
@@ -155,7 +153,6 @@ export default function (pi: any) {
 	let limit = policy.maxSteps;
 	let planApproved = !policy.planFirst;
 	let shellUsed = false;
-	const allowed = new Set<string>(policy.allowed);
 
 	async function ask(ctx: any, payload: Record<string, unknown>): Promise<any> {
 		const raw = await ctx.ui.input("tota:" + JSON.stringify(payload), "");
@@ -168,17 +165,13 @@ export default function (pi: any) {
 	}
 
 	/**
-	 * Tota answers at once what the user doesn't want to see, by the access the task has at that moment. That can
-	 * change while it runs, so nothing here may depend on it.
+	 * Tota answers at once what the user doesn't want to see, by what they allowed and the access the task has at that
+	 * moment. That can change while it runs, so nothing here may depend on it or remember it.
 	 * `kinds` are what the user can allow for the whole task. All of them have to be.
 	 */
 	async function approve(ctx: any, kinds: string[], payload: Record<string, unknown>) {
-		if (kinds.length > 0 && kinds.every((k) => allowed.has(k))) return undefined;
 		const r = await ask(ctx, { ...payload, kinds });
-		if (r.approved) {
-			if (r.remember) kinds.forEach((k) => allowed.add(k));
-			return undefined;
-		}
+		if (r.approved) return undefined;
 		return { block: true, reason: r.refused ? r.refused : r.feedback ? `The user declined: ${r.feedback}` : "The user declined this action. Take another approach or ask them." };
 	}
 
@@ -209,7 +202,7 @@ export default function (pi: any) {
 			// A page can be any app on this computer, and a script in it can send what the agent has read to anyone.
 			if (!policy.approveCommands || (!input.url && !input.script)) return undefined;
 			const what = [input.url && `Open ${input.url}`, input.script].filter(Boolean).join("\n");
-			return approve(ctx, [`look:${what}`], { kind: "command", auto: true, outside: true, command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
+			return approve(ctx, [`look:${what}`], { kind: "command", auto: false, outside: true, command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
 		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";

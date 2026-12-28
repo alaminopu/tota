@@ -102,9 +102,9 @@ fn fake_gh(bin: &Path) {
     } else {
         let gh = bin.join("gh");
         // A test can answer `gh pr list` with a file ../gh.d/pr-list (pr-list-review
-        // for the ones that wait for the user's review, pr-list-open for every open one), and so on, let it fail with pr-list.fail, or
+        // for the ones that wait for the user's review, pr-list-named if only some of those ask by name, pr-list-open for every open one), and so on, let it fail with pr-list.fail, or
         // say what GitHub reports about PR 7 in ../gh.json, and read what was asked in ../gh.log.
-        let script = format!("#!/bin/sh\ncase \"$*\" in *review-requested*) set -- pr list-review \"$@\";; *'--limit 1000'*) [ -f ../gh.d/pr-list-open ] && set -- pr list-open;; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\ncase \"$*\" in *'--input -'*) cat >> ../gh.log; echo >> ../gh.log; [ -f ../gh.d/refuse ] && {{ cat ../gh.d/refuse >&2; exit 1; }};; esac\n[ -f \"../gh.d/$1-$2.fail\" ] && {{ cat \"../gh.d/$1-$2.fail\" >&2; exit 1; }}\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
+        let script = format!("#!/bin/sh\ncase \"$*\" in *user-review-requested*) if [ -f ../gh.d/pr-list-named ]; then set -- pr list-named \"$@\"; else set -- pr list-review \"$@\"; fi;; *review-requested*) set -- pr list-review \"$@\";; *'--limit 1000'*) [ -f ../gh.d/pr-list-open ] && set -- pr list-open;; esac\n[ -d ../gh.d ] && echo \"$*\" >> ../gh.log\ncase \"$*\" in *'--input -'*) cat >> ../gh.log; echo >> ../gh.log; [ -f ../gh.d/refuse ] && {{ cat ../gh.d/refuse >&2; exit 1; }};; esac\n[ -f \"../gh.d/$1-$2.fail\" ] && {{ cat \"../gh.d/$1-$2.fail\" >&2; exit 1; }}\n[ -f \"../gh.d/$1-$2\" ] && {{ cat \"../gh.d/$1-$2\"; exit; }}\n[ -f ../gh.json ] && echo \"$*\" >> ../gh.log\ncase \"$1 $2\" in\n'pr create') echo {create};;\n'pr list'|'pr list-review') echo '[]';;\n'pr view') [ -f ../gh.json ] && cat ../gh.json || echo '{view}';;\n'run view') echo 'assert failed: boom';;\n'repo view') echo '{{\"squashMergeAllowed\":true}}';;\nesac\n");
         std::fs::write(&gh, script).unwrap();
         assert!(Command::new("chmod").arg("+x").arg(&gh).status().unwrap().success());
     }
@@ -204,6 +204,8 @@ fn script(messages: &[Value]) -> Value {
         "SLEEP" => vec![call("bash", json!({ "command": prompt.to_lowercase() })), say("Woke up.")],
         "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
         "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
+        "DELETE" => vec![call("bash", json!({ "command": "rm -rf nothing-here" })), say("Tried.")],
+        "LOOK_OUT" => vec![call("look", json!({ "caption": "A page", "url": "https://example.invalid/?read=secret" })), say("Looked.")],
         "BASH_MORE" => vec![call("bash", json!({ "command": "echo one" })), call("bash", json!({ "command": "echo two" })), call("bash", json!({ "command": "sudo true" })), say("Ran them.")],
         "NO_ASK_LATE" => vec![
             call("write", json!({ "path": ".env", "content": "A=1" })),
@@ -590,6 +592,32 @@ async fn allowing_a_kind_of_command_lasts_for_the_whole_task() {
             t.engine.send(&id, "BASH_MORE").unwrap();
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_allowed_follows_the_access_a_task_has_now() {
+    let Some(t) = setup("allow-now") else { return };
+    let id = t.start("DELETE", "code").await;
+    t.gate(&id, "command", json!({ "approved": true, "remember": true })).await;
+    t.done(&id).await;
+    // Whatever was allowed before, Autopilot runs nothing risky. Back on Edit, it is still allowed.
+    for (autopilot, runs) in [(true, false), (false, true), (true, false)] {
+        t.engine.set_access(&id, autopilot, false).await.unwrap();
+        t.engine.send(&id, "DELETE").unwrap();
+        let r = t.done(&id).await;
+        let last = *tool(&r, "bash").last().unwrap();
+        assert!(last.ok == Some(runs) && last.output.as_deref().unwrap_or("").contains("nobody is watching") != runs, "autopilot {autopilot}: {r:#?}");
+    }
+
+    // A page can take what was read along in its address. With outside text, that asks whatever the access is.
+    let id = t.start_with("LOOK_OUT", "code", |r| r.untrusted = true).await;
+    t.until(&id, "the page", |r| !r.gates.is_empty()).await;
+    for (autopilot, no_ask) in [(false, true), (true, false), (true, true)] {
+        t.engine.set_access(&id, autopilot, no_ask).await.unwrap();
+        assert_eq!(t.engine.get_run(&id).unwrap().gates.len(), 1, "autopilot {autopilot}, no_ask {no_ask}");
+    }
+    t.gate(&id, "command", json!({ "approved": false })).await;
+    t.done(&id).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -631,6 +631,8 @@ pub struct MyPr {
     pub deletions: u64,
     /// Its branch is in another repository.
     pub fork: bool,
+    /// The review was asked of one of the user's teams, not of the user.
+    pub via_team: bool,
     /// On the user's own: what reviewers still wait for.
     pub comments: Comments,
 }
@@ -667,7 +669,20 @@ pub async fn my_pull_requests(cwd: &Path) -> Result<Vec<MyPr>, String> {
         own.iter_mut().for_each(|p| p.comments = all.remove(&p.pr.number).unwrap_or_default());
     }
     asked.retain(|p| !p.pr.is_draft && !own.iter().any(|o| o.pr.url == p.pr.url));
+    if !asked.is_empty() {
+        // When this can't be told, it counts as asked of the user, so that no one waits unseen.
+        if let Ok(direct) = asked_by_name(cwd).await {
+            asked.iter_mut().for_each(|p| p.via_team = !direct.contains(&p.pr.number));
+        }
+    }
     Ok(asked.into_iter().chain(own).collect())
+}
+
+/// The pull requests that ask the user, and not just a whole team, for a review.
+async fn asked_by_name(cwd: &Path) -> Result<Vec<u64>, String> {
+    let raw = run("gh", &["pr", "list", "--limit", "100", "--json", "number", "--search", "user-review-requested:@me"], cwd).await?;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    Ok(v.as_array().ok_or("not a list")?.iter().filter_map(|p| p["number"].as_u64()).collect())
 }
 
 async fn open_comments(prs: &[MyPr], cwd: &Path) -> Result<HashMap<u64, Comments>, String> {
@@ -734,6 +749,7 @@ async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>
         additions: p["additions"].as_u64().unwrap_or(0),
         deletions: p["deletions"].as_u64().unwrap_or(0),
         fork: p["isCrossRepository"] == true,
+        via_team: false,
         comments: Comments::default(),
     };
     Ok(v.as_array().into_iter().flatten().map(one).collect())

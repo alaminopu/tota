@@ -176,6 +176,13 @@ async fn collects_from_every_project_and_survives_failures() {
     assert!(i.is_draft && i.checks == "pass" && i.state == "feature" && (i.additions, i.deletions) == (12, 3), "{i:#?}");
     assert_eq!(i.workspace, d.t.repo.display().to_string());
     assert_eq!(item(&all, &format!("review:{web}")).workspace, d.web.display().to_string());
+    // Asked by name, unless GitHub says it was a team.
+    let review = format!("review:{web}");
+    assert!(!item(&all, &review).via_team);
+    github(&d.web, "pr-list-named", json!([]));
+    assert!(item(&d.refresh().await, &review).via_team);
+    github(&d.web, "pr-list-named", json!([{ "number": 1 }]));
+    assert!(!item(&d.refresh().await, &review).via_team);
     let i = item(&all, "issue:id-ENG-1");
     assert_eq!((i.detail.as_str(), i.who.as_str(), i.priority, i.workspace.clone()), ("It breaks", "Sam", 2, d.web.display().to_string()));
     let i = item(&all, &hello);

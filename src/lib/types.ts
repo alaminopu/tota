@@ -119,6 +119,8 @@ export interface DeskItem {
   dismissed: boolean;
   /** Pull requests: the author is in one of your teams. */
   team: boolean;
+  /** Reviews: asked of one of your teams, not of you by name. */
+  viaTeam?: boolean;
 }
 
 export interface Desk {

@@ -58,6 +58,8 @@ pub struct DeskItem {
     pub dismissed: bool,
     /// Pull requests: the author is in one of the user's teams.
     pub team: bool,
+    /// Reviews: asked of one of the user's teams, not of the user by name.
+    pub via_team: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -586,7 +588,7 @@ async fn mentions(e: &Engine) -> Result<Vec<Found>, String> {
 }
 
 fn from_pr(p: api::MyPr, workspace: &str) -> Found {
-    let api::MyPr { pr, to_review, body, head, review, additions, deletions, fork, comments } = p;
+    let api::MyPr { pr, to_review, body, head, review, additions, deletions, fork, via_team, comments } = p;
     let kind = if to_review { "review" } else { "pr" };
     Found {
         place: workspace.into(),
@@ -609,6 +611,7 @@ fn from_pr(p: api::MyPr, workspace: &str) -> Found {
             review,
             is_draft: pr.is_draft,
             comments: comments.open,
+            via_team,
             state: pr.branch,
             additions,
             deletions,

@@ -171,7 +171,7 @@ const desk: Desk = fresh ? { checkedAt: now, items: [], errors: [], startedToday
   ],
   items: [
     task({ kind: 'review', title: 'Add saved carts', who: 'maya', source: gh(209), checks: 'pass', additions: 109, deletions: 1, at: now - 3 * 36e5, runId: 'rv' }),
-    task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 1, deletions: 1, at: now - 26 * 36e5 }),
+    task({ kind: 'review', title: 'Bump the image library', who: 'raj', source: gh(214), checks: 'fail', additions: 1, deletions: 1, at: now - 26 * 36e5, viaTeam: true }),
     task({ kind: 'review', title: 'Rate limit the login endpoint', who: 'lena', source: gh(88), checks: 'pass', additions: 74, deletions: 9, at: now - 5 * 36e5, workspace: '/Users/you/projects/api' }),
     task({ kind: 'mention', title: 'Can you take a look at why staging deploys take 20 minutes now?', who: 'Lena', source: { kind: 'slack', id: '2', label: '#eng' }, at: now - 42e5 }),
     task({ kind: 'pr', title: 'Retry failed webhooks with backoff', source: gh(212), url: 'https://github.com/you/storefront/pull/212', checks: 'pass', review: 'CHANGES_REQUESTED', comments: 2, additions: 88, deletions: 12, at: now - 8e6 }),

@@ -237,6 +237,7 @@ impl Repo {
             additions: m["diffStatsSummary"]["additions"].as_u64().unwrap_or(0),
             deletions: m["diffStatsSummary"]["deletions"].as_u64().unwrap_or(0),
             fork: m["sourceProjectId"] != m["targetProjectId"],
+            via_team: false,
             comments: if to_review { Comments::default() } else { waiting(m, &self.login.user) },
         }
     }
