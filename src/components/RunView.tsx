@@ -128,7 +128,7 @@ export default function RunView({
           <Bits className="run-meta">
             {parent && <Under title={parent.title} onOpen={() => onStarted(parent.id)} />}
             <Bit icon={Folder} name="Project">{baseName(run.workspace)}</Bit>
-            {run.autopilot && <Bit icon={Rocket} tone="violet" name="Autopilot" />}
+            {run.autopilot && (run.autoHeld ? <Bit icon={Rocket} tone="amber" name="Autopilot goes on with your next message">Waits for you</Bit> : <Bit icon={Rocket} tone="violet" name="Autopilot" />)}
             {run.model && <Bit icon={Cpu} name="Model">{run.model}</Bit>}
             {run.steps > 0 && <Bit icon={Footprints} name={plural(run.steps, 'step')}>{run.steps}</Bit>}
             {run.costUsd > 0 && <Bit icon={Coins} name="Cost">{money(run.costUsd)}</Bit>}
@@ -231,7 +231,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
   const review = ({ APPROVED: [ThumbsUp, 'sage', 'Approved'], CHANGES_REQUESTED: [MessageSquareWarning, 'amber', 'Changes requested'], REVIEW_REQUIRED: [Eye, '', 'Awaiting review'] } as Record<string, [LucideIcon, Tone, string]>)[pr.review];
   const [Icon, tone, state]: [LucideIcon, Tone, string] =
     pr.state === 'MERGED' ? [GitMerge, 'violet', 'Merged'] : pr.state !== 'OPEN' ? [GitPullRequestClosed, 'coral', 'Closed'] : pr.isDraft ? [GitPullRequestDraft, '', 'Draft'] : [GitPullRequest, 'sage', 'Open'];
-  const watching = run.autopilot && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
+  const watching = run.autopilot && !run.autoHeld && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
   return (
     <div className="line boxed">
       <span className="line-left">
