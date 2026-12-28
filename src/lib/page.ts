@@ -4,7 +4,12 @@ import { draw } from './diagram';
 /** The pages of a task, one for each title. A later one with the same title replaced the earlier. */
 export function pagesOf(messages: Message[]): Message[] {
   const all = new Map<string, Message>();
-  for (const m of messages) if (isPage(m)) all.set(m.text, m);
+  for (const m of messages) {
+    if (!isPage(m)) continue;
+    // The newest is last, also when it is a page that was there before.
+    all.delete(m.text);
+    all.set(m.text, m);
+  }
   return [...all.values()];
 }
 export const isPage = (m: Message) => m.tool === 'show_page' && m.ok === true;

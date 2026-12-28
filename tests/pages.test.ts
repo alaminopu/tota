@@ -41,5 +41,5 @@ test('a diagram leads nowhere, and a wrong one says what is wrong', async () => 
 
 test('a page with the same title replaces the earlier one', () => {
   const m = (id: string, text: string, ok?: boolean): Message => ({ id, role: 'tool', tool: 'show_page', text, ok, at: 0 }) as Message;
-  expect(pagesOf([m('1', 'Flow', true), m('2', 'Data', true), m('3', 'Flow', true), m('4', 'Failed', false), m('5', 'Data')]).map((p) => p.id)).toEqual(['3', '2']);
+  expect(pagesOf([m('1', 'Flow', true), m('2', 'Data', true), m('3', 'Flow', true), m('4', 'Failed', false), m('5', 'Data')]).map((p) => p.id)).toEqual(['2', '3']);
 });
