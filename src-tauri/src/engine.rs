@@ -702,10 +702,15 @@ impl Engine {
                 Place::of(&self.paths, &id).clear().await;
             }
             let mut finished = matches!(end, End::Finished);
+            let failed = matches!(end, End::Failed(_));
             self.finish(&id, end).await;
             // It shows as stopped by now, but nothing else may touch it before that is over.
             if let Some(opening) = opening {
                 let _ = opening.await;
+                // The pull request is up, but the task still broke off.
+                if failed {
+                    self.update(&id, |r| r.status = Status::Error);
+                }
             }
 
             // Hand over in one step: either a message arrived while finishing
