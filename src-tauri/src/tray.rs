@@ -3,7 +3,6 @@
 
 use crate::engine::Engine;
 use crate::store::{Run, Status};
-use crate::util::truncate;
 use serde_json::json;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +20,8 @@ use tauri_plugin_notification::NotificationExt;
 const KEYS: &str = if cfg!(target_os = "linux") { "Ctrl+Alt+N" } else { "Ctrl+Alt+T" };
 /// More would make the menu too long. The window has them all.
 const ROWS: usize = 6;
+/// Letters of a title.
+const MOST: usize = 44;
 const EVERY: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
@@ -29,6 +30,8 @@ pub struct Bar {
     /// Something changed since the menu was made.
     stale: AtomicBool,
     keys: Mutex<Keys>,
+    /// The window leaves full screen, and is hidden after that.
+    hiding: AtomicBool,
     /// The question before quitting is open.
     leaving: AtomicBool,
     /// What the window should show next. It fetches this, because a message is lost on a window that still loads.
@@ -101,14 +104,20 @@ pub fn needs(r: &Run) -> Option<&'static str> {
     }
 }
 
+/// A title on one row of the menu.
+fn label(title: &str) -> String {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = if title.chars().count() > MOST { format!("{}…", title.chars().take(MOST - 1).collect::<String>().trim_end()) } else { title };
+    // A single & would underline the letter after it.
+    cut.replace('&', "&&")
+}
+
 fn look(e: &Engine) -> Look {
     let runs = e.list_runs();
     let row = |r: &Run, about: &str| {
-        // A single & would underline the letter after it.
-        let title = truncate(&r.title.replace(['\n', '\t'], " "), 44).replace('&', "&&");
-        Row { id: r.id.clone(), text: format!("{title}  ·  {about}") }
+        Row { id: r.id.clone(), text: format!("{}  ·  {about}", label(&r.title)) }
     };
-    let project = |r: &Run| crate::git::base_name(Path::new(&r.workspace)).replace('&', "&&");
+    let project = |r: &Run| label(&crate::git::base_name(Path::new(&r.workspace)));
     let waiting: Vec<Row> = runs.iter().filter_map(|r| needs(r).map(|why| row(r, why))).collect();
     let working: Vec<Row> = runs.iter().filter(|r| matches!(r.status, Status::Queued | Status::Running)).map(|r| row(r, &project(r))).collect();
     Look {
@@ -298,6 +307,7 @@ pub fn wanted(app: &AppHandle) -> Option<Wanted> {
 /// Bring the window back.
 pub fn open(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        app.state::<Bar>().hiding.store(false, Ordering::Relaxed);
         front(app, &w);
     }
 }
@@ -374,9 +384,14 @@ pub fn close(app: &AppHandle, window: &str) {
     if w.is_fullscreen().unwrap_or(false) {
         // Or it leaves an empty black screen behind.
         let _ = w.set_fullscreen(false);
+        app.state::<Bar>().hiding.store(true, Ordering::Relaxed);
+        let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(900)).await;
-            let _ = w.hide();
+            // Unless it was opened again in the meantime.
+            if app.state::<Bar>().hiding.swap(false, Ordering::Relaxed) {
+                let _ = w.hide();
+            }
         });
     } else {
         let _ = w.hide();
@@ -394,9 +409,13 @@ pub fn close(app: &AppHandle, window: &str) {
     }
 }
 
+fn working(app: &AppHandle) -> usize {
+    look(&app.state::<Arc<Engine>>()).working
+}
+
 /// Quits, after asking if that cuts something off.
 pub fn quit(app: &AppHandle) {
-    let busy = look(&app.state::<Arc<Engine>>()).working;
+    let busy = working(app);
     if busy == 0 {
         return app.exit(0);
     }
@@ -428,7 +447,48 @@ fn ask_before_quitting(app: &AppHandle) -> tauri::Result<()> {
         first.append(&MenuItem::with_id(app, "quit", "Quit Tota", true, Some("Cmd+Q"))?)?;
     }
     app.set_menu(menu)?;
+    dock::ask_too(app);
     Ok(())
+}
+
+/// Quit in the Dock, and logging out, ask the app's delegate. Tauri's has no answer, so they would end it at once.
+#[cfg(target_os = "macos")]
+mod dock {
+    use super::*;
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{class, ffi, msg_send, sel};
+    use std::sync::OnceLock;
+
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    const CANCEL: usize = 0;
+    const NOW: usize = 1;
+
+    extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        match APP.get() {
+            Some(app) if working(app) > 0 => {
+                quit(app);
+                CANCEL
+            }
+            _ => NOW,
+        }
+    }
+
+    pub fn ask_too(app: &AppHandle) {
+        if APP.set(app.clone()).is_err() {
+            return;
+        }
+        // SAFETY: runs on the main thread during setup, when the delegate exists. The function has the signature of
+        // applicationShouldTerminate:, which "Q@:@" describes. If the class has the method by then, nothing changes.
+        unsafe {
+            let ns: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let delegate: *mut AnyObject = msg_send![ns, delegate];
+            if let Some(d) = delegate.as_ref() {
+                let f: extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+                let f: Imp = std::mem::transmute(f);
+                ffi::class_addMethod(d.class() as *const AnyClass as *mut AnyClass, sel!(applicationShouldTerminate:), f, c"Q@:@".as_ptr());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -443,6 +503,13 @@ mod tests {
             let r: Run = serde_json::from_value(json!({ "id": "r", "title": "T", "mode": "code", "workspace": "/p", "createdAt": 0, "updatedAt": 0 }).as_object().unwrap().iter().chain(c["run"].as_object().unwrap()).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap();
             assert_eq!(needs(&r), c["needs"].as_str(), "{c}");
         }
+    }
+
+    #[test]
+    fn a_title_takes_one_row() {
+        assert_eq!(label("Fix\nthe  login & signup"), "Fix the login && signup");
+        let long = label(&"Ümläut & more ".repeat(9));
+        assert!(long.replace("&&", "&").chars().count() <= MOST && long.ends_with('…') && !long.contains('\n'), "{long}");
     }
 
     #[test]

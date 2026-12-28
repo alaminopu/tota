@@ -4859,6 +4859,7 @@ dependencies = [
  "chrono-tz",
  "dunce",
  "libc",
+ "objc2",
  "portable-pty",
  "reqwest",
  "rmcp",

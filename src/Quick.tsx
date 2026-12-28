@@ -25,7 +25,12 @@ export default function Quick() {
   useEffect(() => {
     // Lists that are open close first, and stop the key from getting here.
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && latest.current();
-    const write = () => document.querySelector('textarea')?.focus();
+    // Back again means another task, not the word about the last one.
+    const write = () => {
+      window.clearTimeout(timer.current);
+      setStarted(null);
+      document.querySelector('textarea')?.focus();
+    };
     const keep = (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault();
     window.addEventListener('keydown', onKey);
     window.addEventListener('focus', write);
@@ -53,7 +58,10 @@ export default function Quick() {
         <div className="quick-said" role="status">
           <CircleCheck size={26} />
           <strong>Started in {started.project}</strong>
-          <button className="btn small" onClick={() => void api.openInWindow(started.id).then(() => setStarted(null))}>
+          <button className="btn small" onClick={() => {
+              window.clearTimeout(timer.current);
+              void api.openInWindow(started.id).then(() => setStarted(null));
+            }}>
             <ArrowUpRight size={13} />
             Open
           </button>
