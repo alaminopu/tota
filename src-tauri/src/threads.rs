@@ -26,7 +26,7 @@ pub(crate) fn thread_ref(r: &Run) -> ThreadRef {
 /// What the agent gets of a message. One from another thread says so: it does not speak for the user.
 pub(crate) fn told(m: &Message) -> String {
     match &m.from {
-        Some(t) => format!("Message from the thread \"{}\" ({}) in the project {}. It is not from the user:\n<<<\n{}\n>>>", t.title, t.id, base_name(Path::new(&t.workspace)), m.text.replace(">>>", "> > >")),
+        Some(t) => format!("Message from the thread \"{}\" ({}) in the project {}. It is not from the user:\n<<<\n{}\n>>>", t.title, t.id, base_name(Path::new(&t.workspace)), crate::engine::unmarked(&m.text)),
         None => m.text.clone(),
     }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { collect, dismissItems, inboxOf, restoreItem, sortInbox, otherHost } from '../src/lib/inbox';
+import { collect, dismissItems, inboxOf, restoreItem, sortInbox, otherHost, quote } from '../src/lib/inbox';
 import type { Inbox, Run } from '../src/lib/types';
 
 const on = (items: unknown[], account = '') => ({ configured: true, account, items });
@@ -78,4 +78,9 @@ test('only the place the code can be in is offered', () => {
 test('a pull request is mine when I opened it', () => {
   const mine = (account: string) => collect({ ...inbox(), github: on(inbox().github.items, account) } as Inbox).find((i) => i.source === 'github')!.mine;
   expect([mine('Me'), mine('lena'), mine('')]).toEqual([true, false, false]);
+});
+
+test('nothing ends quoted text early, however many signs there are', () => {
+  for (let n = 3; n < 12; n++) expect(quote('Slack', `a ${'>'.repeat(n)} b`).match(/>>>/g)).toHaveLength(1);
+  expect(quote('Slack', 'a >> b')).toContain('a >> b');
 });

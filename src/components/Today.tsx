@@ -162,7 +162,10 @@ export function Board({
   onAll?: () => void;
 }) {
   const { pi } = tota;
-  const { desk, needs, working, runs } = work;
+  const { desk, runs } = work;
+  // What the plan shows has its place there already.
+  const planned = project ? [] : (desk?.plan?.steps.map((s) => s.key) ?? []);
+  const [needs, working] = [work.needs, work.working].map((all) => all.filter((r) => !planned.includes(r.id)));
   const [later, setLater] = useState(() => localStorage.getItem(LATER) === 'yes');
   const ws = tota.workspace?.exists && (!project || tota.workspace.path === project) ? tota.workspace : null;
   const many = !project && new Set(runs.map((r) => r.workspace)).size > 1;
@@ -236,7 +239,7 @@ export function Board({
         </div>
       )}
 
-      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} planned={project ? [] : desk.plan?.steps.map((s) => s.key)} onOpen={onOpen} />}
+      {desk && <DeskList onPr={onPr} tota={tota} desk={desk} planned={planned} onOpen={onOpen} />}
 
       {done.length > 0 && (
         <div className="group">

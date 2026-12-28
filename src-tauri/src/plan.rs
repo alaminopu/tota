@@ -241,14 +241,26 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
             "plan" => plan(&e, &id, &args),
             "start" => {
                 let mut out = vec![];
-                for i in chosen(&e, &id, &args)? {
-                    let title = flat(&i.title, 200);
-                    out.push(match desk::start(&e, &i.key).await {
-                        Ok(r) => format!("Started \"{title}\" as {}.", r.id),
-                        Err(why) => format!("\"{title}\" was not started: {why}"),
-                    });
+                let mut started = 0;
+                // Each on its own: one that was dealt with while the user decided doesn't hold up the others.
+                let mut keys: Vec<&Value> = vec![];
+                for key in args["items"].as_array().into_iter().flatten() {
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
                 }
-                Ok(format!("{}\nThese work on their own and show their results on Today, so don't wait for them.", out.join("\n")))
+                for key in keys.into_iter().take(AT_ONCE) {
+                    let made = match chosen(&e, &id, &json!({ "items": [key] })) {
+                        Ok(one) => desk::start(&e, &one[0].key).await.map(|r| format!("Started \"{}\" as {}.", flat(&one[0].title, 200), r.id)),
+                        Err(why) => Err(why),
+                    };
+                    started += usize::from(made.is_ok());
+                    out.push(made.unwrap_or_else(|why| format!("Not started: {why}")));
+                }
+                if started == 0 {
+                    return Err(out.join("\n"));
+                }
+                Ok(format!("{}\nWhat was started works on its own and shows its result on Today, so don't wait for it.", out.join("\n")))
             }
             _ => Err("Use op look, plan or start.".into()),
         }

@@ -66,7 +66,7 @@ const FETCHES = "Runs a script from the internet";
 const CREDENTIALS = "Reads stored credentials";
 /** The sandbox keeps what these do inside the task's copy, so someone who asked not to be asked is not. */
 const HELD = [DELETES, FETCHES];
-const OUTSIDE = "This task came from an outside message, so each command needs your OK";
+const OUTSIDE = "This task goes by what other people wrote, so each command needs your OK";
 const RISKY: [RegExp, string][] = [
 	[/\bsudo\b/, "Runs with administrator rights"],
 	[/\brm\s+(-\w*[rR]\w*|--recursive)/, DELETES],
@@ -208,7 +208,7 @@ export default function (pi: any) {
 			// A page can be any app on this computer, and a script in it can send what the agent has read to anyone.
 			if (!policy.approveCommands || (!input.url && !input.script)) return undefined;
 			const what = [input.url && `Open ${input.url}`, input.script].filter(Boolean).join("\n");
-			return approve(ctx, [`look:${what}`], { kind: "command", auto: false, outside: true, command: what, reason: "Happens in a browser. This task came from an outside message, so it needs your OK" });
+			return approve(ctx, [`look:${what}`], { kind: "command", auto: false, outside: true, command: what, reason: "Happens in a browser. This task goes by what other people wrote, so it needs your OK" });
 		}
 		const shell = toolName === "bash" || toolName === "serve";
 		const changes = shell || toolName === "write" || toolName === "edit";
@@ -236,7 +236,7 @@ export default function (pi: any) {
 			} else if (exposesCredentials(real, toolName !== "read" && toolName !== "ls")) {
 				return { block: true, reason: "Stored credentials are off limits." };
 			} else if (policy.approveCommands && !inside(real)) {
-				return { block: true, reason: "This task came from an outside message, so it can only read files in the repository." };
+				return { block: true, reason: "This task goes by what other people wrote, so it can only read files in the repository." };
 			}
 			return undefined;
 		}
@@ -457,7 +457,10 @@ A good page starts with the answer in one or two sentences, then the one diagram
 					const no = await approve(ctx, [], may.gate);
 					if (no) throw new Error(no.reason);
 				}
-				return handIn(ctx, "day_do", p);
+				const said = await handIn(ctx, "day_do", p);
+				// Other people wrote much of it. Tota knows that by now, and what is checked here has to follow in the same turn.
+				if (p.op === "look") policy.approveCommands = true;
+				return said;
 			},
 		});
 	}
@@ -635,7 +638,7 @@ A good page starts with the answer in one or two sentences, then the one diagram
 						server: listed.server,
 						tool: p.tool,
 						arguments: args,
-						reason: tool.readOnly ? "This task came from an outside message, so each use needs your OK" : `Can make changes in ${listed.server}`,
+						reason: tool.readOnly ? "This task goes by what other people wrote, so each use needs your OK" : `Can make changes in ${listed.server}`,
 					});
 					if (no) throw new Error(no.reason);
 				}

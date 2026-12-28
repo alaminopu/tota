@@ -1002,8 +1002,11 @@ async fn the_day_is_seen_planned_and_handed_out() {
 
     let day = |v: Value| ("your_day", v);
     let steps = |items: &[&str]| json!({ "op": "plan", "intro": "Deploys\nfirst.", "steps": items.iter().map(|i| json!({ "item": i, "why": "Someone waits" })).collect::<Vec<_>>() });
+    let outside = || ("ls", json!({ "path": ".." }));
     let id = d.t.start(&tools(&[
+        outside(),
         day(json!({ "op": "look" })),
+        outside(),
         day(steps(&[&said, "nope"])),
         day(steps(&[])),
         day(steps(&[&said, &change, &format!("[{first}]"), &said])),
@@ -1011,6 +1014,8 @@ async fn the_day_is_seen_planned_and_handed_out() {
     ]), "ask").await;
     let r = d.t.done(&id).await;
     let calls = tool(&r, "your_day");
+    // It keeps to the project from the moment it has read that, not from its next turn.
+    assert_eq!(tool(&r, "ls").iter().map(|m| m.ok.unwrap()).collect::<Vec<_>>(), [true, false], "{r:#?}");
     let seen = calls[0].output.clone().unwrap();
     assert!([&first, &second, &lost, &said, &change].iter().all(|k| seen.contains(&format!("[{k}]"))) && !seen.contains(&over) && !seen.contains(&id), "{seen}");
     // Others wrote in it, so it is marked, can't break out of that, and the task may no longer change Tota.
@@ -1031,10 +1036,18 @@ async fn the_day_is_seen_planned_and_handed_out() {
     let refused = |r: &Run| tool(r, "your_day").iter().rev().take(3).map(|m| m.ok == Some(false)).collect::<Vec<_>>();
     assert!(refused(&r) == [true; 3] && d.runs().len() == before, "{r:#?}");
     e.send(&id, &tools(&[day(json!({ "op": "start", "items": [first, second, first] }))])).unwrap();
+    // One is put away while the question is open. The other still starts.
+    d.t.until(&id, "the question", |r| !r.gates.is_empty()).await;
+    desk::dismiss(e, &second, true).unwrap();
     d.t.gate(&id, "day", json!({ "approved": true })).await;
     let r = d.t.done(&id).await;
     let m = tool(&r, "your_day").pop().unwrap().clone();
-    assert!(m.ok == Some(true) && m.output.as_ref().unwrap().matches("Started").count() == 2, "{m:#?}");
+    let said = m.output.unwrap();
+    assert!(m.ok == Some(true) && said.matches("Started").count() == 1 && said.matches("Not started").count() == 1, "{said}");
+    desk::dismiss(e, &second, false).unwrap();
+    e.send(&id, &tools(&[day(json!({ "op": "start", "items": [second] }))])).unwrap();
+    d.t.gate(&id, "day", json!({ "approved": true })).await;
+    d.t.done(&id).await;
     let now = desk::current(e);
     for k in [&first, &second] {
         let r = d.t.done(item(&now, k).run_id.as_ref().unwrap()).await;
