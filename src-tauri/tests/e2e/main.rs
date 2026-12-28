@@ -986,6 +986,15 @@ async fn the_agent_opens_a_pull_request_when_asked() {
     assert!(tool(&r, "open_pull_request")[0].output.as_ref().unwrap().contains("/pull/7"));
     assert_eq!(pushed(&r.branch.unwrap()), "Add what was asked");
 
+    // Stopped right after the yes, it is opened all the same, and the task knows about it.
+    let id = t.start("ASK_PR", "code").await;
+    t.gate(&id, "pr", json!({ "approved": true })).await;
+    t.until(&id, "the push to begin", |r| r.gates.is_empty() && r.status == Status::Running).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    t.engine.stop(&id);
+    let r = t.done(&id).await;
+    assert!(r.pr.is_some() || sh(&t.repo, "git --git-dir ../remote.git branch --format='%(refname:short)'").lines().all(|b| Some(b) != r.branch.as_deref()), "{r:#?}");
+
     // Declined, nothing goes out, and the change is still there to look at.
     let id = t.start("ASK_PR", "code").await;
     t.gate(&id, "pr", json!({ "approved": false })).await;
@@ -1023,6 +1032,24 @@ async fn a_branch_that_is_only_here_does_not_stop_a_pull_request() {
     assert!(no.contains("1 earlier commit of yours"), "{no}");
     t.engine.publish(req(&id, tree, 1)).await.unwrap();
 
+    // Opening it can fail after the push. The next try opens what was pushed, and what Tota pushed is not listed as the user's.
+    let gh = t.repo.join("../gh.d");
+    std::fs::create_dir_all(&gh).unwrap();
+    std::fs::write(gh.join("pr-create.fail"), "GitHub is down").unwrap();
+    let id = t.start("BUILD it", "code").await;
+    t.done(&id).await;
+    let tree = t.engine.changes(&id, true).await.unwrap().tree;
+    #[cfg(unix)]
+    {
+        assert!(t.engine.publish(req(&id, tree.clone(), 1)).await.unwrap_err().contains("GitHub is down"));
+        assert_eq!(t.engine.pr_target(&id).await.unwrap().unwrap().commits, ["my own"]);
+    }
+    std::fs::remove_file(gh.join("pr-create.fail")).unwrap();
+    // The target the user saw is the target it gets.
+    let other = PublishRequest { base: "side".into(), ..req(&id, tree.clone(), 1) };
+    assert!(t.engine.publish(other).await.unwrap_err().contains("go to `main`"));
+    t.engine.publish(req(&id, tree, 1)).await.unwrap();
+
     // Asked for a pull request of work that is already committed, that is what goes out.
     let id = t.start("ONLY_PR", "code").await;
     let g = t.until(&id, "the question", |r| !r.gates.is_empty()).await.gates[0].clone();
@@ -1050,7 +1077,7 @@ async fn publish_pushes_exactly_what_was_reviewed_and_reports_back() {
     let c = t.engine.changes(&id, false).await.unwrap();
     let wt = PathBuf::from(r.worktree.unwrap());
     sh(&wt, "git checkout -q --detach HEAD~1 && git reset -q --hard && echo c > c.txt");
-    let req = |tree: &str| PublishRequest { run_id: id.clone(), tree: tree.into(), title: "Add c".into(), body: "Why".into(), draft: true, report_back: true, commits: 0 };
+    let req = |tree: &str| PublishRequest { run_id: id.clone(), tree: tree.into(), title: "Add c".into(), body: "Why".into(), draft: true, report_back: true, ..Default::default() };
 
     std::fs::write(wt.join("late.txt"), "sneaky").unwrap();
     assert!(t.engine.publish(req(&c.tree)).await.unwrap_err().contains("different"));
@@ -1301,7 +1328,7 @@ async fn live_github() {
     assert_eq!(r.status, Status::Review, "{r:#?}");
     let tree = t.engine.changes(&id, false).await.unwrap().tree;
     let body = "Opened by Tota's live test. It will be closed without merging.".to_string();
-    let publish = |tree: String| PublishRequest { run_id: id.clone(), tree, title: "Tota live test".into(), body: body.clone(), draft: true, report_back: false, commits: 0 };
+    let publish = |tree: String| PublishRequest { run_id: id.clone(), tree, title: "Tota live test".into(), body: body.clone(), draft: true, report_back: false, ..Default::default() };
     let (pr, warning) = t.engine.publish(publish(tree)).await.unwrap();
     println!("opened {} branch {}", pr.url, r.branch.as_deref().unwrap());
     assert_eq!((pr.state.as_str(), pr.is_draft, warning), ("OPEN", true, None));

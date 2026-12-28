@@ -456,25 +456,44 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
   };
 
   // Where it goes and what else it brings along is known before anything can be sent.
-  const prepare = useCallback(async () => {
-    setTarget(undefined);
+  const prepare = useCallback(async (again = false) => {
+    if (!again) setTarget(undefined);
     const ok = await tota.attempt(async () => {
       const [to, all] = await Promise.all([api.prTarget(run.id), mixed ? api.changes(run.id, true) : null]);
       setOutgoing(all);
       setTarget(to);
     });
-    if (!ok) setForm(false);
+    // After a failed try the form stays, with what was typed.
+    if (!ok && !again) setForm(false);
   }, [run.id, mixed]);
   useEffect(() => {
     if (form) void prepare();
   }, [form, prepare]);
-  const ready = form && target !== undefined && !!changes;
+  const none = !!changes && changes.files.length === 0;
+  // Your own earlier commits can go out without anything new on top.
+  const nothing = none && !!target && target.commits.length === 0 && !outgoing?.files.length;
+  const ready = form && target !== undefined && !!changes && !nothing;
+  useEffect(() => {
+    if (!form || !nothing) return;
+    setForm(false);
+    tota.say('There is nothing to open a pull request with');
+  }, [form, nothing]);
 
   if (error) return <Empty title="Could not read the changes">{error}</Empty>;
   if (!changes) return null;
-  if (changes.files.length === 0) {
+  if (none && !ready) {
     return (
-      <Empty title={run.outcome === 'discarded' ? 'These changes were discarded' : active ? 'No changes yet' : 'This task changed no files'} />
+      <Empty title={run.outcome === 'discarded' ? 'These changes were discarded' : active ? 'No changes yet' : 'This task changed no files'}>
+        {!active && run.worktree && !run.pr && (
+          <>
+            <p>Commits you made before it can still go out from here.</p>
+            <button className="btn" disabled={form} onClick={() => setForm(true)}>
+              <GitPullRequest size={14} className="ink-sage" />
+              {form ? 'Checking…' : 'Open pull request'}
+            </button>
+          </>
+        )}
+      </Empty>
     );
   }
 
@@ -567,12 +586,12 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
               onCancel={() => setForm(false)}
               onSubmit={async (f) => {
                 const ok = await act('pr', async () => {
-                  const { warning } = await api.publish({ ...f, runId: run.id, tree: shown.tree, commits: target?.commits.length ?? 0 });
+                  const { warning } = await api.publish({ ...f, runId: run.id, tree: shown.tree, commits: target?.commits.length ?? 0, base: target?.base ?? '' });
                   tota.say(warning ?? (run.pr ? 'Pull request updated' : 'Pull request opened'), !!warning);
                 });
                 if (ok) setForm(false);
                 // Keep what was typed, but show what would be sent now.
-                else await prepare();
+                else await prepare(true);
               }}
             />
           ) : (

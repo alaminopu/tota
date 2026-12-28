@@ -236,7 +236,7 @@ function PrGate({ run, p, busy, answer }: { run: Run; p: Gate['payload']; busy: 
   return (
     <Shell tone="sage" icon={<GitPullRequest size={16} />} title={p.update ? 'Update the pull request?' : 'Open this pull request?'}>
       <input className="field" aria-label={p.update ? 'Commit message' : 'Pull request title'} value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
-      {!p.update && p.body && (
+      {p.body && (
         <div className="gate-doc">
           <Md text={String(p.body)} />
         </div>
