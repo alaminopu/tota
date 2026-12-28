@@ -128,8 +128,8 @@ export function SlackSource({ tota }: { tota: Tota }) {
             <span className="dim">{tools.enabled ? 'Connecting…' : 'Off'}</span>
           )}
         </Setting>
-        {!personal && <SlackIdentity tota={tota} />}
-        <Setting title="Channels in your inbox" help={`Separate with commas. Leave empty for public channels ${personal ? 'you are in' : 'the bot has joined'}.`}>
+        {(!personal || !tota.config!.desk.slackUser) && <SlackIdentity tota={tota} />}
+        <Setting title="Where to look for mentions" help={`Channels, separated with commas. Leave empty for public channels ${personal ? 'you are in' : 'the bot has joined'}.`}>
           <SavedInput
             aria-label="Channels"
             placeholder="#engineering, #incidents"
