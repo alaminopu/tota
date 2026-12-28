@@ -214,7 +214,7 @@ fn script(messages: &[Value]) -> Value {
         "NAP" => vec![call("bash", json!({ "command": prompt.to_lowercase().replace("nap", "sleep") }))],
         "SLOW" => vec![call("bash", json!({ "command": "sleep 2" })), say("Slept.")],
         "FAN" => vec![call("threads", json!({ "op": "start", "project": "other", "title": "Look there", "message": "PLAIN question" })), say("Waiting for the other one.")],
-        "FAN_WAIT" => vec![call("threads", json!({ "op": "start", "message": "SLEEP 30" })), say("Waiting.")],
+        "FAN_WAIT" => vec![call("threads", json!({ "op": "start", "message": "SLEEP 600" })), say("Waiting.")],
         "FAN_SLOW" => vec![call("threads", json!({ "op": "start", "message": "PLAIN question" })), call("bash", json!({ "command": "sleep 20" })), say("Late.")],
         "FAN_CODE" => vec![call("threads", json!({ "op": "start", "project": "other", "title": "Change there", "mode": "code", "message": "BUILD it" })), say("Started it.")],
         "FAN_MANY" => (0..12).map(|_| call("threads", json!({ "op": "start", "message": "PLAIN question" }))).chain([say("Started many.")]).collect(),

@@ -23,6 +23,9 @@ pub fn service(path: &str) -> Option<Value> {
         all.push(json!({ "id": "DBOT", "is_im": true, "user": "USLACKBOT" }));
         return Some(json!({ "ok": true, "channels": all }));
     }
+    if path.contains("users.info") && arg("user") == "U8" {
+        return Some(json!({ "ok": true, "user": { "id": "U8", "name": "sam", "real_name": "Sam" } }));
+    }
     if path.contains("conversations.replies") {
         ASKED.fetch_add(1, Ordering::SeqCst);
         return Some(json!({ "ok": true, "messages": talk.get(&format!("{channel}/{}", arg("ts"))) }));
@@ -133,7 +136,10 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U8", 9, "any news?"));
     let (all, _) = read().await;
     let line = all.iter().find(|x| x.3.thread == f).unwrap();
-    assert!(of(&all).len() == 1 && line.0 == "mention" && line.2.contains("a look?") && line.2.contains("any news?") && line.3.latest == at(9), "{line:?}");
+    // With who said what, because the question and the replies are from different people.
+    let said: Vec<(&str, &str)> = line.2.lines().filter_map(|l| l.split_once(": ")).collect();
+    assert!(said.len() == 3 && said[0].1.contains("a look?") && said[0].0 != said[1].0 && said[1].0 == said[2].0 && line.3.user == said[2].0, "{line:?}");
+    assert!(of(&all).len() == 1 && line.0 == "mention" && line.3.latest == at(9), "{line:?}");
     TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("UME", 8, "looking"));
     assert!(of(&read().await.0).is_empty());
     TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U9", 7, "thanks"));

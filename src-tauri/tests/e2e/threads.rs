@@ -194,7 +194,7 @@ async fn nobody_waits_for_a_thread_that_is_gone() {
     t.engine.send(&id, "FAN_WAIT").unwrap();
     t.until(&id, "to wait", |r| !r.active() && r.relays == 1).await;
     let kid = below(&t, &id)[0].clone();
-    assert!(!kid.report_to.is_empty());
+    assert!(!kid.report_to.is_empty(), "{kid:#?}");
 
     // Tota is closed meanwhile. After a start the parent waits for nothing, and hears why.
     let again = Engine::new(t.engine.paths.home.clone(), Arc::new(|_, _| {}));
