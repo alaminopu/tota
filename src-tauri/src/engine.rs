@@ -545,7 +545,12 @@ impl Engine {
                 r.auto_sha = None;
             }
             r.autopilot = autopilot;
+            // At its step limit it still waits for an answer to that.
             r.auto_held = false;
+            for g in r.gates.iter_mut().filter(|g| g.kind == "steps") {
+                g.payload["held"] = json!(autopilot);
+                r.auto_held = autopilot;
+            }
             r.no_ask = no_ask;
             r.plan_first &= !autopilot;
         });
@@ -1388,7 +1393,8 @@ impl Engine {
             if gate.kind == "plan" && response["approved"] == true {
                 r.plan_first = false;
             }
-            if gate.kind == "steps" && response["approved"] == true {
+            // Only what the limit held. A task that was to wait for another reason still does.
+            if gate.payload["held"] == true && response["approved"] == true {
                 r.auto_held = false;
             }
             if gate.kind == "pr" && response["approved"] == true {
@@ -2207,6 +2213,10 @@ impl Worker<'_> {
         };
         let limit = gate.kind == "steps";
         let auto = self.engine.update(self.id, |r| {
+            let mut gate = gate;
+            if limit && r.on_autopilot() {
+                gate.payload["held"] = json!(true);
+            }
             r.gates.push(gate);
             r.status = Status::Waiting;
             r.on_autopilot()

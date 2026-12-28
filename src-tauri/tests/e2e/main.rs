@@ -806,6 +806,22 @@ async fn autopilot_carries_a_task_to_merge() {
     t.gate(&id, "steps", json!({ "approved": true })).await;
     let r = t.done(&id).await;
     assert!(r.autopilot && r.no_ask && !r.auto_held, "{r:#?}");
+
+    // Choosing Autopilot is no answer to the limit, and says so.
+    let id = t.start("LOOP_ASK", "code").await;
+    t.until(&id, "step limit", |r| !r.gates.is_empty()).await;
+    t.engine.set_access(&id, true, true).await.unwrap();
+    let r = t.engine.get_run(&id).unwrap();
+    assert!(r.auto_held && r.gates.len() == 1, "{r:#?}");
+    t.gate(&id, "steps", json!({ "approved": true })).await;
+    assert!(!t.done(&id).await.auto_held);
+
+    // One that waits for a review of its changes still does after the limit.
+    t.engine.take_up(&id, "LOOP_ASK".into(), false).unwrap();
+    t.gate(&id, "steps", json!({ "approved": true })).await;
+    t.gate(&id, "question", json!({ "answer": "Yes" })).await;
+    let r = t.done(&id).await;
+    assert!(r.autopilot && r.auto_held, "{r:#?}");
 }
 
 /// Without the OS sandbox (as on Linux and Windows) a task switched to editing
