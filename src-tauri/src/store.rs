@@ -113,6 +113,9 @@ pub struct DeskConfig {
     pub projects: BTreeMap<String, String>,
     /// The user's own Slack member id.
     pub slack_user: String,
+    /// List direct messages too, and new replies in threads the user wrote in. They never start a task by themselves.
+    pub slack_direct: bool,
+    pub slack_threads: bool,
 }
 
 impl Default for DeskConfig {
@@ -127,6 +130,8 @@ impl Default for DeskConfig {
             per_day: 12,
             projects: BTreeMap::new(),
             slack_user: String::new(),
+            slack_direct: true,
+            slack_threads: true,
         }
     }
 }

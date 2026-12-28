@@ -11,6 +11,7 @@ mod jira;
 mod own;
 mod proposals;
 mod sentry;
+mod slack;
 mod threads;
 #[cfg(target_os = "macos")]
 mod tryout;
@@ -347,7 +348,9 @@ async fn serve(mut s: tokio::net::TcpStream) {
     } else if let Some(r) = day::calendar(&path) {
         r
     } else if path.contains("/slack/api/") {
-        let v = if path.contains("conversations.list") {
+        let v = if let Some(v) = slack::service(&path) {
+            v
+        } else if path.contains("conversations.list") {
             json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })
         } else if path.contains("users.list") {
             let page = |members: Value, next: &str| json!({ "ok": true, "members": members, "response_metadata": { "next_cursor": next } });

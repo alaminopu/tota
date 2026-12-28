@@ -15,6 +15,7 @@ pub mod pr;
 pub mod proposals;
 pub mod routines;
 pub mod sentry;
+pub mod slack;
 pub mod store;
 pub mod own;
 pub mod threads;
