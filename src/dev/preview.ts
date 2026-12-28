@@ -135,7 +135,7 @@ const boot: Boot = {
   config: {
     version: 2, activeWorkspace: ws, recentWorkspaces: [ws, '/Users/you/projects/api'], workspaces: { [ws]: { setupCommand: '', runReviews: true } },
     memory: [{ id: 'm', rule: 'Always add a test with a bug fix', workspace: '', createdAt: now }], slackChannels: '', linearTeam: '', jiraProject: '', githubDraftDefault: true, dailyCapUsd: 25,
-    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, setUpProjects: true, agent: new URLSearchParams(location.search).has('cc') ? 'claude-code' : '', claudeModel: '', claudeEffort: '', inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', errors: 'prepare', perDay: 12, projects: {}, slackUser: new URLSearchParams(location.search).has('nameless') ? '' : 'U2' },
+    maxStepsPerRun: 80, maxConcurrent: 3, maxRoutineRunsPerDay: 20, planGateSensitive: true, sensitivePaths: ['**/auth/**', '**/migrations/**'], sandbox: true, notifications: true, menuBar: true, quickKeys: true, setUpProjects: true, agent: new URLSearchParams(location.search).has('cc') ? 'claude-code' : '', claudeModel: '', claudeEffort: '', inboxDismissed: {}, desk: { on: !new URLSearchParams(location.search).has('setup'), reviews: 'prepare', issues: 'prepare', mentions: 'prepare', ownPrs: 'prepare', errors: 'prepare', perDay: 12, projects: {}, slackUser: new URLSearchParams(location.search).has('nameless') ? '' : 'U2' },
   },
   routines: [{ id: 'r', title: 'Review new pull requests', enabled: true, workspace: ws, mode: 'review', instruction: 'x', createdAt: now, lastFiredAt: now - 9e6, trigger: { kind: 'github', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
@@ -279,6 +279,8 @@ mockIPC(
   (cmd, args: any) => {
     switch (cmd) {
       case 'boot': return structuredClone(boot);
+      case 'wanted': return null;
+      case 'quick_keys': return { keys: 'Ctrl+Alt+T', taken: false };
       case 'get_page': return args.message === 'pg2' ? '<p class="lead">Two ways to keep a cart.</p><table><tr><th></th><th>Browser</th><th>Database</th></tr><tr><td>Survives closing</td><td><span class="tag bad">No</span></td><td><span class="tag good">Yes</span></td></tr></table><pre class="mermaid">flowchart LR\n A --> [</pre>' : PAGE;
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
       case 'pick_folder': return '/Users/you/projects/website';

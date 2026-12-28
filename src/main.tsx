@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import Quick from './Quick';
 import './styles.css';
 import { startTheme } from './lib/theme';
 
@@ -10,9 +11,11 @@ async function start() {
     await import('./dev/preview');
   }
   startTheme();
+  // The small window for a new task shows the same page, and says so in its address.
+  const small = new URLSearchParams(location.search).has('quick');
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-      <App />
+      {small ? <Quick /> : <App />}
     </React.StrictMode>,
   );
 }

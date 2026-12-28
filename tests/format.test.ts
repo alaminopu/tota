@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import { agoShort, needsYou } from '../src/lib/format';
+import { agoShort, needsYou, statusText } from '../src/lib/format';
 import type { Run } from '../src/lib/types';
+import cases from './needs.json';
 
 const run = (r: Partial<Run>) => r as Run;
 
@@ -16,4 +17,12 @@ test('an age always fits next to a task', () => {
   const day = 86_400_000;
   const ages = [0, 5 * 60_000, 3 * 3_600_000, 2 * day, 29 * day, 30 * day, 364 * day, 800 * day];
   expect(ages.map((a) => agoShort(Date.now() - a))).toEqual(['now', '5m', '3h', '2d', '29d', '1mo', '12mo', '2y']);
+});
+
+// The menu bar has the same rule in Rust, held to the same list.
+test('what needs the user is the same here and in the menu bar', () => {
+  for (const c of cases as { run: Partial<Run>; needs: string | null }[]) {
+    const r = { gates: [], mode: 'code', ...c.run } as Run;
+    expect([c.run, needsYou(r) ? statusText(r) : null]).toEqual([c.run, c.needs]);
+  }
 });

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { agentReady } from './agent';
 import { api, errorText } from './api';
 import { newest } from './connect';
 import { withProject } from './projects';
 import { setTheme, theme } from './theme';
 import { createSaver } from './saver';
-import { baseName, isActive, needsYou } from './format';
+import { baseName, isActive } from './format';
 import type { HowTo, Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
-/** App state. The Rust engine is the source of truth; this mirrors its events. */
-export function useTota() {
+/**
+ * App state. The Rust engine is the source of truth; this mirrors its events. The small window for a new task only reads:
+ * what it opens there stays out of the settings, which belong to the large one.
+ */
+export function useTota({ small = false } = {}) {
   const [boot, setBoot] = useState<Boot | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [config, showConfig] = useState<Config | null>(null);
@@ -108,6 +110,7 @@ export function useTota() {
       ),
       // The agent changed a setting, because the user asked it to.
       listen<Config>('tota:config', ({ payload }) => setConfig(payload)),
+      listen<boolean>('tota:paused', ({ payload }) => setPausedState(payload)),
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
       listen<Desk>('tota:desk', ({ payload }) => setDesk(payload)),
       listen<Record<string, HowTo>>('tota:howto', ({ payload }) => setHowto(payload)),
@@ -128,6 +131,7 @@ export function useTota() {
         setHowto(b.howto);
         wsPath.current = b.config.activeWorkspace;
         void refreshPi();
+        if (small) return refreshWorkspace();
         void api.desk().then((d) => alive && setDesk((now) => now ?? d));
         void api.integrations().then((all) => alive && setIntegrations(all));
         await refreshWorkspace();
@@ -136,6 +140,15 @@ export function useTota() {
       .catch((e) => alive && setFatal(errorText(e)));
     // Someone who left to sign in or install in a terminal finds it done when they come back.
     const onFocus = () => {
+      // It stays around while it is hidden, and the settings may have changed since.
+      if (small)
+        void api.boot().then((b) => {
+          if (!alive) return;
+          setConfig(b.config);
+          // Projects can be gone. Else it keeps the one that was picked here.
+          if (!b.config.recentWorkspaces.includes(wsPath.current)) wsPath.current = b.config.activeWorkspace;
+          void refreshWorkspace();
+        });
       void refreshWorkspace();
       if (piNow.current && (!agentReady(piNow.current, latest.current) || !piNow.current.claudeCode.signedIn)) void refreshPi();
     };
@@ -145,14 +158,7 @@ export function useTota() {
       window.removeEventListener('focus', onFocus);
       subs.forEach((s) => void s.then((off) => off()));
     };
-  }, [refreshInbox, refreshPi, refreshWorkspace]);
-
-  const waiting = runs.filter(needsYou).length;
-  useEffect(() => {
-    void getCurrentWindow()
-      .setBadgeCount(waiting || undefined)
-      .catch(() => {});
-  }, [waiting]);
+  }, [refreshInbox, refreshPi, refreshWorkspace, setConfig, small]);
 
   const updateConfig = useMemo(
     () => createSaver<Config>({ get: () => latest.current, set: setConfig, save: api.saveConfig, failed: (e) => say(errorText(e), true) }),
@@ -165,11 +171,11 @@ export function useTota() {
   useEffect(() => {
     if (chosen) {
       if (chosen !== theme()) setTheme(chosen);
-    } else if (chosen !== undefined && theme() !== 'system' && !moved.current) {
+    } else if (!small && chosen !== undefined && theme() !== 'system' && !moved.current) {
       moved.current = true;
       void updateConfig({ theme: theme() });
     }
-  }, [chosen, updateConfig]);
+  }, [chosen, small, updateConfig]);
 
   const opening = useRef(0);
   const openWorkspace = useCallback(
@@ -184,6 +190,7 @@ export function useTota() {
       }
       wsPath.current = w.path;
       setWorkspace(w);
+      if (small) return w.path;
       setInbox(null);
       await updateConfig((c) => ({
         activeWorkspace: w.path,
@@ -196,7 +203,7 @@ export function useTota() {
       if (path.startsWith(`${w.path}/`) || path.startsWith(`${w.path}\\`)) say(`${baseName(path)} is part of the ${w.name} repository, so ${w.name} is open`);
       return w.path;
     },
-    [refreshInbox, say, updateConfig],
+    [refreshInbox, say, small, updateConfig],
   );
 
   /**
@@ -229,7 +236,7 @@ export function useTota() {
   const settingUp = useRef(new Set<string>()).current;
   const canWork = agentReady(pi, config) && !paused;
   useEffect(() => {
-    if (!config?.setUpProjects || !canWork) return;
+    if (small || !config?.setUpProjects || !canWork) return;
     for (const path of config.recentWorkspaces.filter((p) => config.workspaces[p]?.setUpDue && !settingUp.has(p))) {
       settingUp.add(path);
       void attempt(async () => {
@@ -238,7 +245,7 @@ export function useTota() {
         if (noted && (await api.setUpProject(path, true))) say(`Setting up ${baseName(path)}, so that tasks can start right away`);
       }).finally(() => settingUp.delete(path));
     }
-  }, [attempt, canWork, config, say, settingUp, updateConfig]);
+  }, [attempt, canWork, config, say, settingUp, small, updateConfig]);
 
   const setPaused = useCallback(
     (on: boolean) =>

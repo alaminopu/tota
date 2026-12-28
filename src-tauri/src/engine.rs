@@ -302,6 +302,7 @@ impl Engine {
                 }
             }
         }
+        self.emit("tota:paused", json!(on));
         self.audit(if on { "pause_all" } else { "resume_all" }, "", None);
     }
 

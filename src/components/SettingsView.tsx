@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Layers, Monitor, Moon, Palette, Plug, Repeat, ScrollText, ShieldCheck, Sun, Zap, type LucideIcon } from 'lucide-react';
+import { Activity, AppWindow, Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Keyboard, Layers, Monitor, Moon, Palette, Plug, Repeat, ScrollText, ShieldCheck, Sun, Zap, type LucideIcon } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
+import { api } from '../lib/api';
 import { money } from '../lib/format';
 import { setTheme, theme, type Theme } from '../lib/theme';
 import ActivityView from './ActivityView';
@@ -79,25 +80,69 @@ function AppearanceTab({ tota }: { tota: Tota }) {
   const picked = tota.config!.theme || theme();
   const marker = useMarker<HTMLDivElement>();
   return (
-    <div className="panel">
-      <Setting icon={Palette} tone="amber" title="Theme">
-        <div className="segmented themes" role="radiogroup" aria-label="Theme" ref={marker} onKeyDown={radioKeys}>
-          {THEMES.map((t) => (
-            <button
-              key={t.id}
-              {...radio(picked === t.id)}
-              onClick={() => {
-                setTheme(t.id);
-                void tota.updateConfig({ theme: t.id });
-              }}
-            >
-              {t.icon}
-              {t.name}
-            </button>
-          ))}
-        </div>
-      </Setting>
-    </div>
+    <>
+      <div className="panel">
+        <Setting icon={Palette} tone="amber" title="Theme">
+          <div className="segmented themes" role="radiogroup" aria-label="Theme" ref={marker} onKeyDown={radioKeys}>
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                {...radio(picked === t.id)}
+                onClick={() => {
+                  setTheme(t.id);
+                  void tota.updateConfig({ theme: t.id });
+                }}
+              >
+                {t.icon}
+                {t.name}
+              </button>
+            ))}
+          </div>
+        </Setting>
+      </div>
+      <MenuBar tota={tota} />
+    </>
+  );
+}
+
+/** ⌃⌥T on a Mac, Ctrl+Alt+T elsewhere. */
+export const keysOn = (platform: string | undefined, keys: string) =>
+  platform === 'macos' ? keys.replace('Ctrl', '⌃').replace('Alt', '⌥').replace('Shift', '⇧').replaceAll('+', '') : keys;
+
+function MenuBar({ tota }: { tota: Tota }) {
+  const c = tota.config!;
+  const mac = tota.boot?.platform === 'macos';
+  const [quick, setQuick] = useState<{ keys: string; taken: boolean } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const ask = () => void api.quickKeys().then((q) => alive && setQuick(q)).catch(() => {});
+    ask();
+    // It is turned on a moment after the switch.
+    const again = window.setTimeout(ask, 900);
+    return () => {
+      alive = false;
+      window.clearTimeout(again);
+    };
+  }, [c.quickKeys]);
+  return (
+    <>
+      <Head icon={AppWindow} tone="blue">{mac ? 'Menu bar' : 'System tray'}</Head>
+      <div className="panel">
+        <Setting
+          icon={AppWindow}
+          tone="blue"
+          title={mac ? 'Keep Tota in the menu bar' : 'Keep Tota in the system tray'}
+          help="Tasks go on when you close the window"
+          more="The icon shows what waits for you and what is in progress. Quit Tota there to stop it. When this is off, closing the window quits Tota."
+        >
+          <Toggle on={c.menuBar} label={mac ? 'Keep Tota in the menu bar' : 'Keep Tota in the system tray'} onChange={(menuBar) => void tota.updateConfig({ menuBar })} />
+        </Setting>
+        <Setting icon={Keyboard} tone="violet" title="New task from any app" help={c.quickKeys && quick?.taken ? 'Not available. Another app may use the same keys' : 'Opens a small box over what you are doing'}>
+          {quick && <kbd>{keysOn(tota.boot?.platform, quick.keys)}</kbd>}
+          <Toggle on={c.quickKeys} label="New task from any app" onChange={(quickKeys) => void tota.updateConfig({ quickKeys })} />
+        </Setting>
+      </div>
+    </>
   );
 }
 

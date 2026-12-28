@@ -32,6 +32,10 @@ pub struct Config {
     pub sensitive_paths: Vec<String>,
     pub sandbox: bool,
     pub notifications: bool,
+    /// Show the icon in the menu bar, and keep working when the window closes.
+    pub menu_bar: bool,
+    /// A shortcut that opens a box for a new task from any app.
+    pub quick_keys: bool,
     /// Find out how a project runs as soon as it is added.
     pub set_up_projects: bool,
     /// What does the work: `claude-code`, or else pi, which has its own settings.
@@ -69,6 +73,8 @@ impl Default for Config {
                 .to_vec(),
             sandbox: true,
             notifications: true,
+            menu_bar: true,
+            quick_keys: true,
             set_up_projects: true,
             agent: String::new(),
             claude_model: String::new(),
