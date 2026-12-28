@@ -147,20 +147,41 @@ async fn only_a_task_the_user_talks_to_changes_tota() {
     let Some(t) = setup("own-who") else { return };
     let steps = tools(&[set("theme", "dark")]);
     let mut all = vec![];
-    for change in [|r: &mut StartRequest| r.untrusted = true, |r: &mut StartRequest| r.routine_id = Some("r-1".into()), |r: &mut StartRequest| r.desk_key = Some("k".into())] {
+    let issue = |r: &mut StartRequest| r.source = Some(serde_json::from_value(json!({ "kind": "linear", "id": "1", "label": "ENG-1" })).unwrap());
+    for change in [issue, |r: &mut StartRequest| r.untrusted = true, |r: &mut StartRequest| r.routine_id = Some("r-1".into()), |r: &mut StartRequest| r.desk_key = Some("k".into())] {
         let id = t.start_with(&steps, "ask", change).await;
         t.done(&id).await;
         all.push(id);
     }
     // Nor one that such a task started.
-    let below = all[1].clone();
+    let below = all[2].clone();
     let id = t.start_with(&steps, "ask", |r| r.parent = Some(below)).await;
     t.done(&id).await;
-    all.push(id);
+    all.push(id.clone());
     for id in &all {
         let r = t.engine.get_run(id).unwrap();
         assert!(changes(&r).is_empty() && !own::may(&t.engine, &r), "{r:#?}");
         assert_eq!(own::check(&t.engine, id, &json!({ "tool": "tota_settings", "op": "get" }))["ok"], json!(false));
     }
+    // Deleting that one makes it no more the user's own.
+    t.engine.delete(&all[2]).await.unwrap();
+    assert!(!own::may(&t.engine, &t.engine.get_run(&id).unwrap()));
+    // One of the user's own, until someone else is heard in it.
+    let id = t.start("hi", "ask").await;
+    let mut r = t.done(&id).await;
+    assert!(own::may(&t.engine, &r));
+    r.heard_others = true;
+    assert!(!own::may(&t.engine, &r));
     assert!(t.engine.config().theme.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_for_all_projects_name_no_project() {
+    let Some(t) = setup("own-all") else { return };
+    let id = t.start("hi", "ask").await;
+    t.done(&id).await;
+    let get = |project: Value| own::check(&t.engine, &id, &json!({ "tool": "tota_settings", "op": "get", "project": project })).to_string();
+    let (all, this) = (get(json!("all")), get(Value::Null));
+    assert!(all.contains("tasks_at_once") && !all.contains("For the project"), "{all}");
+    assert!(this.contains("For the project app"), "{this}");
 }

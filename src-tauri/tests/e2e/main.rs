@@ -352,7 +352,7 @@ async fn serve(mut s: tokio::net::TcpStream) {
         let v = if let Some(v) = slack::service(&path) {
             v
         } else if path.contains("conversations.list") {
-            json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }] })
+            json!({ "ok": true, "channels": [{ "id": "C1", "name": "eng", "is_member": true }, { "id": "C2", "name": "quiet", "is_member": true }] })
         } else if path.contains("users.list") {
             let page = |members: Value, next: &str| json!({ "ok": true, "members": members, "response_metadata": { "next_cursor": next } });
             if path.contains("cursor=two") {

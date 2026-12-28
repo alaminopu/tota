@@ -935,7 +935,9 @@ pub async fn slack_post(e: &Engine, channel: &str, thread: &str, message: &str) 
     if !thread.is_empty() {
         body["thread_ts"] = json!(thread);
     }
-    ep.slack_send(client().post(format!("{}/chat.postMessage", ep.url)).json(&body)).await.map(|_| ())
+    ep.slack_send(client().post(format!("{}/chat.postMessage", ep.url)).json(&body)).await?;
+    e.slack_answered.lock().unwrap().insert(channel.into());
+    Ok(())
 }
 
 pub fn slack_connected(e: &Engine) -> bool {

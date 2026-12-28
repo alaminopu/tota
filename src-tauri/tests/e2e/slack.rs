@@ -3,7 +3,8 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
-use tota_lib::integrations::inbox;
+use tota_lib::integrations::{inbox, slack_post};
+use tota_lib::slack::FRESH_MS;
 
 /// What each conversation holds, oldest first: `D…` and `G…` are direct messages, `C1/ts` is a thread.
 static TALK: Mutex<BTreeMap<String, Vec<Value>>> = Mutex::new(BTreeMap::new());
@@ -28,7 +29,13 @@ pub fn service(path: &str) -> Option<Value> {
     }
     if path.contains("conversations.history") && !channel.starts_with('C') {
         assert_ne!(channel, "DBOT");
+        if channel == "DGONE" {
+            return Some(json!({ "ok": false, "error": "channel_not_found" }));
+        }
         return Some(json!({ "ok": true, "messages": talk[&channel].iter().rev().collect::<Vec<_>>() }));
+    }
+    if path.contains("conversations.history") && channel == "C2" {
+        return Some(json!({ "ok": true, "messages": [] }));
     }
     // The first messages of threads stand in the channel, with who answered.
     if path.contains("conversations.history") {
@@ -52,6 +59,7 @@ pub fn service(path: &str) -> Option<Value> {
 #[tokio::test(flavor = "multi_thread")]
 async fn direct_messages_and_threads_wait_until_they_are_answered() {
     let Some(t) = setup("slack-direct") else { return };
+    FRESH_MS.store(0, Ordering::SeqCst);
     let now = tota_lib::util::now_ms() / 1000;
     let at = |ago: u64| format!("{}.000100", now - ago);
     let m = |who: &str, ago: u64, text: &str| json!({ "user": who, "ts": at(ago), "text": text });
@@ -64,6 +72,8 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     };
     let mut bot = m("UBOT", 5, "Build done");
     bot["bot_id"] = json!("B1");
+    // Slack lists it, but won't show it. The others still get their turn.
+    put("DGONE", vec![]);
     put("D1", vec![m("U9", 90, "old question"), m("UME", 80, "old answer"), m("U9", 70, "hey"), m("U9", 60, "can you look?"), bot]);
     put("D2", vec![m("U9", 50, "done?"), m("UME", 40, "yes")]);
     put("D3", vec![m("U9", 20 * 86_400, "from long ago")]);
@@ -102,6 +112,39 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     let (all, _) = read().await;
     let short: Vec<(&str, &str)> = all.iter().map(|(w, c, ..)| (w.as_str(), c.as_str())).collect();
     assert_eq!(short, [("mention", "C1"), ("direct", "G1"), ("thread", "C1")]);
+
+    // A reply sent from here counts at once, even when everything was just read.
+    FRESH_MS.store(60_000, Ordering::SeqCst);
+    read().await;
+    TALK.lock().unwrap().get_mut("G1").unwrap().push(m("UME", 1, "sure"));
+    assert!(read().await.0.iter().any(|x| x.1 == "G1"), "not read again so soon");
+    slack_post(&t.engine, "G1", "", "sure").await.unwrap();
+    assert!(!read().await.0.iter().any(|x| x.1 == "G1"));
+    TALK.lock().unwrap().get_mut("G1").unwrap().push(m("U9", 0, "great"));
+    FRESH_MS.store(0, Ordering::SeqCst);
+
+    // A message that names the user, answered in its thread: what came after is one line, not two.
+    let f = at(1004);
+    put(&format!("C1/{f}"), vec![m("U9", 1004, "<@UME> UME, a look?"), m("U8", 9, "me too")]);
+    let of = |all: &[(String, String, String, tota_lib::integrations::SlackMessage)]| all.iter().filter(|x| x.3.thread == f).map(|x| (x.0.clone(), x.2.contains("a look?"))).collect::<Vec<_>>();
+    assert_eq!(of(&read().await.0), [("mention".to_string(), true)]);
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("UME", 8, "looking"));
+    assert!(of(&read().await.0).is_empty());
+    TALK.lock().unwrap().get_mut(&format!("C1/{f}")).unwrap().push(m("U9", 7, "thanks"));
+    assert_eq!(of(&read().await.0), [("thread".to_string(), false)]);
+    TALK.lock().unwrap().remove(&format!("C1/{f}"));
+
+    // Nothing from a channel that was taken off the list, also when its threads are known.
+    let only = |list: &str| {
+        let mut cfg = t.engine.config();
+        cfg.slack_channels = list.into();
+        t.engine.save_config(cfg).unwrap();
+    };
+    only("#quiet");
+    let (all, _) = read().await;
+    assert!(all.iter().any(|x| x.1 == "G1") && all.iter().all(|x| x.1 != "C1"), "{all:?}");
+    only("");
+    assert!(read().await.0.iter().any(|x| x.1 == "C1"));
 
     // On Today they are listed, and nothing starts by itself, however far Tota may go with mentions.
     let mut cfg = t.engine.config();
