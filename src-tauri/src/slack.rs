@@ -108,10 +108,14 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
             // The message that began it, or one sent to the channel too, is in there already. Once the user
             // wrote in the thread, what matters is what came after.
             let new = t.item.clone().filter(|m| recent(&m.latest));
+            let same = |m: &SlackMessage| (&m.channel_id, &m.thread) == (&key.0, &key.1);
             if t.wrote || new.is_some() {
-                all.retain(|m| (&m.channel_id, &m.thread) != (&key.0, &key.1));
+                // One that came after the thread was last read is not in there.
+                all.retain(|m| !same(m) || slack_time(&m.ts) > slack_time(&t.latest));
             }
-            all.extend(new);
+            if !all.iter().any(same) {
+                all.extend(new);
+            }
         }
     }
     all.sort_by(|a, b| slack_time(&b.latest).cmp(&slack_time(&a.latest)).then_with(|| b.ts.cmp(&a.ts)));
@@ -133,9 +137,21 @@ fn unanswered<'a>(messages: &'a [Value], me: &str) -> Vec<&'a Value> {
 /// Several messages of one conversation as one.
 async fn said(e: &Engine, ep: &Endpoint, c: &Channel, all: &[&Value]) -> SlackMessage {
     let (first, last) = (all[0], all[all.len() - 1]);
-    let mut lines = vec![];
-    for m in &all[all.len().saturating_sub(10)..] {
+    let me = e.config().desk.slack_user.trim().to_string();
+    let mut lines: Vec<(String, String)> = vec![];
+    let mut left_out = false;
+    for (i, m) in all.iter().enumerate() {
         let body = m["text"].as_str().unwrap_or("").trim();
+        // Of a long one the newest, what it began with, and what names the user.
+        if i > 0 && i + 9 < all.len() && !mentions(body, &me) {
+            left_out = true;
+            continue;
+        }
+        if std::mem::take(&mut left_out)
+            && let Some(before) = lines.last_mut()
+        {
+            before.1 += "\n…";
+        }
         let who = user_name(e, ep, m["user"].as_str().unwrap_or("")).await;
         lines.push((who, if body.is_empty() { "(a file)".to_string() } else { readable(e, body) }));
     }
@@ -261,7 +277,7 @@ async fn look_at_threads(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, s
             Ok(v) => v,
             // Asked again when something is said in it.
             Err(why) if about_one(&why) => {
-                seen.threads.entry((c.id.clone(), ts)).or_insert(Thread { channel: c, latest: String::new(), mine: false, wrote: false, item: None }).latest = latest;
+                seen.threads.insert((c.id.clone(), ts), Thread { channel: c, latest, mine: false, wrote: false, item: None });
                 continue;
             }
             Err(_) => break,

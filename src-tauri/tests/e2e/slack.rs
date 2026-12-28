@@ -146,6 +146,17 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     assert_eq!(of(&read().await.0), [("thread".to_string(), false)]);
     TALK.lock().unwrap().remove(&format!("C1/{f}"));
 
+    // A long one is cut, but not what it began with, nor what names the user.
+    let long = at(1005);
+    let mut all: Vec<Value> = std::iter::once(m("U9", 1005, "<@UME> the question")).chain((0..30).map(|i| m("U8", 400 - i, &format!("reply {i}.")))).collect();
+    all[0]["subscribed"] = json!(true);
+    all[12]["text"] = json!("<@UME> in the middle");
+    put(&format!("C1/{long}"), all);
+    let (all, _) = read().await;
+    let text = &all.iter().find(|x| x.3.thread == long).unwrap().2;
+    assert!(["the question", "in the middle", "reply 29."].iter().all(|w| text.contains(w)) && !text.contains("reply 5.") && text.matches('…').count() == 2, "{text}");
+    TALK.lock().unwrap().remove(&format!("C1/{long}"));
+
     // Nothing from a channel that was taken off the list, also when its threads are known.
     let only = |list: &str| {
         let mut cfg = t.engine.config();
