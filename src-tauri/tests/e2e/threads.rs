@@ -126,6 +126,10 @@ async fn threads_cannot_keep_each_other_busy_forever() {
     c.max_concurrent = 1;
     t.engine.save_config(c).unwrap();
     let id = t.start_with("FAN_MANY", "code", |r| r.no_ask = true).await;
+    t.until(&id, "the limit", |r| tool(r, "threads").len() > 10 && tool(r, "threads")[10].ok.is_some()).await;
+    let mut c = t.engine.config();
+    c.max_concurrent = 10;
+    t.engine.save_config(c).unwrap();
     let r = quiet(&t, &id).await;
     assert_eq!(below(&t, &id).len(), 10);
     assert!(tool(&r, "threads")[10].output.as_ref().unwrap().contains("since the user last wrote"), "{r:#?}");
