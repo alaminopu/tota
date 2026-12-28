@@ -724,8 +724,6 @@ button.feed-title:hover { color: var(--accent-ink); }
 .gate ~ .need-open:hover { color: var(--ink); }
 .run-chev.fold { transform: rotate(90deg); }
 .run-chev.fold.open { transform: rotate(-90deg); }
-.run-row:hover .run-chev.fold:not(.open) { transform: rotate(90deg); }
-.run-row:hover .run-chev.fold.open { transform: rotate(-90deg); }
 
 .desk-row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 52px; margin: 0 -10px; padding: 7px 10px; border-radius: 8px; }
 .desk-row:hover { background: var(--subtle); }
@@ -870,6 +868,10 @@ button.feed-title:hover { color: var(--accent-ink); }
 /* ---- task lists ---- */
 .run-line { position: relative; }
 .run-line .run-row { padding-right: 46px; }
+/* Beside the row, which opens the task. */
+.run-chev-gap { flex: none; width: 15px; }
+.run-fold { position: absolute; right: 30px; top: 50%; display: grid; place-items: center; width: 28px; height: 32px; margin-top: -16px; border-radius: 8px; }
+.run-fold:hover { background: var(--hover); }
 .run-line > .menu-wrap { position: absolute; right: -2px; top: 50%; margin-top: -16px; }
 .run-line > .menu-wrap > .btn { opacity: 0.6; box-shadow: none; background: none; color: var(--ink-3); transition: opacity 0.15s; }
 .run-line:hover > .menu-wrap > .btn, .run-line > .menu-wrap > .btn:focus-visible, .run-line > .menu-wrap > .btn[aria-expanded='true'] { opacity: 1; }

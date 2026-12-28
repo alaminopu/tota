@@ -24,10 +24,11 @@ import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from '.
 
 const LATER = 'tota-automation-later';
 
-export function RunRow({ run, tota, onOpen, showRepo, showCost, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; showRepo?: boolean; showCost?: boolean; open?: boolean }) {
+/** A click opens the task. With `onFold`, the arrow shows what it needs right here instead. */
+export function RunRow({ run, tota, onOpen, onFold, showRepo, showCost, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; onFold?: () => void; showRepo?: boolean; showCost?: boolean; open?: boolean }) {
   return (
     <div className="run-line">
-      <button className="run-row" aria-expanded={open} onClick={() => onOpen(run.id)}>
+      <button className="run-row" onClick={() => onOpen(run.id)}>
         <ModeIcon mode={run.mode} />
         <span className="run-main">
           <span className="run-title">{run.title}</span>
@@ -46,8 +47,13 @@ export function RunRow({ run, tota, onOpen, showRepo, showCost, open }: { run: R
         </span>
         <StatusTag run={run} />
         <time className="run-time" title={fullTime(run.updatedAt)}>{agoShort(run.updatedAt)}</time>
-        <ChevronRight size={15} className={`run-chev ${open === undefined ? '' : open ? 'fold open' : 'fold'}`} />
+        {onFold ? <span className="run-chev-gap" /> : <ChevronRight size={15} className="run-chev" />}
       </button>
+      {onFold && (
+        <button className="run-fold" aria-expanded={!!open} aria-label={`${open ? 'Hide' : 'Show'} what ${run.title} needs`} title={open ? 'Hide' : 'Show here'} onClick={onFold}>
+          <ChevronRight size={15} className={`run-chev fold ${open ? 'open' : ''}`} />
+        </button>
+      )}
       {!isActive(run.status) && <Menu label={`More for ${run.title}`} items={putAway(run, tota)} />}
     </div>
   );
@@ -297,7 +303,7 @@ function NeedRow({ run: r, first, tota, onOpen, showRepo }: { run: Run; first: b
   const open = folds && (chosen ?? first);
   return (
     <div className={`need ${open ? 'open' : ''}`}>
-      <RunRow run={r} tota={tota} onOpen={folds ? () => setChosen(!open) : onOpen} showRepo={showRepo} open={folds ? open : undefined} />
+      <RunRow run={r} tota={tota} onOpen={onOpen} onFold={folds ? () => setChosen(!open) : undefined} showRepo={showRepo} open={open} />
       {r.status === 'error' && !r.seen && <SeenHere id={r.id} />}
       <Reveal open={open}>
         <div className="need-body">
