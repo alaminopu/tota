@@ -11,6 +11,7 @@ use crate::util::{now_ms, truncate};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub const TOOL: &str = "answer_comments";
 /// Reviewers often write several comments in a row.
@@ -82,7 +83,7 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
         return Now::Busy;
     }
     if !r.asked.is_empty() {
-        deliver(e, id, &r).await;
+        deliver(e, id).await;
         return Now::Busy;
     }
     let repo = Path::new(&r.workspace);
@@ -110,7 +111,8 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
     let text = prompt(&asked, &new);
     let n = asked.len();
     e.go_on(id, &format!("Looking at {n} review comment{} on the pull request.", if n == 1 { "" } else { "s" }), |r| {
-        if !r.care || r.auto_held {
+        // Another look may have been faster.
+        if !r.care || r.auto_held || asked.iter().any(|a| r.care_seen.contains(&a.last)) {
             return false;
         }
         r.care_seen.extend(asked.iter().map(|a| a.last.clone()));
@@ -207,13 +209,25 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
     if may(&r) && r.asked.iter().all(|a| a.answer.is_none()) {
         e.hand_back(id, "It left the review comments without an answer.");
     }
-    deliver(e, id, &r).await;
+    deliver(e, id).await;
 }
 
 /// Post the answers. The round only counts as done after that, so that nothing else happens to the pull request before,
 /// and closing the app doesn't lose them. What can't be posted is tried again at the next look.
-async fn deliver(e: &Engine, id: &str, r: &Run) {
-    let failed = post(e, id, r).await;
+async fn deliver(e: &Engine, id: &str) {
+    // Nobody else posts them meanwhile, and no message from the user changes what they should say.
+    let _hold = loop {
+        match e.reserve(id) {
+            Ok(hold) => break hold,
+            Err(_) if e.get_run(id).is_ok_and(|r| r.caring && !r.active()) => tokio::time::sleep(Duration::from_millis(200)).await,
+            Err(_) => return,
+        }
+    };
+    let Ok(r) = e.get_run(id) else { return };
+    if r.status != Status::Done || r.auto_held && !r.caring {
+        return;
+    }
+    let failed = post(e, id, &r).await;
     let tries = if failed.is_some() { r.care_tries + 1 } else { 0 };
     let (left, why) = failed.unwrap_or_default();
     e.update(id, |now| {
@@ -263,9 +277,10 @@ async fn post(e: &Engine, id: &str, r: &Run) -> Option<(Vec<Ask>, String)> {
     (!left.is_empty()).then_some((left, reason))
 }
 
-/// This round did not come to its end, so what was asked counts as new again.
+/// This round did not come to its end, or the user said something new before its answers were posted. What was asked
+/// counts as new again.
 pub fn forget(r: &mut Run) {
-    if r.caring {
+    if r.caring || !r.asked.is_empty() {
         r.care_seen.retain(|s| !r.asked.iter().any(|a| a.last == *s));
         r.asked.clear();
         r.caring = false;

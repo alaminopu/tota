@@ -191,15 +191,29 @@ async fn answers_that_were_not_posted_are_not_forgotten() {
     c.show("SUCCESS", &[maya("1", "Say y instead")]);
     care::set(e, &c.id, true).await.unwrap();
     c.t.until(&c.id, "the news", |r| r.messages.iter().any(|m| m.role == "error" && m.text.contains("GitHub is down"))).await;
-    let pushed = c.tip();
     c.show("SUCCESS", &[maya("1", "Say y instead")]);
     let r = c.round().await;
     assert!(r.asked.len() == 1 && r.care_tries >= 1 && !c.log().contains("pr merge"), "it waits with merging: {r:#?}");
 
+    // The user says something else meanwhile. The answer from before may be wrong by then, so it is asked again.
+    e.send(&c.id, "Hello").unwrap();
+    c.t.done(&c.id).await;
+    assert!(c.run().asked.is_empty() && c.run().care_seen.is_empty());
+    let r = c.round().await;
+    assert_eq!((r.asked.len(), c.told("Looking at")), (1, 2));
+
     // Once it works again they are posted, and the agent has nothing to do for that.
     std::fs::remove_file(&fail).unwrap();
+    let pushed = c.tip();
+    // With checks that still run, as it could rightly be merged after the answer.
+    c.show("", &[maya("1", "Say y instead")]);
+    let replies = || c.log().matches("id=T1 -f body=").count();
+    let before = replies();
+    // The user can ask to look again at the same moment.
+    tokio::join!(e.refresh_prs(), e.refresh_prs(), e.refresh_pr(&c.id));
     let r = c.round().await;
-    assert_eq!((r.asked.len(), r.care_tries, c.told("Answered 1 review comment and resolved 1."), c.told("Looking at")), (0, 0, 1, 1));
+    assert_eq!(replies(), before + 1);
+    assert_eq!((r.asked.len(), r.care_tries, c.told("Answered 1 review comment and resolved 1."), c.told("Looking at")), (0, 0, 1, 2));
     assert!(c.tip() == pushed && !c.log().contains("pr merge"));
 
     // What the agent leaves out is asked again. If it says nothing at all, the user hears of it, and nothing is merged.
@@ -208,7 +222,7 @@ async fn answers_that_were_not_posted_are_not_forgotten() {
     assert_eq!((c.told("Looking at 2"), c.told("Answered 1")), (1, 2));
     c.show("SUCCESS", &[maya("3", "SKIP this")]);
     let r = c.round().await;
-    assert!(r.auto_held && c.told("without an answer") == 1 && c.told("Looking at 1") == 2, "{r:#?}");
+    assert!(r.auto_held && c.told("without an answer") == 1 && c.told("Looking at 1") == 3, "{r:#?}");
     c.round().await;
     assert!(!c.log().contains("pr merge"));
 

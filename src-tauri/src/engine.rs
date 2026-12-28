@@ -2215,7 +2215,7 @@ impl Engine {
         }
     }
 
-    pub(crate) async fn refresh_pr(self: &Arc<Self>, id: &str) {
+    pub async fn refresh_pr(self: &Arc<Self>, id: &str) {
         if let Some((r, old)) = self.get_run(id).ok().and_then(|r| r.pr.clone().filter(|p| p.state == "OPEN").map(|p| (r, p))) {
             self.refresh_one(r, old).await;
         }
