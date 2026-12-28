@@ -5,9 +5,10 @@ import { api } from '../lib/api';
 import { planning, planRequest, stepsOf, type Step } from '../lib/plan';
 import { clock } from '../lib/desk';
 import { DeskRow } from './DeskList';
+import NeedBody, { hasMore } from './NeedBody';
 import { Act, Bits, Head, ProjectBit } from './marks';
 import type { PrPageOf } from './PullRequest';
-import { ModeIcon, StatusTag } from './ui';
+import { ModeIcon, Reveal, StatusTag } from './ui';
 
 /** Asks for a plan. It opens nothing: the plan shows up on Today by itself. */
 export function usePlanning(tota: Tota) {
@@ -59,7 +60,7 @@ export default function DayPlan({ tota, onOpen, onPr, onAgain }: { tota: Tota; o
       <ol>
         {steps.map((s, i) => (
           <li key={s.key} className={s.done ? 'done' : s === next ? 'next' : ''}>
-            <StepRow s={s} n={i + 1} tota={tota} onOpen={onOpen} onPr={onPr} />
+            <StepRow s={s} n={i + 1} here={onAgain} tota={tota} onOpen={onOpen} onPr={onPr} />
           </li>
         ))}
       </ol>
@@ -67,7 +68,8 @@ export default function DayPlan({ tota, onOpen, onPr, onAgain }: { tota: Tota; o
   );
 }
 
-function StepRow({ s, n, tota, onOpen, onPr }: { s: Step; n: number; tota: Tota; onOpen: (id: string) => void; onPr: (pr: PrPageOf) => void }) {
+function StepRow({ s, n, here, tota, onOpen, onPr }: { s: Step; here?: boolean; n: number; tota: Tota; onOpen: (id: string) => void; onPr: (pr: PrPageOf) => void }) {
+  const [open, setOpen] = useState(false);
   const lead = <span className="step-n" aria-hidden>{s.done ? <Check size={12} /> : n}</span>;
   if (s.done)
     return (
@@ -79,17 +81,32 @@ function StepRow({ s, n, tota, onOpen, onPr }: { s: Step; n: number; tota: Tota;
     );
   if (s.item) return <DeskRow item={s.item} tota={tota} onOpen={onOpen} onPr={onPr} showRepo lead={lead} why={s.why} />;
   const run = s.run!;
+  // In the task that made the plan, a click leads there. On Today it can be dealt with right here.
+  const folds = here && hasMore(run);
   return (
-    <div className="desk-row">
-      {lead}
-      <ModeIcon mode={run.mode} />
-      <button className="desk-main" title="Open the task" onClick={() => onOpen(run.id)}>
-        <span className="run-title">{run.title}</span>
-        {s.why && <span className="step-why">{s.why}</span>}
-        <Bits className="run-meta"><ProjectBit path={run.workspace} /></Bits>
-      </button>
-      <StatusTag run={run} />
-      <ChevronRight size={15} className="run-chev" />
-    </div>
+    <>
+      <div className="desk-row">
+        {lead}
+        <ModeIcon mode={run.mode} />
+        <button className="desk-main" title="Open the task" onClick={() => onOpen(run.id)}>
+          <span className="run-title">{run.title}</span>
+          {s.why && <span className="step-why">{s.why}</span>}
+          <Bits className="run-meta"><ProjectBit path={run.workspace} /></Bits>
+        </button>
+        <StatusTag run={run} />
+        {folds ? (
+          <button className="step-fold" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} what ${run.title} needs`} title={open ? 'Hide' : 'Show here'} onClick={() => setOpen(!open)}>
+            <ChevronRight size={15} className={`run-chev fold ${open ? 'open' : ''}`} />
+          </button>
+        ) : (
+          <ChevronRight size={15} className="run-chev" />
+        )}
+      </div>
+      {folds && (
+        <Reveal open={open}>
+          <NeedBody run={run} tota={tota} onOpen={onOpen} />
+        </Reveal>
+      )}
+    </>
   );
 }

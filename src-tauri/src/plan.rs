@@ -191,12 +191,24 @@ fn plan(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
     Ok(format!("The user sees the plan with its {n} steps at the top of Today. Don't repeat it."))
 }
 
+/// The ids the agent gave, each once and without the brackets they are listed in.
+fn ids(args: &Value) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for id in args["items"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let id = id.trim().trim_matches(['[', ']']);
+        if !all.iter().any(|x| x == id) {
+            all.push(id.into());
+        }
+    }
+    all
+}
+
 /// The items Tota would work on, if it can.
 fn chosen(e: &Engine, id: &str, args: &Value) -> Result<Vec<DeskItem>, String> {
     let items = waiting(e, id).2;
     let mut all: Vec<DeskItem> = vec![];
-    for key in args["items"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|k| k.trim().trim_matches(['[', ']'])) {
-        let i = items.iter().find(|i| i.key == key).ok_or_else(|| format!("\"{}\" can't be started. Use the ids that op look gives for their work in other tools. What waits in Tota is for the user themself.", truncate(key, 200)))?;
+    for key in &ids(args) {
+        let i = items.iter().find(|i| i.key == *key).ok_or_else(|| format!("\"{}\" can't be started. Use the ids that op look gives for their work in other tools. What waits in Tota is for the user themself.", truncate(key, 200)))?;
         let title = flat(&i.title, 100);
         if i.workspace.is_empty() {
             return Err(format!("Tota doesn't know which project \"{title}\" belongs to. The user can choose it on Today."));
@@ -207,9 +219,7 @@ fn chosen(e: &Engine, id: &str, args: &Value) -> Result<Vec<DeskItem>, String> {
         if i.kind == "pr" && i.checks != "fail" && i.comments == 0 {
             return Err(format!("There is nothing for Tota to do on \"{title}\": no check failed and no comment waits."));
         }
-        if !all.iter().any(|x| x.key == i.key) {
-            all.push(i.clone());
-        }
+        all.push(i.clone());
     }
     match all.len() {
         0 => Err("Say which items to start.".into()),
@@ -243,13 +253,7 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
                 let mut out = vec![];
                 let mut started = 0;
                 // Each on its own: one that was dealt with while the user decided doesn't hold up the others.
-                let mut keys: Vec<&Value> = vec![];
-                for key in args["items"].as_array().into_iter().flatten() {
-                    if !keys.contains(&key) {
-                        keys.push(key);
-                    }
-                }
-                for key in keys.into_iter().take(AT_ONCE) {
+                for key in ids(&args).into_iter().take(AT_ONCE) {
                     let made = match chosen(&e, &id, &json!({ "items": [key] })) {
                         Ok(one) => desk::start(&e, &one[0].key).await.map(|r| format!("Started \"{}\" as {}.", flat(&one[0].title, 200), r.id)),
                         Err(why) => Err(why),

@@ -9,6 +9,8 @@ import { PLAN_TITLE, planIn, stepsOf } from '../src/lib/plan';
 import type { Desk, DeskItem, Message, PlanStep, Run } from '../src/lib/types';
 import type { Tota } from '../src/lib/useTota';
 
+globalThis.localStorage ??= { getItem: () => null, setItem: () => {} } as unknown as Storage;
+
 const source = { kind: 'linear', id: '1', label: 'ENG-1' } as const;
 const item = (i: Partial<DeskItem>) => ({ key: 'k', kind: 'issue', title: 'Item', source, workspace: '/a/shop', priority: 0, at: 1, checks: '', review: '', isDraft: false, dismissed: false, additions: 0, deletions: 0, url: '', who: '', state: '', ...i }) as DeskItem;
 const run = (r: Partial<Run>) => ({ id: 'r', title: 'Task', mode: 'ask', status: 'done', gates: [], workspace: '/a/shop', ...r }) as Run;
@@ -70,6 +72,10 @@ test('a task in the plan is not listed a second time', () => {
   const board = (project?: string) => renderToStaticMarkup(<Board tota={t} work={work} project={project} onOpen={none} onSettings={none} onPr={none} />);
   expect(board().match(/run-title">Only once/g)).toHaveLength(1);
   expect(board()).toContain('The other');
+  // What it needs can be dealt with right here, but in the task that made the plan a click leads to it.
+  const card = (onAgain?: boolean) => renderToStaticMarkup(<DayPlan tota={t} onOpen={none} onPr={none} onAgain={onAgain} />);
+  expect(card(true)).toContain('Show what Only once needs');
+  expect(card()).not.toContain('Show what');
   // A project has no plan of its own, so there nothing may be missing.
   expect(board('/a/shop').match(/run-title">Only once/g)).toHaveLength(1);
 });

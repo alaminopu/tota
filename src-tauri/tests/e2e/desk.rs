@@ -1035,7 +1035,7 @@ async fn the_day_is_seen_planned_and_handed_out() {
     let r = d.t.done(&id).await;
     let refused = |r: &Run| tool(r, "your_day").iter().rev().take(3).map(|m| m.ok == Some(false)).collect::<Vec<_>>();
     assert!(refused(&r) == [true; 3] && d.runs().len() == before, "{r:#?}");
-    e.send(&id, &tools(&[day(json!({ "op": "start", "items": [first, second, first] }))])).unwrap();
+    e.send(&id, &tools(&[day(json!({ "op": "start", "items": [first, format!("[{first}]"), first, first, first, second] }))])).unwrap();
     // One is put away while the question is open. The other still starts.
     d.t.until(&id, "the question", |r| !r.gates.is_empty()).await;
     desk::dismiss(e, &second, true).unwrap();
