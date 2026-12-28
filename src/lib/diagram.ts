@@ -1,3 +1,5 @@
+import type { Mermaid } from 'mermaid';
+
 /** Draws a Mermaid diagram as a picture. A picture runs nothing and loads nothing, whoever wrote its text. */
 const drawn = new Map<string, Promise<string>>();
 
@@ -19,7 +21,12 @@ async function render(text: string, dark: boolean) {
   // Only loaded once there is something to draw.
   const { default: mermaid } = await import('mermaid');
   const css = getComputedStyle(document.documentElement);
-  const { svg, width, height } = await mermaid.render({ text: text.trim(), config: look((name) => css.getPropertyValue(name).trim(), dark) });
+  return drawWith(mermaid, text, look((name) => css.getPropertyValue(name).trim(), dark));
+}
+
+export async function drawWith(mermaid: Mermaid, text: string, config: ReturnType<typeof look>) {
+  // A picture is a document of its own, so they can all have the same id.
+  const { svg, width, height } = await mermaid.render('diagram', text.trim(), { config });
   return asPicture(svg, width, height);
 }
 
@@ -46,7 +53,7 @@ export function look(v: (name: string) => string, dark: boolean) {
 }
 
 /** With its size on it, because a picture without one is stretched to the space it gets. */
-export function asPicture(svg: string, width: number, height: number) {
+function asPicture(svg: string, width: number, height: number) {
   const sized = svg.replace(/^<svg\b[^>]*>/, (tag) => `${tag.slice(0, -1).replace(/\s(width|height)="[^"]*"/g, '')} width="${Math.ceil(width)}" height="${Math.ceil(height)}">`);
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}`;
 }

@@ -24,7 +24,7 @@ p,ul,ol{margin:0 0 12px;max-width:76ch}li{margin:3px 0}
 .lead{font-size:16.5px;line-height:1.5;color:var(--ink-2)}
 small,.dim{color:var(--ink-3)}
 code{font:12.5px/1.5 var(--mono);background:var(--hover);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
-pre{margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--subtle);overflow-x:auto}pre code{padding:0;background:none;overflow-wrap:normal}
+pre{font:12.5px/1.5 var(--mono);margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--subtle);overflow-x:auto}pre code{padding:0;background:none;overflow-wrap:normal}
 table{width:100%;margin:0 0 16px;border-collapse:collapse;font-size:13.5px}th{font-weight:600;text-align:left;color:var(--ink-2)}th,td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 figure{margin:16px 0 20px}figcaption{margin-top:8px;font-size:12.5px;color:var(--ink-3);text-align:center}
 .diagram{margin:14px 0;padding:18px;border:1px solid var(--line);border-radius:12px;text-align:center;overflow-x:auto}figure .diagram{margin:0}

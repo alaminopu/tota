@@ -31,7 +31,7 @@ export function Frame({ html, title }: { html: string; title: string }) {
     seen.current = new ResizeObserver(() => setHeight(Math.ceil(body.getBoundingClientRect().height)));
     seen.current.observe(body);
   };
-  return <iframe className="page-frame" sandbox={LOCKS} srcDoc={html} title={title} style={{ height }} onLoad={loaded} />;
+  return <iframe className="doc-frame" sandbox={LOCKS} srcDoc={html} title={title} style={{ height }} onLoad={loaded} />;
 }
 
 function Page({ run, m, onBroken }: { run: string; m: Message; onBroken?: (why: string[]) => void }) {
@@ -60,10 +60,10 @@ export default function Pages({ run, pages, chosen, onChoose, onFix }: { /** Ask
   const [broken, setBroken] = useState<{ id: string; why: string[] } | null>(null);
   const m = pages.find((p) => p.id === chosen) ?? pages[pages.length - 1];
   return (
-    <div className="page">
-      <div className="page-head">
+    <div className="doc">
+      <div className="doc-head">
         {pages.length > 1 ? (
-          <div className="page-list" role="group" aria-label="Pages">
+          <div className="doc-list" role="group" aria-label="Pages">
             {pages.map((p) => (
               <button key={p.id} aria-pressed={p === m} onClick={() => onChoose(p.id)}>{p.text}</button>
             ))}
@@ -99,7 +99,7 @@ function Large({ run, m, onClose }: { run: string; m: Message; onClose: () => vo
     window.setTimeout(onClose, 110);
   };
   return (
-    <dialog ref={box} className="shot-full page-full" aria-label={m.text} onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <dialog ref={box} className="shot-full doc-full" aria-label={m.text} onClose={onClose} onCancel={(e) => { e.preventDefault(); close(); }} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="shot-head">
         <h2>{m.text}</h2>
         <button className="btn icon" aria-label="Close" onClick={close}>

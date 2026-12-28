@@ -101,7 +101,7 @@ const runs: Run[] = [
     pr: { url: 'https://github.com/you/storefront/pull/212', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
   run({ id: 'rv', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' }, reviewedSha: HEAD, report,
     proposals: [{ id: 'p2', kind: 'pr_review', target: 'PR #209', title: '', state: 'ready', url: '', body: reviewText }] }),
-  ...(new URLSearchParams(location.search).has('page') ? [run({ id: 'ex', title: 'Explain PR #209: Add saved carts', mode: 'ask', updatedAt: now - 9e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' } })] : []),
+  ...(import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('page') ? [run({ id: 'ex', title: 'Explain PR #209: Add saved carts', mode: 'ask', updatedAt: now - 9e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' } })] : []),
 ];
 const transcript: Record<string, Message[]> = {
   go: [
@@ -182,7 +182,9 @@ const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
 if (site) {
-  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv'].includes(r.id));
+  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv', 'ex'].includes(r.id));
+  // The one with a diagram that can't be drawn is for testing.
+  transcript.ex = transcript.ex.filter((m) => m.id !== 'pg2');
   changes.warnings = [];
 }
 

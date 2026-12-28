@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test';
 import mermaid from 'mermaid';
 import { LOCKS } from '../src/components/Page';
-import { asPicture, look } from '../src/lib/diagram';
+import { drawWith, look } from '../src/lib/diagram';
 import { pagesOf, wrap } from '../src/lib/page';
 import type { Message } from '../src/lib/types';
 
 const colors = (name: string) => (name === '--sans' ? 'Arial' : '#123456');
-const draw = (text: string) => mermaid.render(undefined, text, { config: look(colors, false) });
+// The way the app draws them.
+const draw = async (text: string) => decodeURIComponent(await drawWith(mermaid, text, look(colors, false)));
 
 test('a page runs nothing and reaches nothing', () => {
   expect(LOCKS).not.toContain('allow-scripts');
@@ -25,18 +26,17 @@ test('the diagrams an agent is told to use can be drawn', async () => {
     'erDiagram\n  USER ||--o{ CART : saves\n  CART {\n    int id\n    json items\n  }',
     'classDiagram\n  class Cart {\n    +save()\n  }\n  Cart --> Item',
   ]) {
-    const { svg, width, height } = await draw(text);
-    const picture = decodeURIComponent(asPicture(svg, width, height));
-    expect(picture).toMatch(new RegExp(`^data:image/svg\\+xml;charset=utf-8,<svg [^>]*width="${Math.ceil(width)}" height="${Math.ceil(height)}">`));
+    const picture = await draw(text);
+    expect(picture).toMatch(/^data:image\/svg\+xml;charset=utf-8,<svg [^>]* width="[1-9]\d+" height="[1-9]\d+">/);
     // Older browser engines don't know colors made from other colors, and a picture has no page to read them from.
     expect(picture).not.toMatch(/var\(--|color\(from|foreignObject/);
   }
 });
 
 test('a diagram leads nowhere, and a wrong one says what is wrong', async () => {
-  const { svg } = await draw('flowchart LR\n  A --> B\n  click A href "https://evil.example"\n  click B "javascript:alert(1)"');
+  const svg = await draw('flowchart LR\n  A --> B\n  click A href "https://evil.example"\n  click B "javascript:alert(1)"');
   expect(svg).not.toMatch(/evil\.example|javascript:/);
-  expect(draw('flowchart LR\n  A --> [')).rejects.toThrow('line 2');
+  await expect(draw('flowchart LR\n  A --> [')).rejects.toThrow('line 2');
 });
 
 test('a page with the same title replaces the earlier one', () => {
