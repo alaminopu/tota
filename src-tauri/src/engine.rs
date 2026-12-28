@@ -1483,7 +1483,8 @@ impl Engine {
             r.outcome = Some(outcome.into());
             r.settled_tree = Some(tree.into());
             // The agent may still be at it, when it opened the pull request itself.
-            if !r.active() && !(own && r.status == Status::Error) {
+            let broke_off = own && r.status == Status::Error;
+            if !r.active() && !broke_off {
                 r.status = Status::Done;
             }
         });
