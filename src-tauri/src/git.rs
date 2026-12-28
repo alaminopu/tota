@@ -453,6 +453,27 @@ pub async fn follow(repo: &Path, worktree: &Path, commit: &str, branch: &str) {
     }
 }
 
+/// Move the task's copy from the commit it has to `head`, which `branch` of the remote has now. False if the remote
+/// is only behind. An error if either side has something the other would lose.
+pub async fn fetch_onto(repo: &Path, worktree: &Path, branch: &str, own: &str, have: &str, head: &str) -> Result<bool, String> {
+    run_env("git", &["fetch", "--quiet", "origin", &format!("refs/heads/{branch}")], repo, &[], 120).await?;
+    if git(repo, &["merge-base", "--is-ancestor", head, have]).await.is_ok() {
+        return Ok(false);
+    }
+    if git(repo, &["merge-base", "--is-ancestor", have, head]).await.is_err() {
+        return Err("Someone rewrote the pull request's branch, so the task's copy no longer fits it.".into());
+    }
+    verify_worktree(repo, worktree).await?;
+    if snapshot_tree(worktree, None).await? != tree_of(repo, have).await? {
+        return Err("Someone pushed another commit to the pull request, and the task's copy has changes of its own.".into());
+    }
+    let _ = git(worktree, &["read-tree", have]).await;
+    let _ = git(worktree, &["update-index", "-q", "--refresh"]).await;
+    git(worktree, &["read-tree", "-m", "-u", have, head]).await?;
+    follow(repo, worktree, head, own).await;
+    Ok(true)
+}
+
 /// Where a new pull request goes, and what else would be in it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

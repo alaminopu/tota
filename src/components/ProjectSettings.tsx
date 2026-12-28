@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  BookOpen, CircleHelp, Code2, Cpu, FlaskConical, Folder, FolderMinus, GitMerge, Globe, Lightbulb, Package, PenLine, Play, Plus, PowerOff, ScrollText, Search, Sparkles, Terminal, Trash2, Workflow, Zap, type LucideIcon,
+  BookOpen, CircleHelp, Code2, Cpu, FlaskConical, Folder, FolderMinus, GitMerge, HeartHandshake, Globe, Lightbulb, Package, PenLine, Play, Plus, PowerOff, ScrollText, Search, Sparkles, Terminal, Trash2, Workflow, Zap, type LucideIcon,
 } from 'lucide-react';
 import type { Access, HowTo, ProjectConfig, Workspace } from '../lib/types';
 import type { Tota } from '../lib/useTota';
@@ -116,6 +116,9 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             <Toggle on={!!own.runReviews && c.sandbox} disabled={!c.sandbox} label="Run the code when reviewing" onChange={(runReviews) => void set({ runReviews })} />
           </Setting>
         )}
+        <Setting icon={HeartHandshake} tone="sage" title="Look after pull requests" more="For the pull requests Tota opens here from now on. It checks them every two minutes, fixes failing checks, takes up review comments, pushes, replies in your name and resolves what is settled. You can also turn it on or off for one pull request in its task.">
+          <Toggle on={!!own.lookAfter} label="Look after pull requests" onChange={(lookAfter) => void set({ lookAfter })} />
+        </Setting>
         <Setting icon={GitMerge} tone="violet" title="Let Autopilot merge" more="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
           <Toggle on={!!own.autoMerge} label="Let Autopilot merge" onChange={(autoMerge) => void set({ autoMerge })} />
         </Setting>

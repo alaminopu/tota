@@ -225,6 +225,8 @@ export interface Run {
   outcome?: 'applied' | 'discarded' | 'pr';
   /** Autopilot is on, but waits for you. */
   autoHeld?: boolean;
+  /** Tota looks after its pull request: failing checks and review comments. */
+  care?: boolean;
   /** The task it was started from. */
   parent?: string | null;
   /** Tasks that wait for its result. */
@@ -307,6 +309,8 @@ export interface HowTo {
 export interface ProjectConfig {
   setupCommand: string;
   autoMerge?: boolean;
+  /** Look after the pull requests Tota opens here until they are merged. */
+  lookAfter?: boolean;
   /** Unset: as everywhere. */
   levels?: WorkLevels | null;
   /** `provider/model`, or empty for the general one. */

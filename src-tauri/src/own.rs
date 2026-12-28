@@ -82,10 +82,11 @@ const GENERAL: [Key; 13] = [
     key("slack_thread_replies", "List replies in Slack threads you wrote in", "/desk/slackThreads", Kind::Flag(None)),
 ];
 
-const PROJECT: [Key; 5] = [
+const PROJECT: [Key; 6] = [
     key("access", "Code tasks start with", "/access", Kind::Access),
     key("model", "Model", "/model", Kind::Model),
     key("setup_command", "Setup command", "/setupCommand", Kind::Command),
+    key("look_after_pull_requests", "Look after pull requests", "/lookAfter", Kind::Flag(Some(true))),
     key("autopilot_merges", "Let Autopilot merge", "/autoMerge", Kind::Flag(Some(true))),
     key("reviews_run_code", "Run the code when reviewing", "/runReviews", Kind::Flag(Some(true))),
 ];

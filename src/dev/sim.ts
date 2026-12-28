@@ -222,6 +222,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       const gate = r.gates[0];
       if (noAsk && gate?.payload.auto) commands.answer_gate({ id, gate: gate.id, response: { approved: true } });
     },
+    look_after: ({ id, on }) => show(find(id), { care: on, autoHeld: false }),
     open_term: ({ id }) => {
       const t = (terms[id] ??= { key: 1, text: PROMPT, n: 0, line: '' });
       return { key: t.key, text: t.text, n: t.n, ended: false, copy: !!find(id).worktree };

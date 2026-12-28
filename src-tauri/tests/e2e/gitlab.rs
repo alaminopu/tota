@@ -50,10 +50,11 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
         let list = |iid: &str, author: &str, state: &str| json!({ "iid": iid, "title": format!("Change {iid}"), "description": "Adds a line", "draft": false, "updatedAt": "2026-01-02T10:00:00Z", "sourceBranch": "feat",
             "diffHeadSha": f.sha, "author": person(author), "headPipeline": { "status": "SUCCESS" }, "diffStatsSummary": { "additions": 2, "deletions": 1 }, "sourceProjectId": 1, "targetProjectId": 1,
             "detailedMergeStatus": "NOT_APPROVED", "approvedBy": { "nodes": [] }, "reviewers": { "nodes": [{ "username": "me", "mergeRequestInteraction": { "reviewState": state } }] },
-            "discussions": { "nodes": [{ "resolvable": true, "resolved": false, "notes": { "nodes": [{ "id": "n1", "body": "Rename it", "createdAt": "2026-01-02T09:00:00Z", "system": false, "author": { "username": "lena", "bot": false }, "maxAccessLevelOfAuthor": "Maintainer", "position": { "filePath": "a.txt", "newLine": 2, "oldLine": null } }] } }] } });
+            "discussions": { "nodes": [{ "id": "gid://gitlab/Discussion/d1", "resolvable": true, "resolved": false, "notes": { "nodes": [{ "id": "n1", "body": "Rename it", "createdAt": "2026-01-02T09:00:00Z", "system": false, "author": { "username": "lena", "bot": false }, "maxAccessLevelOfAuthor": "Maintainer", "position": { "filePath": "a.txt", "newLine": 2, "oldLine": null } }] } }] } });
         return ok(json!({ "data": { "project": {
             "all": { "nodes": [list("5", "lena", ""), list("8", "me", ""), list("7", "lena", "")] },
             "asked": { "nodes": [list("5", "lena", "UNREVIEWED"), list("6", "lena", "APPROVED")] },
+            "mergeRequest": list("9", "me", ""),
             "own": { "nodes": [list("9", "me", "UNREVIEWED")] },
         } } }));
     }
@@ -77,6 +78,7 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
         ("GET", "merge_requests/5") => ok(mr(5, &f.sha, "Change 5", false, f)),
         ("GET", "merge_requests/5/diffs?per_page=100&page=1") => Some((200, "application/json\r\nx-next-page: 2", json!([{ "old_path": "a.txt", "new_path": "a.txt", "new_file": false, "renamed_file": false, "deleted_file": false, "diff": "@@ -1,2 +1,3 @@\n one\n-two\n+2\n+three\n" }]).to_string())),
         ("GET", "merge_requests/5/diffs?per_page=100&page=2") => Some((200, "application/json\r\nx-next-page: ", json!([{ "old_path": "old.txt", "new_path": "new.txt", "new_file": false, "renamed_file": true, "deleted_file": false, "diff": "" }]).to_string())),
+        ("POST", "merge_requests/9/discussions/d1/notes") | ("PUT", "merge_requests/9/discussions/d1") => ok(json!({})),
         ("GET", "merge_requests/5/discussions?per_page=100&page=1") => ok(json!([{ "notes": [{ "system": false, "author": person("lena"), "body": "Is this right?", "position": { "new_path": "a.txt", "new_line": 2 }, "resolved": false }] }])),
         ("GET", "merge_requests/5/approvals" | "merge_requests/10/approvals") => ok(json!({ "approved_by": if f.approved { json!([{ "user": person("lena") }]) } else { json!([]) } })),
         ("POST", "merge_requests/5/draft_notes") => {
@@ -160,6 +162,14 @@ async fn merge_requests_work_like_pull_requests() {
     assert_eq!((feed.account.as_str(), feed.items.len()), ("me", 3));
     // Everyone else is the team, also in what is only there to look at.
     assert_eq!(d.open.iter().map(|i| (i.source.id.as_str(), i.team)).collect::<std::collections::BTreeSet<_>>(), [("7", true), ("8", false)].into());
+
+    // What reviewers wait for, and answering them.
+    let mine = "https://gitlab.com/acme/web/shop/-/merge_requests/9";
+    let talks = integrations::talks(e, mine, cwd).await.unwrap();
+    assert_eq!(talks.iter().map(|t| (t.id.as_str(), t.last.as_str(), t.place.as_str(), t.text.as_str())).collect::<Vec<_>>(), [("d1", "n1", "a.txt:2", "lena: Rename it")]);
+    assert!(integrations::answer(e, mine, &talks[0], "Renamed", true, cwd).await.unwrap());
+    let calls = std::mem::take(&mut FAKE.lock().unwrap().as_mut().unwrap().calls);
+    assert_eq!(calls, [("POST merge_requests/9/discussions/d1/notes".to_string(), json!({ "body": "Renamed" })), ("PUT merge_requests/9/discussions/d1".to_string(), json!({ "resolved": true }))]);
 
     // Reading it: every page of files, and one file.
     let v = pr::view(e, url, cwd).await.unwrap();

@@ -80,6 +80,6 @@ export const canEdit = (r: Pick<Run, 'mode' | 'allowEdits' | 'worktree'>) => r.a
 /** The audit log's actions, as a person would say them. */
 export const ACTIONS: Record<string, string> = {
   thread: 'Thread', setting: 'Setting', plan: 'Plan', command: 'Command', sensitive_path: 'Sensitive file', project_notes: 'How to run it', step_limit: 'Step limit', question: 'Question', prompt: 'Prompt', apply: 'Applied',
-  push: 'Pushed', open_pr: 'Opened PR', update_pr: 'Updated PR', merge: 'Merged PR', autopilot_fix: 'Fixing failed checks', autopilot_stopped: 'Autopilot waits for you', post_review: 'Posted review', report_back: 'Posted link', slack_reply: 'Slack reply',
+  push: 'Pushed', open_pr: 'Opened PR', update_pr: 'Updated PR', merge: 'Merged PR', autopilot_fix: 'Fixing failed checks', autopilot_stopped: 'Waits for you', look_after: 'Looking after PR', look_after_off: 'Stopped looking after PR', answer_comments: 'Answered reviewers', post_review: 'Posted review', report_back: 'Posted link', slack_reply: 'Slack reply',
   linear_issue: 'Linear issue', linear_comment: 'Linear comment', jira_issue: 'Jira issue', jira_comment: 'Jira comment', github_issue: 'GitHub issue', gitlab_issue: 'GitLab issue', sentry_comment: 'Sentry comment', discard: 'Discarded', pause_all: 'Paused all', resume_all: 'Resumed',
 };
