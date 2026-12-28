@@ -1001,6 +1001,20 @@ async fn the_agent_opens_a_pull_request_when_asked() {
         t.until(&id, "to stop", |r| r.status == Status::Stopped && r.pr.is_none()).await;
         assert!(t.engine.discard(&id).await.unwrap_err().contains("Wait"), "nothing else touches it meanwhile");
         t.until(&id, "the pull request", |r| r.pr.is_some() && r.status == Status::Done).await;
+
+        // When the agent breaks off meanwhile, the pull request does not hide that.
+        std::fs::remove_file(t.repo.join("../begun")).unwrap();
+        let id = t.start("ASK_PR", "code").await;
+        t.gate(&id, "pr", json!({ "approved": true })).await;
+        while !t.repo.join("../begun").exists() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        t.engine.kill_all();
+        t.until(&id, "the pull request", |r| r.pr.is_some()).await;
+        while t.engine.held(&id) {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        assert_eq!(t.engine.get_run(&id).unwrap().status, Status::Error);
         std::fs::remove_file(hook).unwrap();
     }
 
