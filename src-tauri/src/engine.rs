@@ -399,6 +399,7 @@ impl Engine {
             no_ask: req.no_ask && edits,
             allowed: vec![],
             pr_ok: None,
+            auto_held: false,
             auto_rounds: 0,
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
@@ -511,6 +512,7 @@ impl Engine {
             r.tries = None;
             r.plan_first = plan_first && !autopilot;
             r.autopilot = autopilot;
+            r.auto_held = false;
             r.include_uncommitted = include_uncommitted;
         });
         Ok(())
@@ -529,6 +531,7 @@ impl Engine {
                 r.auto_sha = None;
             }
             r.autopilot = autopilot;
+            r.auto_held = false;
             r.no_ask = no_ask;
             r.plan_first &= !autopilot;
         });
@@ -565,7 +568,7 @@ impl Engine {
                 let text = self.hear(id, text, from);
                 if from.is_none() {
                     // The user is here now, so what it prepares waits for them.
-                    self.update(id, |r| (r.auto_send, r.sets_up, r.relays) = (false, false, 0));
+                    self.update(id, |r| (r.auto_send, r.sets_up, r.relays, r.auto_held) = (false, false, 0, false));
                 }
                 let _ = tx.send(Cmd::Steer(text));
                 return Ok(());
@@ -579,6 +582,7 @@ impl Engine {
                 r.auto_rounds = 0;
                 r.auto_sha = None;
                 r.auto_send = false;
+                r.auto_held = false;
                 r.relays = 0;
                 // From here on it is a task like any other, whose changes are kept.
                 r.sets_up = false;
@@ -713,7 +717,7 @@ impl Engine {
             }
             break finished && !more;
         };
-        let publishes = self.get_run(&id).is_ok_and(|r| r.autopilot && r.status == Status::Review);
+        let publishes = self.get_run(&id).is_ok_and(|r| r.on_autopilot() && r.status == Status::Review);
         // Until its threads are done, neither is this.
         let waits = threads::waits(&self, &id);
         if !waits {
@@ -1354,6 +1358,9 @@ impl Engine {
             if gate.kind == "plan" && response["approved"] == true {
                 r.plan_first = false;
             }
+            if gate.kind == "steps" && response["approved"] == true {
+                r.auto_held = false;
+            }
             if gate.kind == "pr" && response["approved"] == true {
                 let mut p = gate.payload.clone();
                 if let Some(title) = response["title"].as_str().filter(|t| !t.trim().is_empty()) {
@@ -1445,7 +1452,7 @@ impl Engine {
             // It goes on when its threads are done.
             (Ok(Status::Review | Status::Done), None) if threads::waits(self, id) => {}
             // Autopilot carries on from here and says how it went.
-            (Ok(Status::Review | Status::Done), None) if r.autopilot && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
+            (Ok(Status::Review | Status::Done), None) if r.on_autopilot() && r.edits() && changes.as_ref().is_some_and(|c| !c.files.is_empty()) => {}
             (Ok(Status::Review), _) => self.notify(id, "Ready for your review"),
             // Nobody has to do anything about that.
             (Ok(Status::Done), None) if r.sets_up => {}
@@ -1554,7 +1561,7 @@ impl Engine {
         if !r.edits() || r.sets_up || r.tries.is_some() {
             return Err("This task can't open pull requests.".into());
         }
-        if r.autopilot {
+        if r.on_autopilot() {
             return Err("Tota opens or updates the pull request by itself when you finish. Just finish.".into());
         }
         if r.plan_first {
@@ -1742,19 +1749,18 @@ impl Engine {
         }
         for to in &r.report_to {
             let why = format!("The thread \"{}\" was deleted, so its result won't come.", r.title);
-            if self.get_run(to).is_ok_and(|p| p.autopilot) { self.hand_back(to, &why) } else { self.say(to, "info", why) }
+            if self.get_run(to).is_ok_and(|p| p.on_autopilot()) { self.hand_back(to, &why) } else { self.say(to, "info", why) }
         }
         Ok(())
     }
 
     // ---- autopilot --------------------------------------------------------------
 
-    /// Autopilot stops here and the user takes over.
+    /// Autopilot stops here until the user says something. Their choice of access is theirs, so it stays.
     fn hand_back(&self, id: &str, why: &str) {
         self.audit("autopilot_stopped", why, Some(id));
-        // The user is here now, so everything is asked again.
-        self.update(id, |r| (r.autopilot, r.no_ask) = (false, false));
-        self.say(id, "info", format!("Autopilot is off for this task. {why}"));
+        self.update(id, |r| r.auto_held = true);
+        self.say(id, "info", format!("Autopilot waits for you. {why}"));
         self.notify(id, "Needs you");
     }
 
@@ -1765,7 +1771,7 @@ impl Engine {
     /// A task has finished: on Autopilot, publish what it made.
     async fn land(&self, id: &str) {
         let Ok(r) = self.get_run(id) else { return };
-        if !r.autopilot || self.paused() {
+        if !r.on_autopilot() || self.paused() {
             return;
         }
         if r.status == Status::Done && r.auto_rounds > 0 && r.auto_sha.is_some() && r.auto_sha == r.published_sha {
@@ -1840,7 +1846,7 @@ impl Engine {
                 let mut live = self.live.lock().unwrap();
                 let Ok(now) = self.get_run(id) else { return };
                 // Reading the logs takes a while. Paused, switched off or picked up by the user meanwhile: leave it be.
-                if self.paused() || !now.autopilot || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
+                if self.paused() || !now.on_autopilot() || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
                     return;
                 }
                 let log = match checks {
@@ -1905,7 +1911,9 @@ impl Engine {
         let waits = if act { "" } else { " What it changes waits for you." };
         self.say(id, "info", format!("Looking at the review comments on the pull request.{waits}"));
         self.update(id, |r| {
-            r.autopilot = act;
+            // On Prepare it only waits. The access the user chose is for them to change.
+            r.autopilot |= act;
+            r.auto_held = !act;
             r.plan_first &= !act;
             (r.auto_rounds, r.auto_sha, r.auto_send, r.heard_others) = (0, None, false, true);
             r.unsent.push(text);
@@ -1918,7 +1926,7 @@ impl Engine {
     pub async fn refresh_prs(self: &Arc<Self>) {
         let open: Vec<Run> = self.list_runs().into_iter().filter(|r| r.pr.as_ref().is_some_and(|p| p.state == "OPEN")).collect();
         for r in open {
-            let old = r.pr.unwrap_or_default();
+            let old = r.pr.clone().unwrap_or_default();
             if let Ok(pr) = integrations::pr_status(self, &old.url, Path::new(&r.workspace)).await {
                 let merged = pr.state == "MERGED";
                 let failed = pr.checks == "fail" && old.checks != "fail";
@@ -1926,7 +1934,7 @@ impl Engine {
                 self.update(&r.id, |r| r.pr = Some(pr));
                 if merged {
                     self.notify(&r.id, "Pull request merged");
-                } else if r.autopilot {
+                } else if r.on_autopilot() {
                     if passed {
                         self.notify(&r.id, "Pull request checks passed");
                     }
@@ -2164,7 +2172,7 @@ impl Worker<'_> {
         let auto = self.engine.update(self.id, |r| {
             r.gates.push(gate);
             r.status = Status::Waiting;
-            r.autopilot
+            r.on_autopilot()
         });
         if limit && auto == Some(true) {
             self.engine.hand_back(self.id, "It reached the step limit. You can let it keep going, or stop it here.");
@@ -2186,7 +2194,7 @@ fn settled(r: &Run, gate: &Gate) -> Option<Value> {
     if p["native"] == true {
         return None;
     }
-    let alone = r.autopilot || r.sets_up;
+    let alone = r.on_autopilot() || r.sets_up;
     let yes = || Some(json!({ "approved": true }));
     // Allowed before, for the whole task. A command can be of several kinds, and all of them have to be.
     let before = p["kinds"].as_array().is_some_and(|k| !k.is_empty() && k.iter().all(|k| k.as_str().is_some_and(|k| r.allowed.iter().any(|a| a == k))));
@@ -2439,7 +2447,7 @@ After making changes, call submit_evidence once, then give a short summary.\n";
         if let Some(base) = r.base_sha.as_ref().filter(|b| r.head_sha.as_ref() != Some(*b)) {
             p += &format!("The user's uncommitted changes are included here as commit {base}. To see them, use git_read with op show and that ref.\n");
         }
-        if r.autopilot {
+        if r.on_autopilot() {
             p += "The user is not watching. Don't ask questions: decide, and list what you assumed in submit_evidence. Verify thoroughly, because a pull request is opened from your result.\n";
         }
         if r.plan_first {

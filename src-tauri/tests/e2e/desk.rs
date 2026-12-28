@@ -725,7 +725,7 @@ async fn own_pull_requests_are_fixed_on_their_branch() {
         d.t.done(&id).await;
         d.t.engine.set_access(&id, true, false).await.unwrap();
         d.t.engine.send(&id, "MORE").unwrap();
-        d.t.until(&id, "hand back", |r| !r.autopilot).await.messages.last().unwrap().text.clone()
+        d.t.until(&id, "hand back", |r| r.auto_held).await.messages.last().unwrap().text.clone()
     };
     let hook = "../github.git/hooks/pre-receive";
     sh(&d.t.repo, &format!("printf '#!/bin/sh\necho signed commits only >&2; exit 1\n' > {hook}; chmod +x {hook}"));
@@ -865,7 +865,7 @@ async fn review_comments_are_taken_up() {
     d.t.engine.refresh_prs().await;
     d.refresh().await;
     let r = d.t.until(&id, "a change that waits", |r| r.status == Status::Review).await;
-    assert!(!r.autopilot && tip() == third, "nothing is pushed on Prepare");
+    assert!(r.auto_held && tip() == third, "nothing is pushed on Prepare");
     let c = d.t.engine.changes(&id, true).await.unwrap();
     d.t.engine.publish(PublishRequest { run_id: id.clone(), tree: c.tree, title: "Again".into(), ..Default::default() }).await.unwrap();
     free().await;

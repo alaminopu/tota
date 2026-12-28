@@ -608,6 +608,10 @@ pub struct Run {
     /// Finds out how the project runs. Works alone in a copy that nothing is kept of. See `howto`.
     #[serde(default)]
     pub sets_up: bool,
+    /// Autopilot met something only the user can settle, and waits for them. What they chose stays chosen:
+    /// it goes on with their next message.
+    #[serde(default)]
+    pub auto_held: bool,
     /// The task it was started from. That one may be gone by now.
     #[serde(default)]
     pub parent: Option<String>,
@@ -640,6 +644,11 @@ pub struct Run {
 }
 
 impl Run {
+    /// Whether Autopilot is on and not waiting for the user.
+    pub fn on_autopilot(&self) -> bool {
+        self.autopilot && !self.auto_held
+    }
+
     /// Works in its own copy of the project and may change it.
     pub fn edits(&self) -> bool {
         self.allow_edits.unwrap_or(self.mode == "code" || self.worktree.is_some())

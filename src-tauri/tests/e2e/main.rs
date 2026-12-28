@@ -748,7 +748,7 @@ async fn autopilot_carries_a_task_to_merge() {
     }
     assert!(t.engine.get_run(&id).unwrap().autopilot);
     github(&sha, "OPEN", "FAILURE");
-    let r = poll(&id, &|r| !r.autopilot).await;
+    let r = poll(&id, &|r| r.auto_held).await;
     assert!(r.messages.last().unwrap().text.contains("after 3 attempts"), "{r:#?}");
 
     // Turned on again, it starts over on the same commit. At the spending limit it says so instead of waiting in silence.
@@ -759,7 +759,7 @@ async fn autopilot_carries_a_task_to_merge() {
     };
     t.engine.set_access(&id, true, false).await.unwrap();
     cap(0.01);
-    let r = poll(&id, &|r| !r.autopilot).await;
+    let r = poll(&id, &|r| r.auto_held).await;
     assert!(r.messages.last().unwrap().text.contains("spending limit"), "{r:#?}");
     cap(0.0);
     t.engine.set_access(&id, true, false).await.unwrap();
@@ -773,12 +773,12 @@ async fn autopilot_carries_a_task_to_merge() {
     assert!(t.engine.get_run(&id).unwrap().autopilot);
     t.engine.set_paused(false);
     github("0123456789012345678901234567890123456789", "OPEN", "FAILURE");
-    let r = poll(&id, &|r| !r.autopilot).await;
+    let r = poll(&id, &|r| r.auto_held).await;
     assert!(r.messages.last().unwrap().text.contains("Someone pushed another commit"), "{r:#?}");
 
     // Sensitive files never go out without the user.
     let id = t.start_with("AUTO_SENSITIVE", "code", auto).await;
-    let r = t.until(&id, "hand back", |r| !r.autopilot).await;
+    let r = t.until(&id, "hand back", |r| r.auto_held).await;
     assert_eq!(r.status, Status::Review);
     assert!(r.pr.is_none());
 
@@ -795,7 +795,7 @@ async fn autopilot_carries_a_task_to_merge() {
     c.max_steps_per_run = 5;
     t.engine.save_config(c).unwrap();
     let id = t.start_with("LOOP", "code", auto).await;
-    let r = t.until(&id, "step limit", |r| r.gates.iter().any(|g| g.kind == "steps") && !r.autopilot).await;
+    let r = t.until(&id, "step limit", |r| r.gates.iter().any(|g| g.kind == "steps") && r.auto_held).await;
     assert_eq!(r.status, Status::Waiting);
     t.engine.stop(&id);
     t.done(&id).await;
@@ -803,7 +803,8 @@ async fn autopilot_carries_a_task_to_merge() {
     // Once you let it go on you are there, so it asks you again, also when it was told not to.
     let id = t.start_with("LOOP_ASK", "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
     t.gate(&id, "steps", json!({ "approved": true })).await;
-    assert!(!t.engine.get_run(&id).unwrap().no_ask);
+    let r = t.engine.get_run(&id).unwrap();
+    assert!(r.autopilot && r.no_ask, "what the user chose stays");
     t.gate(&id, "question", json!({ "answer": "Yes" })).await;
     t.done(&id).await;
 }
@@ -1006,6 +1007,37 @@ async fn the_agent_opens_a_pull_request_when_asked() {
     // Nothing to send, nothing to ask.
     let r = t.done(&t.start("ONLY_PR", "code").await).await;
     assert!(tool(&r, "open_pull_request")[0].output.as_ref().unwrap().contains("no changes"), "{r:#?}");
+}
+
+/// Whatever happens to a task, only the user changes what it may do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_keeps_the_access_the_user_chose() {
+    let Some(t) = setup("keep-access") else { return };
+    // Without a remote, Autopilot can't open its pull request and has to wait for the user.
+    for (autopilot, no_ask) in [(false, false), (false, true), (true, true)] {
+        let id = t.start_with("ONLY_PR", "code", |r| (r.autopilot, r.no_ask) = (autopilot, no_ask)).await;
+        let same = |when: &str| {
+            let r = t.engine.get_run(&id).unwrap();
+            assert_eq!((r.autopilot, r.no_ask), (autopilot, no_ask), "{when}: {r:#?}");
+        };
+        t.done(&id).await;
+        same("finished");
+        t.engine.send(&id, "MORE please").unwrap();
+        t.done(&id).await;
+        if autopilot {
+            let r = t.until(&id, "to wait for the user", |r| r.auto_held).await;
+            assert!(r.messages.last().unwrap().text.starts_with("Autopilot waits for you. "), "{r:#?}");
+        }
+        same("could not go on");
+        t.engine.send(&id, "PLAIN").unwrap();
+        assert!(!t.engine.get_run(&id).unwrap().auto_held, "a word from the user and it goes on");
+        t.engine.stop(&id);
+        t.done(&id).await;
+        same("stopped");
+        let again = Engine::new(t.engine.paths.home.clone(), Arc::new(|_, _| {}));
+        let r = again.get_run(&id).unwrap();
+        assert_eq!((r.autopilot, r.no_ask), (autopilot, no_ask), "after a restart");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -70,7 +70,7 @@ A task can also prepare something to send: a reply in the Slack thread it came f
 
 On Autopilot a task runs without plan approvals or questions, and Tota opens the pull request from the result. While the app is open, Tota then watches the checks. If they fail, the agent gets the logs, fixes the cause and pushes again, up to three times after each message from you.
 
-It stops and hands the task back when:
+It stops and waits for you when the list below applies. The task keeps the access you chose, so Autopilot goes on with your next message:
 
 - the change touches a sensitive file, may contain a credential, or is very large
 - the pull request would include your own uncommitted changes, or commits you have not pushed

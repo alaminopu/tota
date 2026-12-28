@@ -319,7 +319,7 @@ fn is_due(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
 /// Only a task on Autopilot follows the checks of what it published. One that tried and gave up leaves that commit to the user.
 fn fails(f: &Found, runs: &[Run], before: Option<&Started>) -> bool {
     let new = before.is_none_or(|b| b.head != f.head);
-    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| (r.autopilot && opened(r, f)) || ((r.autopilot || r.auto_rounds > 0) && published(r, f)))
+    f.item.kind == "pr" && f.item.checks == "fail" && new && !runs.iter().any(|r| (r.on_autopilot() && opened(r, f)) || ((r.on_autopilot() || r.auto_rounds > 0) && published(r, f)))
 }
 
 /// Reviewers said something on the user's own pull request since a task last looked.

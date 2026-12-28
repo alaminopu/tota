@@ -189,6 +189,8 @@ export interface Run {
   settledTree?: string;
   appliedTree?: string;
   outcome?: 'applied' | 'discarded' | 'pr';
+  /** Autopilot is on, but waits for you. */
+  autoHeld?: boolean;
   /** The task it was started from. */
   parent?: string | null;
   /** Tasks that wait for its result. */
