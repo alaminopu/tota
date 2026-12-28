@@ -13,6 +13,8 @@ const DAYS: u64 = 14;
 /// Slack allows some fifty requests a minute, and nobody writes in all of their old conversations at once.
 const DMS_AT_ONCE: usize = 15;
 const THREADS_AT_ONCE: usize = 12;
+/// Those the user is in take one small request each, and wait for them.
+const KNOWN_AT_ONCE: usize = 30;
 /// Today and the inbox ask at about the same time, and need not look twice. Tests set it.
 pub static FRESH_MS: AtomicU64 = AtomicU64::new(10_000);
 const LIST_MS: u64 = 5 * 60_000;
@@ -28,6 +30,8 @@ pub(crate) struct Seen {
     threads: HashMap<(String, String), Thread>,
     /// Threads Slack could not give this time.
     failed: HashSet<(String, String)>,
+    /// Whose turn it is of the threads that are not shown anymore.
+    turn: usize,
     note: String,
 }
 
@@ -329,11 +333,25 @@ async fn look_at_threads(ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, r
         }
     }
     due.sort_by_key(|d| std::cmp::Reverse(slack_time(&d.2)));
+    // What goes on in a thread the user is in never waits behind ones that Tota does not know yet.
+    let (mut known, mut unknown): (Vec<_>, Vec<_>) = due.into_iter().partition(|d| seen.threads.get(&(d.0.id.clone(), d.1.clone())).is_some_and(|t| t.mine));
+    known.truncate(KNOWN_AT_ONCE);
+    // Below a direct message, someone waits for nobody but the user.
+    unknown.sort_by_key(|d| d.0.why.is_empty());
+    unknown.truncate(THREADS_AT_ONCE);
+    let mut due = known;
+    due.extend(unknown);
     // A busy channel moves on, but the conversations the user is in go on further up.
     let shown = |c: &str, ts: &str| roots.iter().any(|(x, m)| x.id == c && m["ts"] == ts);
-    let further_up = seen.threads.iter().filter(|((c, ts), t)| t.mine && here(&t.channel) && !shown(c, ts)).map(|((_, ts), t)| (t.channel.clone(), ts.clone(), t.latest.clone()));
-    due.truncate(THREADS_AT_ONCE);
-    due.extend(further_up.take(THREADS_AT_ONCE));
+    let mut further_up: Vec<_> = seen.threads.iter().filter(|((c, ts), t)| t.mine && here(&t.channel) && !shown(c, ts)).map(|((_, ts), t)| (t.channel.clone(), ts.clone(), t.latest.clone())).collect();
+    // There can be more than one look can read, so the next one goes on where this one ended.
+    further_up.sort_by(|a, b| (&a.0.id, &a.1).cmp(&(&b.0.id, &b.1)));
+    if further_up.len() > THREADS_AT_ONCE {
+        let from = seen.turn % further_up.len();
+        further_up.rotate_left(from);
+        seen.turn = from + THREADS_AT_ONCE;
+    }
+    due.extend(further_up.into_iter().take(THREADS_AT_ONCE));
     for (c, ts, latest) in due {
         let key = (c.id.clone(), ts.clone());
         // One that could not be read before has nothing to go on from. One whose newest reply is gone is read anew.
