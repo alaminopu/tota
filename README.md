@@ -30,7 +30,7 @@ Tota is a desktop app for macOS, Linux and Windows. It gathers the reviews, issu
    npm install -g @earendil-works/pi-coding-agent   # 1.12 or later
    ```
 
-You can also [build it yourself](docs/development.md).
+You can also [install it from source](docs/development.md#install-from-source).
 
 Then open **Settings, Agent** and choose what does the work: the Claude Code you already have installed and signed in, a ChatGPT or GitHub Copilot plan, or an API key for Claude or another provider.
 
