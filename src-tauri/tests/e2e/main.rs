@@ -999,14 +999,23 @@ async fn the_agent_opens_a_pull_request_when_asked() {
     assert!(tool(&r, "open_pull_request")[0].output.as_ref().unwrap().contains("/pull/7"));
     assert_eq!(pushed(&r.branch.unwrap()), "Add what was asked");
 
-    // Stopped right after the yes, it is opened all the same, and the task knows about it.
-    let id = t.start("ASK_PR", "code").await;
-    t.gate(&id, "pr", json!({ "approved": true })).await;
-    t.until(&id, "the push to begin", |r| r.gates.is_empty() && r.status == Status::Running).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    t.engine.stop(&id);
-    let r = t.done(&id).await;
-    assert!(r.pr.is_some() || sh(&t.repo, "git --git-dir ../remote.git branch --format='%(refname:short)'").lines().all(|b| Some(b) != r.branch.as_deref()), "{r:#?}");
+    // Stopped while it is pushed: that shows at once, and it is opened all the same.
+    #[cfg(unix)]
+    {
+        let hook = t.repo.join("../remote.git/hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\ntouch ../begun\nsleep 6\n").unwrap();
+        sh(&t.repo, "chmod +x ../remote.git/hooks/pre-receive");
+        let id = t.start("ASK_PR", "code").await;
+        t.gate(&id, "pr", json!({ "approved": true })).await;
+        while !t.repo.join("../begun").exists() {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        t.engine.stop(&id);
+        t.until(&id, "to stop", |r| r.status == Status::Stopped && r.pr.is_none()).await;
+        assert!(t.engine.discard(&id).await.unwrap_err().contains("Wait"), "nothing else touches it meanwhile");
+        t.until(&id, "the pull request", |r| r.pr.is_some() && r.status == Status::Done).await;
+        std::fs::remove_file(hook).unwrap();
+    }
 
     // Declined, nothing goes out, and the change is still there to look at.
     let id = t.start("ASK_PR", "code").await;
