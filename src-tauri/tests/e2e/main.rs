@@ -66,7 +66,7 @@ fn env() -> Option<&'static Env> {
         let port = rx.recv().unwrap();
         let models = json!({ "providers": { "mock": {
             "baseUrl": format!("http://127.0.0.1:{port}/v1"), "api": "openai-completions", "apiKey": "x",
-            "models": [{ "id": "m", "input": ["text", "image"], "cost": { "input": 1000, "output": 1000, "cacheRead": 0, "cacheWrite": 0 } }, { "id": "blind" }]
+            "models": [{ "id": "m", "cost": { "input": 1000, "output": 1000, "cacheRead": 0, "cacheWrite": 0 } }, { "id": "eyes", "input": ["text", "image"] }]
         }}});
         std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
         std::fs::write(root.join("pi/auth.json"), r#"{"other":{"type":"api_key","key":"TOPSECRET"}}"#).unwrap();
@@ -1704,7 +1704,7 @@ async fn pictures_go_with_the_message_to_either_agent() {
         let mut c = t.engine.config();
         c.agent = agent.into();
         t.engine.save_config(c).unwrap();
-        let id = t.start_with("SEE this", "ask", |r| r.pictures = two.clone()).await;
+        let id = t.start_with("SEE this", "ask", |r| (r.pictures, r.model) = (two.clone(), agent.is_empty().then(|| "mock/eyes".into()))).await;
         let r = t.done(&id).await;
         assert_eq!(said(&r), "sees 2 of 2", "{agent}: {r:#?}");
         // Kept beside the task, not in it, and only given out by the name it was sent under.
@@ -1727,7 +1727,7 @@ async fn pictures_go_with_the_message_to_either_agent() {
     }
 
     // One sent while the task works reaches it too.
-    let id = t.start("LOOP_ASK", "ask").await;
+    let id = t.start_with("LOOP_ASK", "ask", |r| r.model = Some("mock/eyes".into())).await;
     t.until(&id, "the question", |r| !r.gates.is_empty()).await;
     t.engine.send_with(&id, "SEE it now", &two).unwrap();
     let g = t.engine.get_run(&id).unwrap().gates[0].id.clone();
@@ -1749,8 +1749,8 @@ async fn pictures_go_with_the_message_to_either_agent() {
     assert_eq!((t.engine.get_run(&id).unwrap().messages.len(), files()), (before, kept));
 
     // A model that can't see still gets the words, and Tota knows which ones those are.
-    assert_eq!(tota_lib::pi_config::get_pi_config().await.blind, ["mock/blind"]);
-    let id = t.start_with("SEE this", "ask", |r| (r.pictures, r.model) = (two.clone(), Some("mock/blind".into()))).await;
+    assert_eq!(tota_lib::pi_config::get_pi_config().await.blind, ["mock/m"]);
+    let id = t.start_with("SEE this", "ask", |r| (r.pictures, r.model) = (two.clone(), Some("mock/m".into()))).await;
     let r = t.done(&id).await;
     assert!(r.status == Status::Done && said(&r) == "sees 0 of 0", "{r:#?}");
 }
