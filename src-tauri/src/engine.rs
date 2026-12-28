@@ -626,7 +626,7 @@ impl Engine {
     }
 
     /// `from` is the thread that says it. Without one it is the user.
-    pub(crate) fn tell(self: &Arc<Self>, id: &str, text: &str, from: Option<&Run>) -> Result<(), String> {
+    pub fn tell(self: &Arc<Self>, id: &str, text: &str, from: Option<&Run>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -671,12 +671,14 @@ impl Engine {
 
     /// Put a message in the conversation. Gives what the agent is told.
     fn hear(&self, id: &str, text: &str, from: Option<&Run>) -> String {
+        // What a thread says is as good as what it read. The user's own tasks among themselves stay the user's.
+        let others = from.is_some_and(|f| !own::may(self, f));
         let said = self.update(id, |r| {
             r.push("user", text);
             let m = r.messages.last_mut().expect("just added");
             m.from = from.map(threads::thread_ref);
             let m = m.clone();
-            r.heard_others |= from.is_some();
+            r.heard_others |= others;
             m
         });
         let Some(m) = said else { return text.into() };
