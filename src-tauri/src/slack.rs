@@ -5,15 +5,16 @@ use crate::engine::Engine;
 use crate::integrations::{Channel, Endpoint, SlackMessage, mentions, readable, slack, slack_as, slack_raw, slack_time, text, user_name};
 use crate::util::now_ms;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Older messages are history, not work.
 const DAYS: u64 = 14;
 /// Slack allows some fifty requests a minute, and nobody writes in all of their old conversations at once.
 const DMS_AT_ONCE: usize = 15;
 const THREADS_AT_ONCE: usize = 12;
-/// Today and the inbox ask at about the same time.
-const FRESH_MS: u64 = 45_000;
+/// Today and the inbox ask at about the same time, and need not look twice. Tests set it.
+pub static FRESH_MS: AtomicU64 = AtomicU64::new(10_000);
 const LIST_MS: u64 = 5 * 60_000;
 
 #[derive(Default)]
@@ -42,6 +43,7 @@ struct Thread {
     latest: String,
     /// The user wrote in it, or follows it.
     mine: bool,
+    wrote: bool,
     item: Option<SlackMessage>,
 }
 
@@ -64,12 +66,21 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
         *seen = Seen { of, ..Default::default() };
     }
 
+    // What was answered from here is looked at again right away.
+    for id in std::mem::take(&mut *e.slack_answered.lock().unwrap()) {
+        if let Some(d) = seen.direct.get_mut(&id) {
+            d.checked_at = 0;
+        }
+    }
+
     let mut all = vec![];
+    let mut chosen = HashSet::new();
     let mut roots: Vec<(Channel, Value)> = vec![];
     for (c, messages) in slack_raw(e, &cfg.channels(), "100").await? {
+        chosen.insert(c.id.clone());
         for m in &messages {
             let raw = m["text"].as_str().unwrap_or("");
-            if human(m) && m["user"] != me.as_str() && mentions(raw, &me) && recent(m["ts"].as_str().unwrap_or("")) {
+            if human(m) && m["user"] != me.as_str() && mentions(raw, &me) && !has(m, &me) && recent(m["ts"].as_str().unwrap_or("")) {
                 all.push(SlackMessage { why: "mention".into(), ..said(e, &ep, &c, &[m]).await });
             }
         }
@@ -90,9 +101,20 @@ pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String>
         }
     }
     if cfg.desk.slack_threads {
-        look_at_threads(e, &ep, &mut seen, &me, since, roots).await;
-        let here = |t: &Thread| direct || t.channel.why.is_empty();
-        all.extend(seen.threads.values().filter(|t| t.mine && here(t)).filter_map(|t| t.item.clone()).filter(|m| recent(&m.latest)));
+        // Not from a channel the user has since taken off the list.
+        let here = |c: &Channel| if c.why.is_empty() { chosen.contains(&c.id) } else { direct };
+        look_at_threads(e, &ep, &mut seen, &me, since, roots, here).await;
+        for (key, t) in seen.threads.iter().filter(|(_, t)| t.mine && here(&t.channel)) {
+            // The message that began it, or one sent to the channel too, is listed already. Once the user
+            // wrote in the thread, what matters is what came after.
+            let same = |m: &SlackMessage| (&m.channel_id, &m.thread) == (&key.0, &key.1);
+            if t.wrote {
+                all.retain(|m| !same(m));
+            }
+            if let Some(m) = t.item.clone().filter(|m| recent(&m.latest) && !all.iter().any(same)) {
+                all.push(m);
+            }
+        }
     }
     all.sort_by(|a, b| slack_time(&b.latest).cmp(&slack_time(&a.latest)).then_with(|| b.ts.cmp(&a.ts)));
     Ok((all, seen.note.clone()))
@@ -146,18 +168,33 @@ async fn look_at_dms(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, since
     }
     // Those in use each time, and some of the others, so that all of them get their turn.
     let state = |c: &Channel| seen.direct.get(&c.id).map_or((0, 0), |d| (d.checked_at, d.latest));
-    let fresh = if crate::integrations::emulated().is_some() { 0 } else { FRESH_MS };
+    let fresh = FRESH_MS.load(Ordering::Relaxed);
     let mut due: Vec<&Channel> = seen.dms.iter().filter(|c| now.saturating_sub(state(c).0) >= fresh).collect();
     due.sort_by_key(|c| state(c).0);
     let (active, quiet): (Vec<&Channel>, Vec<&Channel>) = due.into_iter().partition(|c| state(c).1 >= since);
     let turn: Vec<Channel> = active.into_iter().take(DMS_AT_ONCE).chain(quiet.into_iter().take(DMS_AT_ONCE)).cloned().collect();
+    let mut note = Ok(());
+    let mut refused = 0;
     for c in turn {
         let oldest = format!("{}", since / 1000);
         let v = match ep.slack_get("conversations.history", &[("channel", &c.id), ("limit", "50"), ("oldest", &oldest)]).await {
             Ok(v) => v,
-            Err(why) if why.contains("permission") => return Err(why),
-            // Too many at once, or offline: the rest has its turn next time.
-            Err(_) => break,
+            Err(why) => {
+                // Too many at once, or offline: the rest has its turn next time.
+                if !about_one(&why) {
+                    break;
+                }
+                // One that can't be read must not keep the others from their turn.
+                seen.direct.entry(c.id.clone()).or_default().checked_at = now_ms();
+                if why.contains("permission") {
+                    refused += 1;
+                    note = Err(why);
+                }
+                if refused == 3 {
+                    break;
+                }
+                continue;
+            }
         };
         let mut messages: Vec<Value> = v["messages"].as_array().cloned().unwrap_or_default();
         messages.reverse();
@@ -167,7 +204,12 @@ async fn look_at_dms(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, since
         messages.retain(|m| m["reply_count"].as_u64() > Some(0));
         seen.direct.insert(c.id.clone(), Direct { checked_at: now_ms(), latest, item, roots: messages });
     }
-    Ok(())
+    note
+}
+
+/// Whether Slack refused this one conversation, and not everything.
+fn about_one(why: &str) -> bool {
+    ["permission", "won't show that channel", "Slack: "].iter().any(|w| why.contains(w))
 }
 
 /// The user's direct messages, with one person or a few.
@@ -197,7 +239,7 @@ async fn conversations(ep: &Endpoint, me: &str) -> Result<Vec<Channel>, String> 
     Ok(out)
 }
 
-async fn look_at_threads(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, roots: Vec<(Channel, Value)>) {
+async fn look_at_threads(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, since: u64, roots: Vec<(Channel, Value)>, here: impl Fn(&Channel) -> bool) {
     seen.threads.retain(|_, t| slack_time(&t.latest) >= since);
     let mut due: Vec<(Channel, String, String)> = vec![];
     for (c, m) in &roots {
@@ -212,15 +254,24 @@ async fn look_at_threads(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, s
     due.sort_by_key(|d| std::cmp::Reverse(slack_time(&d.2)));
     // A busy channel moves on, but the conversations the user is in go on further up.
     let shown = |c: &str, ts: &str| roots.iter().any(|(x, m)| x.id == c && m["ts"] == ts);
-    let further_up = seen.threads.iter().filter(|((c, ts), t)| t.mine && !shown(c, ts)).map(|((_, ts), t)| (t.channel.clone(), ts.clone(), t.latest.clone()));
+    let further_up = seen.threads.iter().filter(|((c, ts), t)| t.mine && here(&t.channel) && !shown(c, ts)).map(|((_, ts), t)| (t.channel.clone(), ts.clone(), t.latest.clone()));
     due.truncate(THREADS_AT_ONCE);
     due.extend(further_up.take(THREADS_AT_ONCE));
     for (c, ts, latest) in due {
         let oldest = format!("{}", since / 1000);
-        let Ok(v) = ep.slack_get("conversations.replies", &[("channel", &c.id), ("ts", &ts), ("limit", "200"), ("oldest", &oldest)]).await else { break };
+        let v = match ep.slack_get("conversations.replies", &[("channel", &c.id), ("ts", &ts), ("limit", "200"), ("oldest", &oldest)]).await {
+            Ok(v) => v,
+            // Asked again when something is said in it.
+            Err(why) if about_one(&why) => {
+                seen.threads.entry((c.id.clone(), ts)).or_insert(Thread { channel: c, latest: String::new(), mine: false, wrote: false, item: None }).latest = latest;
+                continue;
+            }
+            Err(_) => break,
+        };
         let messages: Vec<Value> = v["messages"].as_array().cloned().unwrap_or_default();
         let root = messages.iter().find(|m| m["ts"] == ts.as_str());
-        let mine = messages.iter().any(|m| m["user"] == me) || root.is_some_and(|r| r["subscribed"] == true || has(r, me));
+        let wrote = messages.iter().any(|m| m["user"] == me) || root.is_some_and(|r| has(r, me));
+        let mine = wrote || root.is_some_and(|r| r["subscribed"] == true);
         // The first message is no answer to anyone. Named in it, the user sees it as a mention.
         let replies: Vec<Value> = messages.iter().filter(|m| m["ts"] != ts.as_str()).cloned().collect();
         let open = unanswered(&replies, me);
@@ -231,7 +282,7 @@ async fn look_at_threads(e: &Engine, ep: &Endpoint, seen: &mut Seen, me: &str, s
             let named = c.why.is_empty() && open.iter().any(|m| mentions(m["text"].as_str().unwrap_or(""), me));
             Some(SlackMessage { why: if named { "mention" } else { "thread" }.into(), thread: ts.clone(), ..said(e, ep, &c, &open).await })
         };
-        seen.threads.insert((c.id.clone(), ts), Thread { channel: c, latest, mine, item });
+        seen.threads.insert((c.id.clone(), ts), Thread { channel: c, latest, mine, wrote, item });
     }
 }
 
