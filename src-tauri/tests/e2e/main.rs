@@ -970,7 +970,10 @@ async fn gone(pattern: &str) {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("`{pattern}` left behind");
+    // Who it belongs to tells how it got away.
+    let all = if cfg!(windows) { String::new() } else { String::from_utf8_lossy(&Command::new("ps").args(["-axo", "pid,ppid,pgid,stat,etime,command"]).output().unwrap().stdout).to_string() };
+    let left: Vec<&str> = all.lines().filter(|l| l.contains(pattern)).collect();
+    panic!("`{pattern}` left behind: {left:#?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
