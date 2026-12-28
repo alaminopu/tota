@@ -198,6 +198,8 @@ export interface Run {
   autopilot?: boolean;
   /** It read the user's day, and can hand out work from there. */
   readDay?: boolean;
+  /** How much work it handed out from there. */
+  dayStarted?: number;
   noAsk?: boolean;
   /** Attempts to fix failing checks since your last message. */
   autoRounds?: number;

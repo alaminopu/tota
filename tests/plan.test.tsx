@@ -92,6 +92,8 @@ test('a plan can start work by itself, wherever the user meets it', () => {
   const card = (r: Partial<Run>) => renderToStaticMarkup(<GateCard run={run({ status: 'waiting', mode: 'ask', ...r })} gate={{ id: 'g', kind: 'day', payload: { items: [item({ key: 'a' })] } }} tota={{ integrations: [] } as unknown as Tota} />);
   expect(card({ readDay: true })).toContain('ask again');
   // It was already told so, and asks because it reached its limit.
+  expect(card({ readDay: true, dayStarted: 4 })).toContain('ask again');
+  expect(card({ readDay: true, dayStarted: 5 })).not.toContain('ask again');
   expect(card({ readDay: true, noAsk: true })).not.toContain('ask again');
 
   const box = (r: Partial<Run>) => renderToStaticMarkup(<Composer tota={{ ...t(false), workspace: null } as Tota} run={run({ mode: 'ask', ...r })} drafts={{ texts: {}, pictures: {}, options: { mode: 'code', withLocal: null }, access: {}, sending: {}, locks: new Set() } as never} onStarted={none} />);

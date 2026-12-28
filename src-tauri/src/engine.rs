@@ -2521,7 +2521,8 @@ fn settled(r: &Run, gate: &Gate) -> Option<Value> {
     // Allowed before, for the whole task. A command can be of several kinds, and all of them have to be.
     let before = p["kinds"].as_array().is_some_and(|k| !k.is_empty() && k.iter().all(|k| k.as_str().is_some_and(|k| r.allowed.iter().any(|a| a == k))));
     match gate.kind.as_str() {
-        "command" | "path" | "thread" if r.no_ask && p["auto"] == true => yes(),
+        // For a task that only reads, it is about the user's day and nothing else.
+        "command" | "path" | "thread" if r.no_ask && r.edits() && p["auto"] == true => yes(),
         "day" if crate::plan::starts_alone(r, p["items"].as_array().map_or(0, Vec::len)) => yes(),
         "command" if alone && p["risky"] == true => {
             let why = p["reason"].as_str().unwrap_or("").to_lowercase();

@@ -12,6 +12,8 @@ export const planRequest: Omit<StartRequest, 'workspace'> = {
 /** What it may do is asked for in the same words, so that the plan and the work belong together. */
 export const planFor = (starts: boolean): typeof planRequest =>
   starts ? { ...planRequest, prompt: `${planRequest.prompt} Then have Tota start on what it can do in that plan.`, noAsk: true } : planRequest;
+/** So many things it may start without asking. The same as in plan.rs. */
+export const STARTS = 5;
 /** A task that hands out work from the day. It edits nothing itself. */
 export const plansDay = (r: Run) => r.mode === 'ask' && !canEdit(r) && !r.source && !r.parent && (!!r.readDay || r.title === PLAN_TITLE);
 export const planning = (runs: Run[]) => runs.find((r) => r.title === PLAN_TITLE && isActive(r.status));

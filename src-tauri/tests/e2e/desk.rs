@@ -1099,6 +1099,13 @@ async fn only_the_users_own_questions_see_the_day() {
         // Nor can it be told to stop asking about something it may not do.
         assert!(mode == "code" || t.engine.set_access(&r.id, false, true).await.is_err());
     }
+    // Letting it start work from the day is not a yes to other threads.
+    let other = tools(&[("threads", json!({ "op": "start", "message": "ECHO hi", "title": "Other" }))]);
+    let id = t.start_with(&other, "ask", |r| r.no_ask = true).await;
+    let r = t.until(&id, "the question", |r| !r.gates.is_empty()).await;
+    assert!(r.no_ask && r.gates[0].kind == "thread" && r.gates[0].payload["auto"] == true, "{r:#?}");
+    t.gate(&id, "thread", json!({ "approved": false })).await;
+    t.done(&id).await;
     let id = t.start(&look, "ask").await;
     let r = t.done(&id).await;
     assert!(tool(&r, "your_day")[0].output.as_ref().unwrap().contains("No calendar is connected"), "{r:#?}");
