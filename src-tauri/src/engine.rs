@@ -702,15 +702,10 @@ impl Engine {
                 Place::of(&self.paths, &id).clear().await;
             }
             let mut finished = matches!(end, End::Finished);
-            let failed = matches!(end, End::Failed(_));
             self.finish(&id, end).await;
             // It shows as stopped by now, but nothing else may touch it before that is over.
             if let Some(opening) = opening {
                 let _ = opening.await;
-                // The pull request is up, but the task still broke off.
-                if failed {
-                    self.update(&id, |r| r.status = Status::Error);
-                }
             }
 
             // Hand over in one step: either a message arrived while finishing
@@ -1556,11 +1551,13 @@ impl Engine {
     }
 
     fn settle(&self, id: &str, outcome: &str, tree: &str) {
+        // The agent's own pull request came through, but the agent broke off. That stays as it is.
+        let own = matches!(self.live.lock().unwrap().get(id), Some(Owner::Worker(_)));
         self.update(id, |r| {
             r.outcome = Some(outcome.into());
             r.settled_tree = Some(tree.into());
             // The agent may still be at it, when it opened the pull request itself.
-            if !r.active() {
+            if !r.active() && !(own && r.status == Status::Error) {
                 r.status = Status::Done;
             }
         });
