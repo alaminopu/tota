@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
-  GitPullRequestDraft, Image, Lightbulb, MessageSquareWarning, MessagesSquare, Plug, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
+  GitPullRequestDraft, Image, Lightbulb, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
 import type { Changes, Message, PrTarget, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
@@ -18,26 +18,30 @@ import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
 import Logo from './Logo';
-import { Act, Bit, Bits, Going, Lines, TOOL_ICONS, type Tone } from './marks';
+import { Act, Bit, Bits, Going, Lines, TOOL_ICONS, Under, type Tone } from './marks';
 import ProposalCard from './ProposalCard';
 import { PrChanges, postReview, usePr } from './PullRequest';
 import ReportView from './Report';
-import { putAway } from './Today';
+import { putAway, RunRow } from './Today';
+import { awaited, threadsOf } from '../lib/tasks';
 import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
 
-type Tab = 'report' | 'chat' | 'changes';
+type Tab = 'report' | 'chat' | 'changes' | 'threads';
 
 export default function RunView({
   run,
   tota,
   onBack,
   onStarted,
+  onSub,
   onSettings,
 }: {
   run: Run;
   tota: Tota;
   onBack: () => void;
   onStarted: (id: string) => void;
+  /** Asks for a new thread below this one. */
+  onSub: () => void;
   onSettings: () => void;
 }) {
   const messages = useMessages(run.id);
@@ -48,6 +52,9 @@ export default function RunView({
   // A follow-up replaces the review, so the old one steps aside while it works.
   const report = active ? null : run.report;
   const pictures = report ? (messages ?? []).filter(isPicture).slice(-6) : [];
+  const parent = tota.runs.find((r) => r.id === run.parent);
+  const threads = threadsOf(tota.runs, run.id);
+  const waits = active ? 0 : awaited(tota.runs, run.id).length;
   const hasTree = canEdit(run) && !!run.worktree;
   // A task that only reads a pull request shows that one's changes.
   const prUrl = !canEdit(run) && isPr(run.source?.url) ? run.source!.url : null;
@@ -82,6 +89,7 @@ export default function RunView({
     { label: 'Open in terminal', icon: <Terminal size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'terminal')) },
     { label: 'Show folder', icon: <Folder size={14} />, run: () => void tota.attempt(() => api.open(run.id, 'folder')) },
   ];
+  menu.push({ label: 'New sub-thread', icon: <Split size={14} />, run: onSub });
   if (!active) {
     if (hasTree) {
       menu.push({
@@ -118,6 +126,7 @@ export default function RunView({
         <div className="run-head-text">
           <h1>{run.title}</h1>
           <Bits className="run-meta">
+            {parent && <Under title={parent.title} onOpen={() => onStarted(parent.id)} />}
             <Bit icon={Folder} name="Project">{baseName(run.workspace)}</Bit>
             {run.autopilot && <Bit icon={Rocket} tone="violet" name="Autopilot" />}
             {run.model && <Bit icon={Cpu} name="Model">{run.model}</Bit>}
@@ -148,8 +157,7 @@ export default function RunView({
         <Menu items={menu} />
       </header>
 
-      {(canEdit(run) || report || prUrl) && (
-        <div className="tabs" role="tablist" ref={tabs}>
+      <div className="tabs" role="tablist" ref={tabs}>
           {report && (
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
               <SearchCheck size={14} className="ink-sage" />
@@ -168,8 +176,12 @@ export default function RunView({
               {(prUrl ? (pr.pr?.files.length ?? 0) : run.filesChanged) > 0 && <span className="count">{prUrl ? pr.pr!.files.length : run.filesChanged}</span>}
             </button>
           )}
-        </div>
-      )}
+          <button role="tab" aria-selected={tab === 'threads'} onClick={() => setTab('threads')}>
+            <Split size={14} className="ink-amber" />
+            Threads
+            {threads.length > 0 && <span className="count">{threads.length}</span>}
+          </button>
+      </div>
 
       {run.pr && <PrBar run={run} tota={tota} />}
 
@@ -179,13 +191,15 @@ export default function RunView({
           <ReportView report={report} onGo={prUrl ? goTo : undefined} pictures={pictures.length > 0 && pictures.map((m) => <Shot key={m.id} run={run.id} m={m} />)} />
           {proposals}
         </>
+      ) : tab === 'threads' ? (
+        <ThreadsTab threads={threads} tota={tota} onOpen={onStarted} onSub={onSub} />
       ) : tab === 'changes' && prUrl ? (
         <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
       ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (
         <>
-          {messages === null ? null : <Transcript run={run} messages={messages} onSettings={onSettings} />}
+          {messages === null ? null : <Transcript run={run} messages={messages} waits={waits} onOpen={onStarted} onSettings={onSettings} />}
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
@@ -244,9 +258,26 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
   );
 }
 
+/** Work handed on from this task, by you or by its agent, in this project or another. */
+function ThreadsTab({ threads, tota, onOpen, onSub }: { threads: Run[]; tota: Tota; onOpen: (id: string) => void; onSub: () => void }) {
+  const add = (
+    <button className="btn" onClick={onSub}>
+      <Plus size={14} />
+      New sub-thread
+    </button>
+  );
+  if (threads.length === 0) return <Empty title="No sub-threads yet"><p>Start one for work on the side, in this project or another. The agent can start them too: just ask.</p>{add}</Empty>;
+  return (
+    <div className="threads">
+      {threads.map((r) => <RunRow key={r.id} run={r} tota={{ ...tota, runs: [] }} onOpen={onOpen} showRepo />)}
+      {add}
+    </div>
+  );
+}
+
 // ---- conversation -----------------------------------------------------------
 
-function Transcript({ run, messages, onSettings }: { run: Run; messages: Message[]; onSettings: () => void }) {
+function Transcript({ run, messages, waits, onOpen, onSettings }: { run: Run; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
   const end = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -287,7 +318,7 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
         Array.isArray(b) ? (
           <Tools key={b[0].id} run={run.id} tools={b} live={i === blocks.length - 1 && run.status === 'running'} />
         ) : (
-          <Bubble key={b.id} m={b} onSettings={onSettings} />
+          <Bubble key={b.id} m={b} onOpen={onOpen} onSettings={onSettings} />
         ),
       )}
       {(run.status === 'running' || run.status === 'queued') && (
@@ -303,6 +334,12 @@ function Transcript({ run, messages, onSettings }: { run: Run; messages: Message
               </span>
             </>
           )}
+        </div>
+      )}
+      {waits > 0 && (
+        <div className="working">
+          <span className="pulse" />
+          Goes on when {plural(waits, 'thread')} {waits === 1 ? 'is' : 'are'} done
         </div>
       )}
       <div ref={end} className="transcript-end" />
@@ -327,7 +364,20 @@ function Note({ text }: { text: string }) {
   );
 }
 
-const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSettings: () => void }) {
+const Bubble = React.memo(function Bubble({ m, onOpen, onSettings }: { m: Message; onOpen: (id: string) => void; onSettings: () => void }) {
+  if (m.role === 'user' && m.from) {
+    const { id, title, workspace } = m.from;
+    return (
+      <div className="bubble-thread">
+        <button className="from" title="Open that thread" onClick={() => onOpen(id)}>
+          <Split size={13} />
+          <strong>{title}</strong>
+          <span className="dim">{baseName(workspace)}</span>
+        </button>
+        <Md text={m.text} />
+      </div>
+    );
+  }
   if (m.role === 'user') return <div className="bubble-user">{m.text}</div>;
   if (m.role === 'assistant') return <Md text={m.text} />;
   if (m.role === 'info') return <Note text={m.text} />;
@@ -349,12 +399,12 @@ const Bubble = React.memo(function Bubble({ m, onSettings }: { m: Message; onSet
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', save_project_notes: 'Saved project notes', open_pull_request: 'Opened pull request',
+  git_read: 'Read git', pr_read: 'Read pull request', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', save_project_notes: 'Saved project notes', threads: 'Used threads', open_pull_request: 'Opened pull request',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', save_project_notes: 'Saving project notes', open_pull_request: 'Opening pull request',
+  git_read: 'Reading git', pr_read: 'Reading pull request', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', save_project_notes: 'Saving project notes', threads: 'Using threads', open_pull_request: 'Opening pull request',
 };
 
 function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {

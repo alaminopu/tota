@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Check, CheckCheck, CircleHelp, ClipboardList, FileDiff, FileWarning, Gauge, GitPullRequest, Pencil, Plug, Send, Terminal, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCheck, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
 import type { Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -166,6 +166,24 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
           'Decline',
           always,
         )}
+      </Shell>
+    );
+  }
+
+  if (gate.kind === 'thread') {
+    const send = p.op === 'send';
+    return (
+      <Shell tone="violet" icon={<Split size={16} />} title={send ? `Send this to “${p.title}”?` : p.elsewhere ? `Start a thread in ${p.project}?` : 'Start a sub-thread?'}>
+        <Bits>
+          <Bit icon={Folder} name="Project">{String(p.project)}</Bit>
+          {!send && <Bit icon={p.mode === 'code' ? Pencil : Eye} tone={p.mode === 'code' ? 'blue' : ''} name="What it may do">{p.mode === 'code' ? 'Edits in its own copy' : 'Only reads'}</Bit>}
+        </Bits>
+        <div className="gate-doc">
+          {!send && <strong>{String(p.title)}</strong>}
+          <Md text={String(p.message ?? '')} />
+        </div>
+        {noteField('If you decline, say why (optional)')}
+        {buttons(send ? 'Send' : 'Start', 'Decline', (p.auto || kinds.length > 0) && always)}
       </Shell>
     );
   }

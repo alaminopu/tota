@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Coins, Compass, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, CheckCheck, ChevronRight, Coins, Compass, CornerDownRight, FileDiff, FilePen, FolderCog, GitBranch, History, KeyRound, ListTree, Rocket, SearchCheck, Sparkles, Trash2 } from 'lucide-react';
 import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { agentReady, CLAUDE_CODE, usesClaudeCode } from '../lib/agent';
@@ -26,6 +26,7 @@ const LATER = 'tota-automation-later';
 
 /** A click opens the task. With `onFold`, the arrow shows what it needs right here instead. */
 export function RunRow({ run, tota, onOpen, onFold, showRepo, showCost, open }: { run: Run; tota: Tota; onOpen: (id: string) => void; onFold?: () => void; showRepo?: boolean; showCost?: boolean; open?: boolean }) {
+  const parent = run.parent && tota.runs?.find((r) => r.id === run.parent);
   return (
     <div className="run-line">
       <button className="run-row" onClick={() => onOpen(run.id)}>
@@ -34,6 +35,7 @@ export function RunRow({ run, tota, onOpen, onFold, showRepo, showCost, open }: 
           <span className="run-title">{run.title}</span>
           <Bits className="run-meta">
             {showRepo && <ProjectBit path={run.workspace} />}
+            {parent && <Bit icon={CornerDownRight} tone="violet" name={`Sub-thread of ${parent.title}`}>{parent.title}</Bit>}
             {run.source?.label && (
               <span className="bit" title={`From ${run.source.label}`}>
                 <Logo id={run.source.kind} name={run.source.kind} size={14} />
