@@ -445,7 +445,9 @@ impl T {
         self.engine.start(req).await.unwrap().id
     }
     async fn until(&self, id: &str, what: &str, f: impl Fn(&Run) -> bool) -> Run {
-        for _ in 0..600 {
+        // Chrome alone has taken 32 seconds to open on a busy Windows machine.
+        let end = std::time::Instant::now() + Duration::from_secs(90);
+        while std::time::Instant::now() < end {
             let r = self.engine.get_run(id).unwrap();
             if f(&r) {
                 return r;
