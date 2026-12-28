@@ -5,6 +5,7 @@ import { agentReady } from './agent';
 import { api, errorText } from './api';
 import { newest } from './connect';
 import { withProject } from './projects';
+import { setTheme, theme } from './theme';
 import { createSaver } from './saver';
 import { baseName, isActive, needsYou } from './format';
 import type { HowTo, Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
@@ -16,6 +17,8 @@ export function useTota() {
   const [config, showConfig] = useState<Config | null>(null);
   const latest = useRef<Config | null>(null);
   const setConfig = useCallback((c: Config) => {
+    // A slow answer never brings back an older state.
+    if ((c.rev ?? 0) < (latest.current?.rev ?? 0)) return;
     latest.current = c;
     showConfig(c);
   }, []);
@@ -103,6 +106,8 @@ export function useTota() {
       listen<{ id: string }>('tota:run-deleted', ({ payload }) =>
         setRuns((all) => all.filter((r) => r.id !== payload.id)),
       ),
+      // The agent changed a setting, because the user asked it to.
+      listen<Config>('tota:config', ({ payload }) => setConfig(payload)),
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
       listen<Desk>('tota:desk', ({ payload }) => setDesk(payload)),
       listen<Record<string, HowTo>>('tota:howto', ({ payload }) => setHowto(payload)),
@@ -153,6 +158,13 @@ export function useTota() {
     () => createSaver<Config>({ get: () => latest.current, set: setConfig, save: api.saveConfig, failed: (e) => say(errorText(e), true) }),
     [say, setConfig],
   );
+
+  const chosen = config?.theme;
+  useEffect(() => {
+    if (chosen) {
+      if (chosen !== theme()) setTheme(chosen);
+    } else if (chosen !== undefined && theme() !== 'system') void updateConfig({ theme: theme() });
+  }, [chosen, updateConfig]);
 
   const opening = useRef(0);
   const openWorkspace = useCallback(

@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Check, CheckCheck, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
-import type { Gate, Run } from '../lib/types';
+import type { Change, Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { canEdit, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
+import { AREAS, ChangeRows } from './ChangeCard';
 import { Code } from './Code';
 import Logo from './Logo';
 import { Bit, Bits, Going, Lines } from './marks';
@@ -188,6 +189,19 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
     );
   }
 
+  if (gate.kind === 'setting') {
+    const c = p as Change;
+    const { icon: Icon, tone } = AREAS[c.area] ?? AREAS.settings;
+    const ask = { settings: 'Change this?', routine: c.op === 'remove' ? 'Remove this routine?' : c.op === 'add' ? 'Add this routine?' : 'Change this routine?', rule: c.op === 'remove' ? 'Forget this rule?' : c.op === 'add' ? 'Remember this for later tasks?' : 'Change this rule?' }[c.area];
+    return (
+      <Shell tone={tone || undefined} icon={<Icon size={16} />} title={ask} sub={c.title || undefined}>
+        <ChangeRows c={c} />
+        {noteField('If you decline, say why (optional)')}
+        {buttons(c.op === 'remove' ? 'Remove' : c.op === 'add' ? 'Add' : 'Change', 'Decline')}
+      </Shell>
+    );
+  }
+
   if (gate.kind === 'pr') return <PrGate run={run} p={p} busy={busy} answer={answer} />;
 
   if (gate.kind === 'steps') {
@@ -299,7 +313,7 @@ function Shell({
   children,
 }: {
   icon: React.ReactNode;
-  tone?: 'amber' | 'violet' | 'coral' | 'sage';
+  tone?: 'amber' | 'violet' | 'coral' | 'sage' | 'blue';
   title: string;
   sub?: string;
   children: React.ReactNode;

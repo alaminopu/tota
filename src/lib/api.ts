@@ -3,7 +3,8 @@ import type * as T from './types';
 
 export const api = {
   boot: () => invoke<T.Boot>('boot'),
-  saveConfig: (config: T.Config) => invoke<T.Config>('save_config', { config }),
+  saveConfig: (config: T.Config) => invoke<{ saved: boolean; value: T.Config }>('save_config', { config }),
+  undoChange: (id: string, message: string) => invoke<void>('undo_change', { id, message }),
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
   /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */
   setUpProject: (workspace: string, auto = false) => invoke<T.Run | null>('set_up_project', { workspace, auto }),

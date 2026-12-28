@@ -6,12 +6,12 @@ type Settings = { a: number; b: number; list: string[] };
 /** A saver whose saves finish only when the test says so. */
 function setup() {
   let value: Settings = { a: 0, b: 0, list: [] };
-  const saves: { value: Settings; done: () => void; fail: () => void }[] = [];
+  const saves: { value: Settings; done: (theirs?: Settings) => void; fail: () => void }[] = [];
   const errors: unknown[] = [];
   const update = createSaver<Settings>({
     get: () => value,
     set: (v) => (value = v),
-    save: (v) => new Promise((done, fail) => saves.push({ value: v, done: () => done(v), fail: () => fail(new Error('disk full')) })),
+    save: (v) => new Promise((done, fail) => saves.push({ value: v, done: (theirs?: Settings) => done(theirs ? { saved: false, value: theirs } : { saved: true, value: v }), fail: () => fail(new Error('disk full')) })),
     failed: (e) => errors.push(e),
   });
   const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -55,4 +55,15 @@ test('a failed save is undone and reported, and the next one still works', async
   expect(await Promise.all([first, second])).toEqual([false, true]);
   expect(t.now()).toEqual({ a: 0, b: 2, list: [] });
   expect(t.errors).toHaveLength(1);
+});
+
+test('a change made elsewhere meanwhile stays, and so does yours', async () => {
+  const t = setup();
+  const mine = t.update((s) => ({ list: [...s.list, 'mine'] }));
+  await t.settle();
+  t.saves[0].done({ a: 7, b: 0, list: ['theirs'] });
+  await t.settle();
+  expect(t.saves[1].value).toEqual({ a: 7, b: 0, list: ['theirs', 'mine'] });
+  t.saves[1].done();
+  expect(await mine).toBe(true);
 });

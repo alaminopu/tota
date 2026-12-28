@@ -8,6 +8,7 @@ mod desk;
 mod gitlab;
 mod howto;
 mod jira;
+mod own;
 mod proposals;
 mod sentry;
 mod threads;

@@ -28,3 +28,14 @@ test('a thread shows where it goes and what it is told', () => {
   expect(send).toContain('Send this to “Look”?');
   for (const not of ['ask again', 'Allow']) expect(send).not.toContain(not);
 });
+
+test('a change to Tota shows what was and what it becomes, and can never be allowed for good', () => {
+  const c = { area: 'settings', op: '', title: '', text: '', was: '', kinds: [], rows: [{ at: 'shop', name: 'Code tasks start with', from: 'Edit', to: 'Autopilot' }] };
+  const settings = card(c, 'setting');
+  for (const has of ['Change this?', 'Code tasks start with', 'shop', 'Edit', 'Autopilot']) expect(settings).toContain(has);
+  const routine = card({ ...c, area: 'routine', op: 'add', title: 'Morning', text: 'Check the builds', rows: [{ at: '', name: 'Starts', from: '', to: 'Every day at 09:00' }] }, 'setting');
+  for (const has of ['Add this routine?', 'Morning', 'Every day at 09:00', 'Check the builds']) expect(routine).toContain(has);
+  const rule = card({ ...c, area: 'rule', op: 'edit', text: 'New words', was: 'Old words', rows: [] }, 'setting');
+  for (const has of ['Change this rule?', 'New words', 'Old words']) expect(rule).toContain(has);
+  for (const one of [settings, routine, rule]) for (const not of ['ask again', 'Allow']) expect(one).not.toContain(not);
+});

@@ -1,10 +1,5 @@
 import React, { useId } from 'react';
-import {
-  AlertTriangle, AtSign, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee,
-  Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft,
-  Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search,
-  SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon,
-} from 'lucide-react';
+import { AlertTriangle, AtSign, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
 import type { DeskItem, PrTarget, Run } from '../lib/types';
 import { itemState, type BriefKind, type BriefPart } from '../lib/desk';
 import { baseName, isActive, plural, statusText } from '../lib/format';
@@ -85,6 +80,7 @@ const GATE_MARKS: Record<string, Mark> = {
   question: { icon: CircleHelp, tone: 'amber', short: 'Question' },
   command: { icon: Terminal, tone: 'amber', short: 'Command' },
   path: { icon: FileWarning, tone: 'coral', short: 'Sensitive' },
+  setting: { icon: Settings, tone: 'blue', short: 'Setting' },
   steps: { icon: Gauge, tone: 'amber', short: 'Limit' },
   tool: { icon: Plug, tone: 'amber', short: 'Tool' },
   pr: { icon: GitPullRequest, tone: 'sage', short: 'Pull request' },
@@ -186,11 +182,11 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, setup: Hammer,
-  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split,
+  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText,
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
-  thread: [Split, 'violet'], plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
+  thread: [Split, 'violet'], setting: [Settings, 'blue'], plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
   apply: [FileCheck2, 'sage'], push: [UploadCloud, 'blue'], open_pr: [GitPullRequest, 'sage'], update_pr: [GitPullRequest, 'blue'], merge: [GitMerge, 'violet'],
   autopilot_fix: [Wrench, 'amber'], autopilot_stopped: [Ban, 'coral'], post_review: [SearchCheck, 'sage'], report_back: [Link2, 'blue'], slack_reply: [MessageSquareReply, 'violet'],
   linear_issue: [CirclePlus, 'amber'], jira_issue: [CirclePlus, 'amber'], github_issue: [CirclePlus, 'amber'], gitlab_issue: [CirclePlus, 'amber'],

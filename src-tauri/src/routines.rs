@@ -244,6 +244,39 @@ pub async fn run_now(engine: &Arc<Engine>, id: &str) -> Result<(), String> {
     fire(engine, &r, Some(ev)).await
 }
 
+/// Whether they are the same to the user, whatever happened since.
+pub fn alike(a: &Routine, b: &Routine) -> bool {
+    let own = |r: &Routine| serde_json::json!([r.title, r.enabled, r.workspace, r.trigger, r.instruction, r.mode, r.autopilot]);
+    own(a) == own(b)
+}
+
+/// Save a routine, new or changed. Gives its id.
+pub fn put(all: &mut Vec<Routine>, mut r: Routine) -> String {
+    if !crate::store::valid_id(&r.id) {
+        r.id = (now_ms()..).map(|n| format!("r-{n}")).find(|id| !all.iter().any(|x| x.id == *id)).unwrap_or_default();
+    }
+    let id = r.id.clone();
+    r.last_error = None;
+    match all.iter_mut().find(|x| x.id == id) {
+        Some(old) => {
+            // A changed trigger, or a pause, starts fresh so a backlog never floods in.
+            let same = serde_json::to_value(&old.trigger).ok() == serde_json::to_value(&r.trigger).ok() && old.workspace == r.workspace;
+            let goes_on = same && (!r.enabled || old.enabled);
+            r.seen = if goes_on { old.seen.clone() } else { None };
+            r.created_at = if goes_on { old.created_at } else { now_ms() };
+            r.last_fired_at = if goes_on { old.last_fired_at } else { None };
+            *old = r;
+        }
+        None => {
+            r.created_at = now_ms();
+            r.seen = None;
+            r.last_fired_at = None;
+            all.insert(0, r);
+        }
+    }
+    id
+}
+
 pub fn validate(r: &Routine) -> Result<(), String> {
     if r.title.trim().is_empty() || r.instruction.trim().is_empty() {
         return Err("Give the routine a name and instructions.".into());

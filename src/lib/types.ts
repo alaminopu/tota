@@ -5,7 +5,7 @@ export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'sto
 
 export interface Message {
   id: string;
-  role: 'user' | 'assistant' | 'tool' | 'error' | 'info';
+  role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'change';
   text: string;
   at: number;
   /** The thread it came from, when you did not write it. */
@@ -13,6 +13,21 @@ export interface Message {
   tool?: string;
   output?: string;
   ok?: boolean;
+  change?: Change;
+}
+
+/** Something the agent changed about Tota itself, or would like to. */
+export interface Change {
+  area: 'settings' | 'routine' | 'rule';
+  /** Empty for settings. */
+  op: '' | 'add' | 'edit' | 'remove';
+  title: string;
+  /** `at` is the project, when it is only for that. */
+  rows: { at: string; name: string; from: string; to: string }[];
+  text: string;
+  /** The rule before. */
+  was: string;
+  undone?: boolean;
 }
 
 export interface Source {
@@ -287,6 +302,10 @@ export interface ProjectConfig {
 
 export interface Config {
   version: number;
+  /** Counts the saves, so an old copy never replaces a newer one. */
+  rev?: number;
+  /** Empty: not chosen since it is kept here. */
+  theme?: '' | 'system' | 'light' | 'dark';
   activeWorkspace: string;
   recentWorkspaces: string[];
   workspaces: Record<string, ProjectConfig>;
