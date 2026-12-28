@@ -160,10 +160,15 @@ export function useTota() {
   );
 
   const chosen = config?.theme;
+  // An older version kept the look in the window only. Moved over once: if that can't be saved, the next start tries again.
+  const moved = useRef(false);
   useEffect(() => {
     if (chosen) {
       if (chosen !== theme()) setTheme(chosen);
-    } else if (chosen !== undefined && theme() !== 'system') void updateConfig({ theme: theme() });
+    } else if (chosen !== undefined && theme() !== 'system' && !moved.current) {
+      moved.current = true;
+      void updateConfig({ theme: theme() });
+    }
   }, [chosen, updateConfig]);
 
   const opening = useRef(0);
