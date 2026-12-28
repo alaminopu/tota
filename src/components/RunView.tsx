@@ -5,6 +5,8 @@ import {
 } from 'lucide-react';
 import type { Changes, Message, PrTarget, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
+import { ONLY_PICTURES } from '../lib/pictures';
+import { Sent } from './Pictures';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { baseName, canEdit, isActive, money, plural } from '../lib/format';
@@ -344,7 +346,7 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
         ) : b.change ? (
           <ChangeCard key={b.id} m={b} run={run.id} tota={tota} />
         ) : (
-          <Bubble key={b.id} m={b} onOpen={onOpen} onSettings={onSettings} />
+          <Bubble key={b.id} run={run.id} m={b} onOpen={onOpen} onSettings={onSettings} />
         ),
       )}
       {(run.status === 'running' || run.status === 'queued') && (
@@ -390,7 +392,7 @@ function Note({ text }: { text: string }) {
   );
 }
 
-const Bubble = React.memo(function Bubble({ m, onOpen, onSettings }: { m: Message; onOpen: (id: string) => void; onSettings: () => void }) {
+const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run: string; m: Message; onOpen: (id: string) => void; onSettings: () => void }) {
   if (m.role === 'user' && m.from) {
     const { id, title, workspace } = m.from;
     return (
@@ -404,7 +406,15 @@ const Bubble = React.memo(function Bubble({ m, onOpen, onSettings }: { m: Messag
       </div>
     );
   }
-  if (m.role === 'user') return <div className="bubble-user">{m.text}</div>;
+  if (m.role === 'user') {
+    const pictures = m.pictures ?? [];
+    return (
+      <>
+        {pictures.length > 0 && <Sent run={run} names={pictures} />}
+        {!(pictures.length && m.text === ONLY_PICTURES) && <div className="bubble-user">{m.text}</div>}
+      </>
+    );
+  }
   if (m.role === 'assistant') return <Md text={m.text} />;
   if (m.role === 'info') return <Note text={m.text} />;
   const setup = /api key|auth|credential|not installed|401|403|model|spending limit/i.test(m.text);

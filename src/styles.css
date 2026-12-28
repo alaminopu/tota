@@ -569,7 +569,24 @@ button.feed-title:hover { color: var(--accent-ink); }
 .segmented:not(.levels) button[aria-checked='true'] svg { color: var(--accent-ink); }
 .segmented:not(.levels) button[aria-checked='true']:nth-child(2) svg { color: var(--sage); }
 .segmented:not(.levels) button[aria-checked='true']:nth-child(3) svg { color: var(--violet); }
-.send { margin-left: auto; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--accent); color: #fff; transition: background-color 0.15s, color 0.15s, transform 0.12s; }
+.attach { margin-left: auto; margin-right: -8px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: var(--ink-3); transition: background-color 0.15s, color 0.15s; }
+.attach:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.attach:disabled { opacity: 0.4; }
+.blind { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-size: 12.5px; color: var(--amber); }
+.shelf.over .composer { box-shadow: 0 0 0 2px var(--accent); }
+.shelf.over .composer > * { pointer-events: none; }
+.pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 2px 0 9px; list-style: none; }
+.pictures li { position: relative; display: flex; animation: fade 0.15s; }
+.picture { display: grid; place-items: center; width: 64px; height: 52px; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 9px; background: var(--subtle); color: var(--ink-3); cursor: zoom-in; transition: border-color 0.15s, box-shadow 0.15s; }
+.picture:hover:not(.gone) { border-color: var(--ink-3); }
+.picture.gone { cursor: default; }
+.picture img { display: block; width: 100%; height: 100%; object-fit: cover; animation: fade 0.2s; }
+.picture-remove { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); color: var(--sheet); box-shadow: 0 0 0 2px var(--sheet); }
+.picture-remove:hover { background: var(--red); }
+.pictures.sent { align-self: flex-end; justify-content: flex-end; max-width: 85%; padding: 0; }
+.pictures.sent .picture { width: 168px; height: 112px; border-radius: 12px; }
+.pictures.sent .picture:only-child { width: 260px; height: 168px; }
+.send { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--accent); color: #fff; transition: background-color 0.15s, color 0.15s, transform 0.12s; }
 .send svg { transition: transform 0.2s var(--ease); }
 .send:hover:not(:disabled) svg { transform: translateY(-2px); }
 .send:disabled { background: var(--hover); color: var(--ink-3); }

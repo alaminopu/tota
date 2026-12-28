@@ -98,6 +98,9 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     show(r, { status: 'done' });
   };
 
+  const pictures: string[] = [];
+  const keep = (all: string[] = []) => all.map((p) => String(pictures.push(p) - 1));
+
   const start = (req: StartRequest, play?: (r: Run) => Promise<void>) => {
     const now = Date.now();
     const edits = req.canEdit ?? req.mode === 'code';
@@ -107,7 +110,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, parent: req.parent, setsUp: play === setUp,
     };
     boot.runs.unshift(r);
-    say(r, { role: 'user', text: req.prompt });
+    say(r, { role: 'user', text: req.prompt, pictures: keep(req.pictures) });
     show(r);
     void (play ?? (edits ? code : read))(r);
     return structuredClone(r);
@@ -217,10 +220,11 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       const gate = r.gates[0];
       if (noAsk && gate?.payload.auto) commands.answer_gate({ id, gate: gate.id, response: { approved: true } });
     },
-    send_message: ({ id, text, edits }) => {
+    get_picture: ({ name }) => pictures[+name],
+    send_message: ({ id, text, edits, pictures }) => {
       const r = find(id);
       if (edits) show(r, { allowEdits: true, autopilot: edits.autopilot, noAsk: edits.noAsk, worktree: '/w', branch: 'tota/ask' });
-      say(r, { role: 'user', text });
+      say(r, { role: 'user', text, pictures: keep(pictures) });
       if (r.status === 'running') return;
       // A message to a task that is waiting for you is your answer to it.
       const gate = r.gates[0]?.id;

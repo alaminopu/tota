@@ -11,6 +11,8 @@
 
 **Pages:** ask for an explanation, an overview or a comparison, and the agent can make a page with diagrams. It opens in the task's **Page** tab, and you can ask for changes to it like to anything else. On a pull request, **Explain** starts a task that makes one, to understand a change before you review it. Diagrams also show in answers and pull request descriptions that have Mermaid in them.
 
+**Pictures:** paste or drop a screenshot into the message box, or choose one with the picture button, up to 8 at a time. It goes to the model you use, and Tota says so if that model can't see pictures. Large ones are made smaller first. They are kept with the task and deleted with it.
+
 **Threads:** a task can hand work to others. Ask for it ("check in the api project which sizes it accepts") and the agent starts a thread there, or messages one that exists. You see what it wants to send before it goes, unless the task doesn't ask. The result comes back by itself and the task goes on with it, so nothing sits waiting. A task and its sub-threads show as a tree beside the conversation, with how each is doing. Click one to open it there. **New sub-thread** starts one yourself, in any of your projects. What a sub-thread changes stays in its own copy until you decide on it there.
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.

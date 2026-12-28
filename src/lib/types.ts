@@ -7,6 +7,8 @@ export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'change';
   text: string;
+  /** Names of the pictures you sent along. */
+  pictures?: string[];
   at: number;
   /** The thread it came from, when you did not write it. */
   from?: { id: string; title: string; workspace: string };
@@ -443,6 +445,10 @@ export interface PiConfig {
   models: { provider: string; model: string; context: string; thinking: boolean }[];
   /** pi's suggested model for each provider that is ready. */
   recommended: Record<string, string>;
+  /** The model a task gets that has none of its own, as `provider/model`. */
+  usual?: string | null;
+  /** Models that can't be shown a picture, as `provider/model`. */
+  blind?: string[];
   kinds: Record<string, 'api_key' | 'oauth'>;
   outdated: boolean;
   /** The Claude Code on this computer. `plan` is null when Anthropic bills its use. */
@@ -484,6 +490,8 @@ export interface Activity {
 
 export interface StartRequest {
   prompt: string;
+  /** As data addresses. */
+  pictures?: string[];
   title?: string;
   mode: Mode;
   workspace: string;

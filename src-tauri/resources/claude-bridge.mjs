@@ -329,7 +329,9 @@ async function bridge(job) {
 		if (m.type === "prompt") {
 			// Sent during a turn, it is read as soon as the current step is done.
 			begin();
-			tell({ type: "user", message: { role: "user", content: m.message }, parent_tool_use_id: null });
+			const pictures = (m.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } }));
+			const content = pictures.length ? [...pictures, { type: "text", text: m.message }] : m.message;
+			tell({ type: "user", message: { role: "user", content }, parent_tool_use_id: null });
 		} else if (m.type === "get_state") {
 			wait.push(m.id);
 			state();

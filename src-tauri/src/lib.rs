@@ -186,12 +186,12 @@ struct Edits {
 }
 
 #[tauri::command]
-async fn send_message(e: Eng<'_>, id: String, text: String, edits: Option<Edits>) -> Res<()> {
+async fn send_message(e: Eng<'_>, id: String, text: String, edits: Option<Edits>, pictures: Option<Vec<String>>) -> Res<()> {
     if let Some(may) = edits {
         e.allow_edits(&id, may.plan_first, may.autopilot, may.include_uncommitted).await?;
         e.set_access(&id, may.autopilot, may.no_ask).await?;
     }
-    e.send(&id, &text)
+    e.send_with(&id, &text, &pictures.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -224,6 +224,11 @@ async fn get_changes(e: Eng<'_>, id: String, outgoing: bool) -> Res<git::Changes
 #[tauri::command]
 async fn get_run_file(e: Eng<'_>, id: String, tree: String, path: String) -> Res<String> {
     e.file(&id, &tree, &path).await
+}
+
+#[tauri::command]
+async fn get_picture(e: Eng<'_>, id: String, name: String) -> Res<String> {
+    e.picture(&id, &name)
 }
 
 #[tauri::command]
@@ -567,7 +572,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             boot, save_config, undo_change, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
-            send_message, set_access, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_page, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, pr_target, post_review,
+            send_message, set_access, stop_run, answer_gate, set_paused, get_changes, get_run_file, get_shot, get_picture, get_page, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, pr_target, post_review,
             discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, clear_plan, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,
             delete_routine, run_routine, activity, get_pi_config, save_pi_settings, save_pi_api_key,
