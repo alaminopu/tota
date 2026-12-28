@@ -42,7 +42,9 @@ pub fn service(path: &str) -> Option<Value> {
     if path.contains("conversations.replies") {
         ASKED.fetch_add(1, Ordering::SeqCst);
         // In parts, each with the first message on top.
-        let all = talk.get(&format!("{channel}/{}", arg("ts"))).cloned().unwrap_or_default();
+        let after: f64 = arg("oldest").parse().unwrap_or(0.0);
+        let mut all = talk.get(&format!("{channel}/{}", arg("ts"))).cloned().unwrap_or_default();
+        all.retain(|m| m["ts"] == arg("ts").as_str() || m["ts"].as_str().unwrap().parse::<f64>().unwrap() > after);
         let from = arg("cursor").parse().unwrap_or(1);
         let part: Vec<&Value> = all.iter().take(1).chain(all.iter().skip(from).take(20)).collect();
         let next = if from + 20 < all.len() { (from + 20).to_string() } else { String::new() };
@@ -211,7 +213,34 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     // What others add there is a line of its own.
     TALK.lock().unwrap().get_mut(&format!("D4/{h}")).unwrap().push(m("U9", 100, "great"));
     assert_eq!(four().await, [("thread".to_string(), "great".to_string()), ("direct".to_string(), "and this?".to_string())]);
+    // Someone goes on after the user answered, and Slack can't give it for a moment: better to list it than to lose it.
+    put(&format!("D4/{h}"), vec![m("U9", 300, "in a thread, please"), m("UME", 200, "ok")]);
+    t.engine.update_secrets(|s| s.slack_token = "xoxp-2".into()).unwrap();
+    assert_eq!(four().await.len(), 1);
+    TALK.lock().unwrap().get_mut(&format!("D4/{h}")).unwrap().push(m("U9", 90, "one more thing"));
+    FAILS.store(true, Ordering::SeqCst);
+    assert_eq!(four().await, [("direct".to_string(), "in a thread, please\nand this?".to_string())]);
+    FAILS.store(false, Ordering::SeqCst);
+    assert_eq!(four().await, [("thread".to_string(), "one more thing".to_string()), ("direct".to_string(), "and this?".to_string())]);
     TALK.lock().unwrap().retain(|k, _| !k.starts_with("D4"));
+
+    // A very long thread is read in turns, and then only again for something new.
+    let long = at(1007);
+    put(&format!("C1/{long}"), std::iter::once(m("UME", 1007, "long")).chain((0..250).map(|i| m("U9", 900 - i, &format!("no {i}.")))).collect());
+    for _ in 0..3 {
+        read().await;
+    }
+    let ends = |all: Vec<(String, String, String, tota_lib::integrations::SlackMessage)>, with: &str| all.iter().any(|x| x.3.thread == long && x.2.ends_with(with));
+    let count = || ASKED.swap(0, Ordering::SeqCst);
+    count();
+    assert!(ends(read().await.0, "no 249."));
+    // Only the ones that are no longer among the channel's newest messages.
+    let idle = count();
+    assert!(idle <= 2, "{idle}");
+    TALK.lock().unwrap().get_mut(&format!("C1/{long}")).unwrap().push(m("U9", 3, "news"));
+    assert!(ends(read().await.0, "news"));
+    assert_eq!(count(), idle + 1);
+    TALK.lock().unwrap().remove(&format!("C1/{long}"));
 
     // Nothing from a channel that was taken off the list, also when its threads are known.
     let only = |list: &str| {
