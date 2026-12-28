@@ -411,7 +411,8 @@ fn setup(name: &str) -> Option<T> {
     let mut c = engine.config();
     c.daily_cap_usd = 0.0;
     engine.save_config(c).unwrap();
-    Some(T { engine, repo })
+    // Tota keeps the real path. Windows may know the temporary folder by a short name.
+    Some(T { engine, repo: dunce::canonicalize(&repo).unwrap() })
 }
 
 impl T {
