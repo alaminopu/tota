@@ -442,6 +442,9 @@ pub struct Message {
     /// user | assistant | tool | error | info | change
     pub role: String,
     pub text: String,
+    /// Files in the task's folder for pictures, which the user sent along.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
     pub at: u64,
     /// The thread it came from, when the user did not write it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -695,6 +698,8 @@ pub struct Run {
     /// Messages the agent has not been given yet.
     #[serde(default)]
     pub unsent: Vec<String>,
+    #[serde(default)]
+    pub unsent_pictures: Vec<String>,
     #[serde(default)]
     pub cost_usd: f64,
     #[serde(default)]

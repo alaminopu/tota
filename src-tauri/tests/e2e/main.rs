@@ -66,7 +66,7 @@ fn env() -> Option<&'static Env> {
         let port = rx.recv().unwrap();
         let models = json!({ "providers": { "mock": {
             "baseUrl": format!("http://127.0.0.1:{port}/v1"), "api": "openai-completions", "apiKey": "x",
-            "models": [{ "id": "m", "cost": { "input": 1000, "output": 1000, "cacheRead": 0, "cacheWrite": 0 } }]
+            "models": [{ "id": "m", "input": ["text", "image"], "cost": { "input": 1000, "output": 1000, "cacheRead": 0, "cacheWrite": 0 } }, { "id": "blind" }]
         }}});
         std::fs::write(root.join("pi/models.json"), models.to_string()).unwrap();
         std::fs::write(root.join("pi/auth.json"), r#"{"other":{"type":"api_key","key":"TOPSECRET"}}"#).unwrap();
@@ -247,6 +247,11 @@ fn script(messages: &[Value]) -> Value {
         "BASH" => vec![call("bash", json!({ "command": "echo hi" })), say("Ran it.")],
         "LOOP_ASK" => (0..5).map(|i| call("read", json!({ "path": format!("f{i}") }))).chain([call("read", json!({ "path": "a" })), call("ask_user", json!({ "question": "Tabs?" })), say("Ok.")]).collect(),
         "LOOP" => (0..20).map(|i| call("read", json!({ "path": format!("f{i}") }))).collect(),
+        "SEE" => {
+            // What it can see in the whole conversation, and next to the last message.
+            let pictures = |m: &Value| m["content"].as_array().into_iter().flatten().filter(|c| c["type"] != "text" && c.to_string().contains("iVBOR")).count();
+            vec![say(&format!("sees {} of {}", pictures(&messages[last]), messages.iter().filter(|m| m["role"] == "user").map(pictures).sum::<usize>()))]
+        }
         "FAIL" => return json!({ "error": "bad key" }),
         "SERVICE_TWICE" => {
             let get = |id: &str| call("integration_call", json!({ "server": "Tracker", "tool": "get_issue", "arguments": format!("{{\"id\":\"{id}\"}}") }));
@@ -1684,4 +1689,68 @@ async fn live_catalog() {
     let results = all.join_all().await;
     results.iter().for_each(|(ok, line)| println!("{} {line}", if *ok { "ok " } else { "BAD" }));
     assert!(results.iter().all(|(ok, _)| *ok));
+}
+
+/// One pixel, as a data address.
+const PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_go_with_the_message_to_either_agent() {
+    let Some(t) = setup("pictures") else { return };
+    let said = |r: &Run| r.messages.iter().rev().find(|m| m.role == "assistant").unwrap().text.clone();
+    let sent = |r: &Run| r.messages.iter().rev().find(|m| m.role == "user").unwrap().pictures.clone();
+    let two = vec![PIXEL.to_string(); 2];
+    for agent in ["", "claude-code"] {
+        let mut c = t.engine.config();
+        c.agent = agent.into();
+        t.engine.save_config(c).unwrap();
+        let id = t.start_with("SEE this", "ask", |r| r.pictures = two.clone()).await;
+        let r = t.done(&id).await;
+        assert_eq!(said(&r), "sees 2 of 2", "{agent}: {r:#?}");
+        // Kept beside the task, not in it, and only given out by the name it was sent under.
+        assert!(!serde_json::to_string(&r).unwrap().contains("iVBOR"));
+        assert_eq!(t.engine.picture(&id, &sent(&r)[1]).unwrap(), PIXEL);
+        assert!(t.engine.picture(&id, "../../state.json").is_err());
+        // A later one goes along once, and the earlier ones are still in the conversation.
+        t.engine.send_with(&id, "SEE more", &two[..1]).unwrap();
+        let r = t.done(&id).await;
+        assert_eq!(said(&r), "sees 1 of 3", "{agent}: {r:#?}");
+        assert!(r.unsent_pictures.is_empty());
+        t.engine.send(&id, "SEE nothing new").unwrap();
+        assert_eq!(said(&t.done(&id).await), "sees 0 of 3");
+        // Without its session it gets everything again.
+        std::fs::remove_file(r.session_file.as_ref().unwrap()).unwrap();
+        t.engine.send(&id, "SEE").unwrap();
+        assert_eq!(said(&t.done(&id).await), "sees 3 of 3");
+        t.engine.delete(&id).await.unwrap();
+        assert!(!t.engine.paths.shots(&id).exists());
+    }
+
+    // One sent while the task works reaches it too.
+    let id = t.start("LOOP_ASK", "ask").await;
+    t.until(&id, "the question", |r| !r.gates.is_empty()).await;
+    t.engine.send_with(&id, "SEE it now", &two).unwrap();
+    let g = t.engine.get_run(&id).unwrap().gates[0].id.clone();
+    t.engine.answer(&id, &g, json!({ "answer": "yes" })).unwrap();
+    assert_eq!(said(&t.done(&id).await), "sees 2 of 2");
+
+    // What no model can read is refused before anything is said.
+    let before = t.engine.get_run(&id).unwrap().messages.len();
+    let files = || std::fs::read_dir(t.engine.paths.shots(&id)).unwrap().count();
+    let kept = files();
+    for bad in ["data:image/svg+xml;base64,PHN2Zz4=", "data:image/png;base64,", "data:image/png;base64,a b", "https://example.com/x.png"] {
+        assert!(t.engine.send_with(&id, "SEE", &[PIXEL.into(), bad.into()]).is_err(), "{bad}");
+    }
+    assert!(t.engine.send_with(&id, "SEE", &vec![PIXEL.to_string(); 9]).unwrap_err().contains("at most 8"));
+    // Nor is one left behind when the message itself can't go.
+    t.engine.set_paused(true);
+    assert!(t.engine.send_with(&id, "SEE", &two).unwrap_err().contains("paused"));
+    t.engine.set_paused(false);
+    assert_eq!((t.engine.get_run(&id).unwrap().messages.len(), files()), (before, kept));
+
+    // A model that can't see still gets the words, and Tota knows which ones those are.
+    assert_eq!(tota_lib::pi_config::get_pi_config().await.blind, ["mock/blind"]);
+    let id = t.start_with("SEE this", "ask", |r| (r.pictures, r.model) = (two.clone(), Some("mock/blind".into()))).await;
+    let r = t.done(&id).await;
+    assert!(r.status == Status::Done && said(&r) == "sees 0 of 0", "{r:#?}");
 }

@@ -52,6 +52,16 @@ export default function App() {
     setSettingsTab('agent');
     go('settings');
   };
+  // A file dropped beside the message box would open in place of the app.
+  useEffect(() => {
+    const keep = (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault();
+    window.addEventListener('dragover', keep);
+    window.addEventListener('drop', keep);
+    return () => {
+      window.removeEventListener('dragover', keep);
+      window.removeEventListener('drop', keep);
+    };
+  }, []);
   const hasProject = useRef(false);
   hasProject.current = !!ws?.exists;
   const openProject = async (path: string, tab: ProjectTab = 'overview') => {

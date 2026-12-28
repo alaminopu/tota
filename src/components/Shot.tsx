@@ -2,34 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Message } from '../lib/types';
+import { useKept } from '../lib/pictures';
 import { still } from './ui';
-
-// Pictures never change, and the same one shows in the conversation and with the result.
-const known = new Map<string, Promise<string>>();
-function picture(run: string, message: string) {
-  const key = `${run}:${message}`;
-  let got = known.get(key);
-  if (!got) {
-    got = api.shot(run, message);
-    known.set(key, got);
-    got.catch(() => known.delete(key));
-    if (known.size > 40) known.delete(known.keys().next().value!);
-  }
-  return got;
-}
 
 /** A picture the agent took of the running app. Click to see it in full. */
 export default function Shot({ run, m }: { run: string; m: Message }) {
-  const [src, setSrc] = useState<string | null>(null);
-  const [gone, setGone] = useState(false);
+  const { src, gone } = useKept(`${run}:${m.id}`, () => api.shot(run, m.id));
   const [full, setFull] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    picture(run, m.id).then((s) => alive && setSrc(s), () => alive && setGone(true));
-    return () => {
-      alive = false;
-    };
-  }, [run, m.id]);
   if (gone) return null;
   return (
     <figure className="shot">
@@ -42,7 +21,7 @@ export default function Shot({ run, m }: { run: string; m: Message }) {
   );
 }
 
-function Full({ src, caption, onClose }: { src: string; caption: string; onClose: () => void }) {
+export function Full({ src, caption, onClose }: { src: string; caption: string; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => box.current?.showModal(), []);
   const close = () => {

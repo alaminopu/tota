@@ -5,6 +5,7 @@ export const api = {
   boot: () => invoke<T.Boot>('boot'),
   saveConfig: (config: T.Config) => invoke<{ saved: boolean; value: T.Config }>('save_config', { config }),
   undoChange: (id: string, message: string) => invoke<void>('undo_change', { id, message }),
+  picture: (id: string, name: string) => invoke<string>('get_picture', { id, name }),
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
   page: (id: string, message: string) => invoke<string>('get_page', { id, message }),
   /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */
@@ -19,7 +20,7 @@ export const api = {
   saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
-  send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }) => invoke<void>('send_message', { id, text, edits }),
+  send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }, pictures: string[] = []) => invoke<void>('send_message', { id, text, edits, pictures }),
   stop: (id: string) => invoke<void>('stop_run', { id }),
   answer: (id: string, gate: string, response: unknown) =>
     invoke<void>('answer_gate', { id, gate, response }),

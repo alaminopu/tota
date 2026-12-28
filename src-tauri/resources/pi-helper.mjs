@@ -15,11 +15,16 @@ const pi = await ModelRuntime.create();
 if (action === "info") {
 	const { defaultModelPerProvider = {} } = await load("core/model-resolver.js").catch(() => ({}));
 	const models = {};
-	for (const m of await pi.getAvailable()) (models[m.provider] ??= []).push(m.id);
+	// The ones that can't be shown a picture.
+	const blind = [];
+	for (const m of await pi.getAvailable()) {
+		(models[m.provider] ??= []).push(m.id);
+		if (m.input && !m.input.includes("image")) blind.push(`${m.provider}/${m.id}`);
+	}
 	const recommended = {};
 	for (const [p, ids] of Object.entries(models)) recommended[p] = ids.includes(defaultModelPerProvider[p]) ? defaultModelPerProvider[p] : ids[0];
 	const kinds = Object.fromEntries((await pi.listCredentials()).map((c) => [c.providerId, c.type]));
-	send({ recommended, kinds });
+	send({ recommended, kinds, blind });
 } else if (action === "login") {
 	await pi.login(provider, "oauth", {
 		prompt: async (p) => {

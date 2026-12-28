@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CheckCheck, Eye, Folder, GitBranch, ListChecks, Pencil, Rocket } from 'lucide-react';
+import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, ListChecks, Pencil, Rocket } from 'lucide-react';
 import type { Access, Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { baseName, canEdit, isActive, plural } from '../lib/format';
+import { blindModel, MAX_PICTURES, ONLY_PICTURES, picturesIn, readPicture, type Picture } from '../lib/pictures';
 import Picker from './Picker';
+import { Waiting } from './Pictures';
 import { ModeIcon, useMarker, radio, radioKeys } from './ui';
 
 const HINTS: Record<Mode, string> = {
@@ -44,13 +46,14 @@ export const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note
 /** Unsent text and choices. Kept by the app, so every box shows the same draft and closing one loses nothing. */
 export function useDrafts() {
   const [texts, setTexts] = useState<Record<string, string>>({});
+  const [pictures, setPictures] = useState<Record<string, Picture[]>>({});
   const [options, setOptions] = useState({ mode: 'code' as Mode, withLocal: null as boolean | null });
   /** What the task may do, by task id or kind of new task. Unset means the default. */
   const [access, setAccess] = useState<Record<string, Access | undefined>>({});
   /** Drafts being sent, by task id or `new`. */
   const [sending, setSending] = useState<Record<string, boolean>>({});
   const locks = useRef(new Set<string>());
-  return { texts, setTexts, options, setOptions, access, setAccess, sending, setSending, locks: locks.current };
+  return { texts, setTexts, pictures, setPictures, options, setOptions, access, setAccess, sending, setSending, locks: locks.current };
 }
 
 /** The bar at the bottom: starts a task, or replies to the open one. */
@@ -76,10 +79,26 @@ export default function Composer({
   const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
   const key = run?.id ?? (parent ? `sub:${parent}` : project ? `new:${project}` : 'new');
   const text = drafts.texts[key] ?? '';
+  const pictures = drafts.pictures[key] ?? [];
   const busy = !!drafts.sending[key];
+  const fileRef = useRef<HTMLInputElement>(null);
+  // Counts, as moving onto something inside the box also leaves the box.
+  const [over, setOver] = useState(0);
   const setText = (v: string) => drafts.setTexts((d) => ({ ...d, [key]: v }));
   const ws = run || !project || tota.workspace?.path === project ? tota.workspace : null;
   const projects = tota.config?.recentWorkspaces ?? [];
+  const blind = pictures.length > 0 && blindModel(tota, run, ws?.path);
+  const setPictures = (change: (now: Picture[]) => Picture[]) => drafts.setPictures((d) => ({ ...d, [key]: change(d[key] ?? []) }));
+  const add = async (files: File[]) => {
+    if (!files.length || busy || !ws?.exists) return;
+    const read = await Promise.allSettled(files.slice(0, MAX_PICTURES).map(readPicture));
+    const good = read.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const bad = read.find((r) => r.status === 'rejected');
+    setPictures((now) => [...now, ...good].slice(0, MAX_PICTURES));
+    if (bad) tota.say(bad.reason.message, true);
+    else if (pictures.length + files.length > MAX_PICTURES) tota.say(`A message takes up to ${MAX_PICTURES} pictures.`, true);
+    inputRef.current?.focus();
+  };
   const closed = run?.outcome === 'discarded';
   const modes = useMarker<HTMLDivElement>();
   // Only Code starts with edits on. A read-only task can be switched once it has finished.
@@ -104,17 +123,19 @@ export default function Composer({
   }, [text, key]);
 
   const submit = async () => {
-    const prompt = text.trim();
+    const prompt = text.trim() || (pictures.length ? ONLY_PICTURES : '');
+    const sent = pictures.map((p) => p.src);
     if (!prompt || drafts.locks.has(key)) return;
     drafts.locks.add(key);
     drafts.setSending((s) => ({ ...s, [key]: true }));
     const ok = await tota.attempt(async () => {
       if (run) {
-        await api.send(run.id, prompt, copies ? { planFirst: access === 'plan', autopilot: access === 'auto', noAsk: access === 'auto' || access === 'free', includeUncommitted: canAddLocal && withLocal } : undefined);
+        await api.send(run.id, prompt, copies ? { planFirst: access === 'plan', autopilot: access === 'auto', noAsk: access === 'auto' || access === 'free', includeUncommitted: canAddLocal && withLocal } : undefined, sent);
         return;
       }
       const started = await api.start({
         prompt,
+        pictures: sent,
         mode,
         workspace: ws!.path,
         planFirst: access === 'plan',
@@ -128,6 +149,7 @@ export default function Composer({
     });
     if (ok) {
       setText('');
+      setPictures(() => []);
       // Editing is never left on by accident where it is not the default.
       if (run || mode !== 'code') drafts.setAccess((a) => ({ ...a, [slot]: undefined }));
     }
@@ -137,8 +159,21 @@ export default function Composer({
 
   if (closed) return null;
   return (
-    <div className="shelf">
+    <div
+      className={`shelf ${over > 0 ? 'over' : ''}`}
+      onDragEnter={(e) => e.dataTransfer.types.includes('Files') && setOver((n) => n + 1)}
+      onDragLeave={(e) => e.dataTransfer.types.includes('Files') && setOver((n) => Math.max(0, n - 1))}
+      onDrop={(e) => {
+        setOver(0);
+        const files = [...e.dataTransfer.files];
+        if (!files.length) return;
+        const images = files.filter((f) => f.type.startsWith('image/'));
+        if (images.length < files.length) tota.say('Only pictures can be added to a message.', true);
+        void add(images);
+      }}
+    >
       <div className="composer">
+        <Waiting pictures={pictures} disabled={busy} onRemove={(id) => setPictures((now) => now.filter((p) => p.id !== id))} />
         <textarea
           ref={inputRef}
           rows={1}
@@ -148,6 +183,12 @@ export default function Composer({
           aria-label={run ? 'Reply to this task' : 'New task'}
           placeholder={run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : `${HINTS[mode]}${mode !== 'review' ? `${project ? ` in ${baseName(project)}` : ''}…` : ''}`}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const images = picturesIn(e.clipboardData);
+            if (!images.length) return;
+            e.preventDefault();
+            void add(images);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -178,7 +219,28 @@ export default function Composer({
               onChange={(a) => edits ? void tota.attempt(() => api.setAccess(run.id, a as 'edit' | 'free' | 'auto')) : drafts.setAccess((all) => ({ ...all, [slot]: a }))}
             />
           )}
-          <button className="send" aria-label="Send" disabled={!text.trim() || busy || !ws?.exists} onClick={() => void submit()}>
+          {blind && (
+            <span className="blind" title="Choose another model in Settings, or for this project">
+              <EyeOff size={13} />
+              {blind} can’t see pictures
+            </span>
+          )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              void add([...(e.target.files ?? [])]);
+              // So that the same file can be chosen again.
+              e.target.value = '';
+            }}
+          />
+          <button className="attach" aria-label="Add a picture" title="Add a picture. You can also paste or drop one" disabled={busy || !ws?.exists || pictures.length >= MAX_PICTURES} onClick={() => fileRef.current?.click()}>
+            <ImagePlus size={16} />
+          </button>
+          <button className="send" aria-label="Send" disabled={(!text.trim() && !pictures.length) || busy || !ws?.exists} onClick={() => void submit()}>
             <ArrowUp size={16} strokeWidth={2.4} />
           </button>
         </div>
