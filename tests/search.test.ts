@@ -23,7 +23,7 @@ test('shows a few before anything is typed, and never a wall', () => {
 });
 
 test('every setting can be found, under the name on its row and on the right tab', async () => {
-  const read = (f: string) => Bun.file(new URL(`../src/components/${f}.tsx`, import.meta.url)).text();
+  const read = async (f: string) => (await Bun.file(new URL(`../src/components/${f}.tsx`, import.meta.url)).text()).replaceAll('\r\n', '\n');
   const view = await read('SettingsView');
   const part = (name: string) => view.slice(view.indexOf(`function ${name}(`)).split(/\n}\n/)[0];
   const tabs = { agent: await read('AgentTab'), automation: await read('Automation'), appearance: part('AppearanceTab') + part('MenuBar'), limits: part('LimitsTab') };

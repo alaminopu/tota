@@ -759,7 +759,9 @@ impl Engine {
     }
 
     /// Goes on with a task that ended in an error, with another model if one is given.
-    pub fn try_again(self: &Arc<Self>, id: &str, model: Option<&str>) -> Result<(), String> {
+    pub async fn try_again(self: &Arc<Self>, id: &str, model: Option<&str>) -> Result<(), String> {
+        // It says that it failed a moment before it lets go.
+        drop(self.reserve_soon(id).await?);
         let r = self.get_run(id)?;
         if r.outcome.as_deref() == Some("discarded") {
             return Err("This task's changes were discarded. Start a new task instead.".into());
@@ -776,6 +778,8 @@ impl Engine {
         self.say(id, "info", model.map_or("Trying again.".into(), |m| format!("Trying again with {}.", m.split_once('/').map_or(m, |(_, name)| name))));
         self.update(id, |r| {
             crate::care::forget(r);
+            // The user is here, so what stopped Autopilot is over, as with a message from them.
+            (r.auto_held, r.auto_rounds, r.auto_sha, r.care_rounds) = (false, 0, None, 0);
             if let Some(m) = model {
                 r.model = Some(m.into());
             }
