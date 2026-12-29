@@ -480,6 +480,11 @@ pub async fn move_onto(repo: &Path, worktree: &Path, own: &str, have: &str, head
     Ok(true)
 }
 
+/// Whether `commit` has `other` among its ancestors, or is the same.
+pub async fn contains(repo: &Path, commit: &str, other: &str) -> bool {
+    git(repo, &["merge-base", "--is-ancestor", other, commit]).await.is_ok()
+}
+
 /// The newest commit of a branch on the remote, fetched.
 pub async fn fetch_tip(repo: &Path, branch: &str) -> Result<String, String> {
     let name = format!("refs/heads/{branch}");

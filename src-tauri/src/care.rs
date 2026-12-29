@@ -78,7 +78,7 @@ pub async fn set(e: &Arc<Engine>, id: &str, on: bool) -> Result<(), String> {
             // At its step limit it still waits for an answer to that.
             r.auto_held &= !r.gates.is_empty();
             // Stopped or failed, it goes on from what it has.
-            if matches!(r.status, Status::Stopped | Status::Error) {
+            if matches!(r.status, Status::Stopped | Status::Error) || r.status == Status::Review && r.join.is_some() {
                 r.status = Status::Done;
             }
         }
@@ -266,7 +266,7 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
     if !r.caring {
         return;
     }
-    if r.join.is_some() {
+    if r.join.is_some() && e.changes(id, true).await.is_ok_and(|c| c.files.is_empty()) {
         // Its files are the same as there. Whether an empty pull request is any use is for the user to say.
         e.hand_back(id, "With the conflicts settled, the pull request changes nothing that is not on the branch it goes to already. You may want to close it.");
     }
@@ -418,6 +418,8 @@ pub async fn combine(e: &Arc<Engine>, id: &str) -> Watch {
             Ok(false) => return fine(format!("Waits until {} sees that it no longer conflicts.", if crate::gitlab::is_mr(&pr.url) { "GitLab" } else { "GitHub" })),
             Err(miss) => return missed(e, id, miss),
         }
+    } else if let Err(miss) = keep_up(e, id).await {
+        return missed(e, id, miss);
     }
     let Some(join) = e.get_run(id).ok().and_then(|r| r.join) else { return fine("Working on it.") };
     let text = crate::desk::with_notes(&e.config(), &r.workspace, "ownPrs", settle(&pr.base, &join));
@@ -431,6 +433,39 @@ pub async fn combine(e: &Arc<Engine>, id: &str) -> Watch {
         true
     });
     fine("Settling the conflicts.")
+}
+
+/// Someone pushed to the pull request in the middle of a merge: add that to it, and keep what is settled already.
+async fn keep_up(e: &Engine, id: &str) -> Result<(), Miss> {
+    let r = e.get_run(id).map_err(Miss::Later)?;
+    let (Some(wt), Some(mine), Some(join)) = (&r.worktree, &r.published_sha, &r.join) else { return Ok(()) };
+    let (repo, wt) = (Path::new(&r.workspace), Path::new(wt));
+    let _hold = e.reserve(id).map_err(Miss::Later)?;
+    let branch = r.onto.as_ref().map(|o| o.branch.clone()).or(r.branch.clone()).unwrap_or_default();
+    // Asked where it is pushed to, as that is what refuses a push. Not knowing is no reason to have the agent start.
+    let head = git::fetch_tip(repo, &branch).await.map_err(Miss::Later)?;
+    if git::contains(repo, mine, &head).await {
+        return Ok(());
+    }
+    if !git::contains(repo, &head, mine).await {
+        return Err(Miss::Stop("Someone rewrote the pull request's branch, so the task's copy no longer fits it.".into()));
+    }
+    // The merge as it stands now, only to add the new commits to it.
+    let now = e.tree_now(&r).await.map_err(Miss::Stop)?;
+    let half = git::commit(repo, &now, &[mine, &join.sha], "Merge in progress", "").await.map_err(Miss::Stop)?;
+    let (tree, more) = git::merged(repo, &half, &head).await.map_err(Miss::Stop)?;
+    git::put_tree(repo, wt, &half, &tree).await.map_err(Miss::Stop)?;
+    e.update(id, |r| {
+        r.published_sha = Some(head);
+        if let Some(j) = &mut r.join {
+            j.tree = tree;
+            j.files.extend(more);
+            j.files.sort();
+            j.files.dedup();
+        }
+    });
+    e.say(id, "info", "Took over the newest commits of the pull request.");
+    Ok(())
 }
 
 /// False if there are none after all.

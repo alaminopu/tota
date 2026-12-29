@@ -548,3 +548,55 @@ async fn conflicts_on_the_users_own_pull_request_are_settled_before_anything_was
     c.t.until(&id, "the merge", |r| r.messages.iter().any(|m| m.text.starts_with("Pushed updates"))).await;
     assert_eq!(c.at(&c.tip(), " -s --format=%P"), format!("{first} {main}"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_that_arrives_during_a_merge_becomes_part_of_it() {
+    let Some(c) = opened("care-conflict-late").await else { return };
+    let main = c.main_moves();
+    c.note("LEAVE it");
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the stop", |r| r.auto_held).await;
+    c.round().await;
+    // Someone pushes to the pull request, which would make a push of the old merge fail for good.
+    let branch = c.run().branch.unwrap();
+    sh(&c.t.repo, &format!("cd ../else && git fetch -q && git checkout -q {branch} && echo late > late.txt && git add -A && git commit -qm late && git push -q origin {branch}"));
+    let late = c.tip();
+    c.show("NONE", &[]);
+    c.note("Take care");
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the merge", |r| r.messages.iter().any(|m| m.text.starts_with("Pushed updates"))).await;
+    let tip = c.tip();
+    assert_eq!(c.at(&tip, " -s --format=%P"), format!("{late} {main}"));
+    assert_eq!((c.at(&tip, ":late.txt"), c.at(&tip, ":hello.txt"), c.at(&tip, ":auto.txt")), ("late".into(), "hello and theirs".into(), "half".into()), "what was there before is kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_that_comes_too_late_is_made_up_for_without_the_user() {
+    let Some(c) = opened("care-conflict-race").await else { return };
+    let main = c.main_moves();
+    c.note("SLOWLY");
+    let branch = c.run().branch.unwrap();
+    let n = tool(&c.run(), "bash").len();
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the merge", |r| r.caring && tool(r, "bash").len() > n).await;
+    sh(&c.t.repo, &format!("cd ../else && git fetch -q && git checkout -q {branch} && echo late > late.txt && git add -A && git commit -qm late && git push -q origin {branch}"));
+    let late = c.tip();
+    c.t.until(&c.id, "the refusal", |r| r.messages.iter().any(|m| m.text.starts_with("Someone pushed to the pull request meanwhile"))).await;
+    // The round ends a moment after that. The app looks again minutes later.
+    c.t.until(&c.id, "the end of the round", |r| !r.caring && !c.t.engine.held(&c.id)).await;
+    // While the remote can't be asked, no round is spent on a push that would fail again.
+    let rounds = c.run().care_rounds;
+    sh(&c.t.repo, "mv ../github.git ../away.git");
+    c.t.engine.refresh_prs().await;
+    let r = c.run();
+    sh(&c.t.repo, "mv ../away.git ../github.git");
+    assert!(!r.active() && r.care_rounds == rounds && c.watch().1.contains("could not be fetched"), "{r:#?}");
+
+    c.show("NONE", &[]);
+    c.note("Take care");
+    let r = c.round().await;
+    assert!(!r.auto_held && r.join.is_none(), "{r:#?}");
+    let tip = c.tip();
+    assert_eq!(c.at(&tip, " -s --format=%P"), format!("{late} {main}"));
+    assert_eq!((c.at(&tip, ":late.txt"), c.at(&tip, ":hello.txt")), ("late".into(), "hello and theirs".into()));
+}
