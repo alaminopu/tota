@@ -314,6 +314,7 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     run_routine: ({ id }) => {
       const r = boot.routines.find((x) => x.id === id)!;
       const made = start({ prompt: r.instruction, title: r.title, mode: r.mode, workspace: r.workspace });
+      show(find(made.id), { routineId: id });
       routines(boot.routines.map((x) => (x.id === id ? { ...x, lastFiredAt: Date.now(), history: [...(x.history ?? []), { at: Date.now(), title: r.title, runId: made.id, times: 1 }] } : x)));
     },
     save_integration: ({ server: s }) => {

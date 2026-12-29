@@ -13,7 +13,7 @@ export interface Past {
   times: number;
 }
 
-const ENDED: Partial<Record<Run['status'], [How, string]>> = { error: ['failed', 'Failed'], stopped: ['stopped', 'Stopped'] };
+const ENDED: Partial<Record<Run['status'], [How, string]>> = { error: ['failed', 'Failed'], stopped: ['stopped', 'Stopped'], done: ['ok', 'Done'] };
 
 function ofRun(r: Run): Past {
   const how: How = r.status === 'error' ? 'failed' : r.status === 'stopped' ? 'stopped' : needsYou(r) ? 'needs' : isActive(r.status) ? 'works' : 'ok';
@@ -30,7 +30,7 @@ export function pastOf(routine: Routine, runs: Run[]): Past[] {
       return ofRun(run);
     }
     if (f.error) return { key: `e${f.at}`, at: f.at, how: 'failed', title: 'Could not start', text: f.error, times: f.times };
-    const [how, text] = (f.ended && ENDED[f.ended]) ?? (['ok', 'Done'] as const);
+    const [how, text] = (f.ended && ENDED[f.ended]) || (['stopped', 'Waited for you'] as const);
     return { key: f.runId ?? `${f.at}`, at: f.at, how, title: f.title, text: `${text}, then deleted`, times: 1 };
   });
   return [...past, ...[...mine.values()].map(ofRun)].sort((a, b) => b.at - a.at);
@@ -55,6 +55,11 @@ export function nextRun(r: Routine, now = Date.now()): number | null {
 export function whenNext(at: number, now = Date.now()) {
   if (at - now < 60_000) return 'in a moment';
   if (at - now < 3_600_000) return `in ${Math.round((at - now) / 60_000)} min`;
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
   const time = new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  return new Date(at).toDateString() === new Date(now).toDateString() ? `at ${time}` : `tomorrow at ${time}`;
+  const day = new Date(at).toDateString();
+  if (day === new Date(now).toDateString()) return `at ${time}`;
+  if (day === next.toDateString()) return `tomorrow at ${time}`;
+  return `${new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} at ${time}`;
 }

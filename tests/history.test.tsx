@@ -23,6 +23,8 @@ test('the history tells how each run ended, also of tasks that are gone or from 
   expect(past.map((p) => [p.at, p.how])).toEqual([[50, 'needs'], [40, 'works'], [30, 'failed'], [20, 'failed'], [10, 'failed'], [5, 'ok']]);
   expect(past[3]).toMatchObject({ text: 'Slack is not connected.', times: 9 });
   expect(past[4].text).toContain('deleted');
+  // Nobody decided about it, so it didn't work out.
+  for (const ended of ['review', 'waiting', null] as const) expect(pastOf(routine({ history: [{ at: 1, title: 'T', runId: 'gone', ended, times: 1 }] }), [])[0].how).toBe('stopped');
 });
 
 test('a routine shows whether it worked, or that it has not run', () => {
@@ -43,6 +45,9 @@ test('a schedule says when it runs next, the way Rust decides it', () => {
   expect(nextRun(routine({ createdAt: at(1, 28) }), at(11))).toBe(at(11));
   const every = routine({ createdAt: at(8), trigger: { ...routine().trigger, everyMinutes: 90 } });
   expect(whenNext(nextRun(every, at(9))!, at(9))).toBe('in 30 min');
+  expect(whenNext(at(9, 30), at(10))).toStartWith('tomorrow at ');
+  expect(whenNext(at(10, 31), at(10))).toMatch(/31.* at /);
+  expect(whenNext(at(10, 31), at(10))).not.toContain('tomorrow');
   expect(nextRun(routine({ enabled: false }), at(8))).toBeNull();
   expect(nextRun(routine({ trigger: { ...routine().trigger, kind: 'slack' } }), at(8))).toBeNull();
 });

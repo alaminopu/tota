@@ -72,7 +72,13 @@ fn failed(history: &mut Vec<Firing>, why: &str) {
 pub fn forget_run(engine: &Engine, run: &Run) -> Result<(), String> {
     let Some(id) = &run.routine_id else { return Ok(()) };
     engine.update_routines(|all| {
-        for f in all.iter_mut().filter(|r| r.id == *id).flat_map(|r| &mut r.history).filter(|f| f.run_id.as_deref() == Some(&run.id)) {
+        let Some(r) = all.iter_mut().find(|r| r.id == *id) else { return };
+        if !r.history.iter().any(|f| f.run_id.as_deref() == Some(&run.id)) {
+            // It is from before there was a history.
+            note(&mut r.history, Firing { at: run.created_at, title: run.title.clone(), run_id: Some(run.id.clone()), times: 1, ..Default::default() });
+            r.history.sort_by_key(|f| f.at);
+        }
+        for f in r.history.iter_mut().filter(|f| f.run_id.as_deref() == Some(&run.id)) {
             f.ended = Some(run.status);
         }
     })
@@ -264,7 +270,7 @@ async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<()
     // The task runs already, so this is no reason to call it failed.
     let _ = engine.update_routines(|all| {
         if let Some(x) = all.iter_mut().find(|x| x.id == r.id) {
-            note(&mut x.history, Firing { at: run.created_at, title: run.title, run_id: Some(run.id), ..Default::default() });
+            note(&mut x.history, Firing { at: run.created_at, title: run.title, run_id: Some(run.id), times: 1, ..Default::default() });
         }
     });
     Ok(())

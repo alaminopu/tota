@@ -1349,6 +1349,20 @@ async fn routines_respect_limits_and_retry_failed_starts() {
     let past = e.routines()[0].history.clone();
     assert_eq!(past.iter().map(|f| f.error.is_some()).collect::<Vec<_>>(), [true, true, false], "{past:?}");
     assert_eq!((past[2].run_id.as_ref(), past[2].title.as_str(), past[2].ended), (Some(&run), "S", Some(status)));
+    // One from before there was a history is not lost either.
+    e.update_routines(|all| (all[0].last_fired_at, all[0].created_at, all[0].trigger.every_minutes) = (None, 0, 5)).unwrap();
+    routines::tick(&e).await;
+    let run = e.list_runs()[0].id.clone();
+    e.update_routines(|all| all[0].history.retain(|f| f.run_id.as_ref() != Some(&run))).unwrap();
+    for _ in 0..600 {
+        if !e.get_run(&run).unwrap().active() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    e.delete(&run).await.unwrap();
+    let past = e.routines()[0].history.clone();
+    assert!(past.len() == 4 && past[3].run_id.as_ref() == Some(&run) && past[3].ended.is_some(), "{past:?}");
     let kept: Vec<Routine> = serde_json::from_str(&std::fs::read_to_string(e.paths.routines()).unwrap()).unwrap();
     assert_eq!(kept[0].history, past);
 }
