@@ -303,6 +303,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
         <strong title={isMr(pr.url) ? 'Merge request' : 'Pull request'}>{pr.number ? `${isMr(pr.url) ? '!' : '#'}${pr.number}` : isMr(pr.url) ? 'Merge request' : 'Pull request'}</strong>
         <Bits>
           {pr.state === 'OPEN' && checks && <Bit icon={checks[0]} tone={checks[1]} name={checks[2]} />}
+          {pr.state === 'OPEN' && pr.conflicts && <Bit icon={AlertTriangle} tone="coral" name={`Conflicts with ${pr.base || 'the branch it goes to'}`}>Conflicts</Bit>}
           {review && <Bit icon={review[0]} tone={review[1]} name={review[2]} />}
           {watching && !watch && <Bit icon={Rocket} tone="violet" name={watching}>{watching}</Bit>}
         </Bits>
@@ -312,7 +313,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
           <button
             className={`btn care ${cared ? 'on' : ''}`}
             aria-pressed={cared}
-            title={cared ? 'Tota fixes failing checks, takes up review comments, pushes, and replies in your name. Reviewers resolve their comments. Click to stop' : 'Fix failing checks and take up review comments until it is merged. Tota pushes and replies in your name. Reviewers resolve their comments'}
+            title={cared ? 'Tota fixes failing checks, settles conflicts, takes up review comments, pushes, and replies in your name. Reviewers resolve their comments. Click to stop' : 'Fix failing checks, settle conflicts and take up review comments until it is merged. Tota pushes and replies in your name. Reviewers resolve their comments'}
             onClick={() => void tota.attempt(() => api.lookAfter(run.id, !cared), cared ? 'Tota no longer looks after it' : 'Tota looks after it from here')}
           >
             <HeartHandshake size={14} />

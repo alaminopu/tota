@@ -1,5 +1,5 @@
 //! Looking after an open pull request until it is merged: the task behind it takes up what reviewers write, pushes
-//! what it changes and answers each comment. Whether that settles it is for the reviewer to say, so Tota never
+//! what it changes and answers each comment. It also settles conflicts with the branch it goes to. Whether that settles it is for the reviewer to say, so Tota never
 //! resolves one. Failing checks go the way they go on
 //! Autopilot, see `Engine::follow_pr`.
 
@@ -7,7 +7,7 @@ use crate::engine::{Engine, unmarked, untrusted_block};
 use crate::git;
 use crate::integrations::{self, Talk};
 use crate::proposals::reply;
-use crate::store::{Ask, Run, Status, Watch};
+use crate::store::{Ask, Join, Run, Status, Watch};
 use crate::util::{now_ms, truncate};
 use serde_json::Value;
 use std::path::Path;
@@ -27,6 +27,7 @@ const MAX_REPLY: usize = 3000;
 /// How long it waits after the task failed, each time in a row. A model can be out of reach for a while.
 const AGAIN_MS: [u64; 3] = [5 * 60_000, 30 * 60_000, 2 * 3_600_000];
 const HEAD: &str = "Reviewers commented on the pull request.";
+const JOINED: &str = "The pull request conflicts with the branch it goes to.";
 
 /// Whether this is a round about review comments, which ends with answers to them.
 pub fn may(r: &Run) -> bool {
@@ -112,6 +113,10 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
     }
     if r.care_after > now_ms() {
         return Now::Busy(trouble(format!("The task failed. It tries again in {} min.", (r.care_after - now_ms()).div_ceil(60_000))));
+    }
+    // Its copy is in the middle of a merge, which comes first.
+    if r.join.is_some() {
+        return Now::Quiet;
     }
     let repo = Path::new(&r.workspace);
     let talks = match integrations::talks(e, &pr.url, &r.care_seen, repo).await {
@@ -261,6 +266,9 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
     if !r.caring {
         return;
     }
+    if r.join.is_some() {
+        e.hand_back(id, "It did not settle the conflicts with the branch the pull request goes to.");
+    }
     if may(&r) && r.asked.iter().all(|a| a.reply.is_none()) {
         e.hand_back(id, "It left the review comments without an answer.");
     }
@@ -335,6 +343,7 @@ async fn post(e: &Engine, id: &str, r: &Run) -> Option<(Vec<Ask>, String)> {
 /// This round did not come to its end, or the user said something new before its answers were posted. What was asked
 /// counts as new again.
 pub fn forget(r: &mut Run) {
+    r.unsent.retain(|t| !t.starts_with(JOINED));
     if r.caring || !r.asked.is_empty() {
         r.care_seen.retain(|s| !r.asked.iter().any(|a| a.last == *s));
         r.asked.clear();
@@ -381,6 +390,87 @@ pub async fn catch_up(e: &Engine, id: &str) -> Result<(), Miss> {
     });
     e.say(id, "info", "Took over the newest commits of the pull request.");
     Ok(())
+}
+
+/// The pull request can't be merged: bring in what is new on the branch it goes to, and have the agent settle the
+/// conflicts. What comes of it is one commit with both sides, so nothing is ever pushed by force.
+pub async fn combine(e: &Arc<Engine>, id: &str) -> Watch {
+    let Ok(r) = e.get_run(id) else { return fine("") };
+    let Some(pr) = &r.pr else { return fine("") };
+    let base = if pr.base.is_empty() { "the branch it goes to".to_string() } else { format!("`{}`", pr.base) };
+    if !r.care {
+        return trouble(format!("It conflicts with {base}. Choose Look after it to have Tota settle that."));
+    }
+    if r.care_rounds >= MAX_ROUNDS {
+        return e.hand_back(id, &format!("It conflicts with {base}, and Tota went on by itself {MAX_ROUNDS} times already."));
+    }
+    if let Err(why) = e.check_task(id) {
+        return trouble(format!("It conflicts with {base}. {why}"));
+    }
+    // After a round that was cut off, its copy has it already.
+    if r.join.is_none() {
+        if let Err(miss) = catch_up(e, id).await {
+            return missed(e, id, miss);
+        }
+        match bring_in(e, id, &pr.base).await {
+            Ok(true) => {}
+            Ok(false) => return fine(format!("Waits until {} sees that it no longer conflicts.", if crate::gitlab::is_mr(&pr.url) { "GitLab" } else { "GitHub" })),
+            Err(miss) => return missed(e, id, miss),
+        }
+    }
+    let Some(join) = e.get_run(id).ok().and_then(|r| r.join) else { return fine("Working on it.") };
+    let text = crate::desk::with_notes(&e.config(), &r.workspace, "ownPrs", settle(&pr.base, &join));
+    e.go_on(id, &format!("The pull request conflicts with {base}. Tota is settling that."), |r| {
+        if !r.care || r.auto_held || r.join.is_none() {
+            return false;
+        }
+        r.care_rounds += 1;
+        (r.auto_rounds, r.auto_sha) = (0, None);
+        r.unsent.push(text);
+        true
+    });
+    fine("Settling the conflicts.")
+}
+
+/// False if there are none after all.
+async fn bring_in(e: &Engine, id: &str, base: &str) -> Result<bool, Miss> {
+    let _hold = e.reserve(id).map_err(Miss::Later)?;
+    let r = e.get_run(id).map_err(Miss::Later)?;
+    let (Some(wt), Some(mine)) = (&r.worktree, r.published_sha.clone().or(r.onto.as_ref().map(|o| o.sha.clone()))) else { return Err(Miss::Stop("The task has no copy of the pull request.".into())) };
+    let (repo, wt) = (Path::new(&r.workspace), Path::new(wt));
+    let sha = git::fetch_tip(repo, base).await.map_err(Miss::Later)?;
+    let (tree, files) = git::merged(repo, &mine, &sha).await.map_err(Miss::Stop)?;
+    if files.is_empty() {
+        return Ok(false);
+    }
+    let join = Join { sha: sha.clone(), tree: tree.clone(), files };
+    git::put_tree(repo, wt, &mine, &tree).await.map_err(Miss::Stop)?;
+    e.update(id, |r| {
+        r.join = Some(join);
+        r.published_sha = Some(mine);
+        // What it changes is what the pull request adds to that branch now.
+        (r.base_sha, r.head_sha) = (Some(sha.clone()), Some(sha));
+        (r.settled_tree, r.applied_tree) = (None, None);
+    });
+    Ok(true)
+}
+
+fn settle(base: &str, join: &Join) -> String {
+    let files: Vec<String> = join.files.iter().map(|f| format!("- {f}")).collect();
+    format!(
+        "{JOINED} Tota has merged the newest commits of that branch into your copy, and these files have conflicts:
+
+{}
+
+1. Look at what each side wanted, for example with git log and git show {}.
+2. Settle every conflict so that both sides keep working, and take out the conflict marks. A file that one side removed has no marks: decide whether it stays.
+3. Change nothing else, and don't commit. The other new files are from that branch.
+4. Run the checks that matter.
+
+Tota pushes the result to the pull request as a merge commit, so the title in submit_evidence should say what was merged.",
+        untrusted_block(&format!("the files that conflict with {}", if base.is_empty() { "it" } else { base }), &files.join("\n")),
+        join.sha
+    )
 }
 
 pub fn guidance(r: &Run) -> String {

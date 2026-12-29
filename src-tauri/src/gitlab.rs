@@ -398,6 +398,8 @@ impl Request {
             is_draft: v["draft"] == true,
             checks: if self.is_current(&v).await { checks(v["head_pipeline"]["status"].as_str()) } else { "pending".into() },
             review: review(v["detailed_merge_status"].as_str(), approved),
+            conflicts: v["has_conflicts"] == true,
+            base: text(&v["target_branch"]),
             checked_at: now_ms(),
         })
     }

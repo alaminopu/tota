@@ -632,7 +632,23 @@ pub struct PullRequest {
     /// pass | fail | pending | none
     pub checks: String,
     pub review: String,
+    /// It can't be merged, because `base` changed the same lines.
+    pub conflicts: bool,
+    /// The branch it goes to.
+    pub base: String,
     pub checked_at: u64,
+}
+
+/// The newest commits of the branch a pull request goes to, brought into the task's copy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Join {
+    /// The commit that came in. What is published next has it as its second parent.
+    pub sha: String,
+    /// The files right after that, conflicts and all.
+    pub tree: String,
+    /// The files with conflicts.
+    pub files: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -776,6 +792,8 @@ pub struct Run {
     /// The review comments of this round.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asked: Vec<Ask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<Join>,
     /// The task it was started from. That one may be gone by now.
     #[serde(default)]
     pub parent: Option<String>,

@@ -495,6 +495,7 @@ impl Engine {
             watch: None,
             care_seen: vec![],
             asked: vec![],
+            join: None,
             auto_sha: None,
             reviewed_sha: req.reviewed_sha,
             onto: req.onto.clone(),
@@ -1927,7 +1928,15 @@ impl Engine {
             // An empty commit on top would add nothing.
             parent.to_string()
         } else {
-            git::commit(&repo, &req.tree, parent, title, req.body.trim()).await?
+            let mut parents = vec![parent];
+            if let Some(j) = &r.join {
+                let left = git::unsettled(&repo, &req.tree, &j.files).await;
+                if !left.is_empty() {
+                    return Err(format!("There are still conflicts in {}.", left.join(", ")));
+                }
+                parents.push(&j.sha);
+            }
+            git::commit(&repo, &req.tree, &parents, title, req.body.trim()).await?
         };
         // Never forced, so a commit someone else pushed stays.
         git::push(&repo, &commit, target).await.map_err(|e| match &r.onto {
@@ -1938,7 +1947,13 @@ impl Engine {
         if let Some(wt) = &r.worktree {
             git::follow(&repo, Path::new(wt), &commit, &branch).await;
         }
-        self.update(id, |r| r.published_sha = Some(commit));
+        self.update(id, |r| {
+            r.published_sha = Some(commit);
+            r.join = None;
+            if let Some(p) = &mut r.pr {
+                p.conflicts = false;
+            }
+        });
         self.audit("push", &format!("{target} to origin"), Some(id));
 
         let url = match (&r.pr, &to) {
@@ -2102,7 +2117,9 @@ impl Engine {
             Err(e) => return drop(self.hand_back(id, &e)),
         };
         // The user has decided about what is on the pull request already.
-        let warnings = match r.published_sha.as_ref().filter(|_| r.caring) {
+        // What came in from the branch it goes to is on there already, so only what settled the conflicts counts.
+        let known = r.join.as_ref().map(|j| &j.tree).or(r.published_sha.as_ref());
+        let warnings = match known.filter(|_| r.caring) {
             Some(out) => match git::changes(Path::new(&r.workspace), out, changes.tree.clone(), &self.config().sensitive_paths).await {
                 Ok(c) => c.warnings,
                 Err(e) => return drop(self.hand_back(id, &e)),
@@ -2170,6 +2187,10 @@ impl Engine {
             return fine("");
         }
         let repo = Path::new(&r.workspace);
+        // First of all: services often run no checks while it conflicts.
+        if pr.conflicts || r.join.is_some() {
+            return crate::care::combine(self, id).await;
+        }
         if pr.checks == "fail" && r.auto_sha.as_ref() == Some(sha) {
             // Unless they are about a commit someone else pushed since.
             if r.care && let Err(miss) = crate::care::catch_up(self, id).await {

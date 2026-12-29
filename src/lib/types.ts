@@ -54,6 +54,9 @@ export interface PullRequest {
   isDraft: boolean;
   checks: 'pass' | 'fail' | 'pending' | 'none';
   review: string;
+  /** It can't be merged, because `base` changed the same lines. */
+  conflicts?: boolean;
+  base?: string;
 }
 
 export interface Evidence {

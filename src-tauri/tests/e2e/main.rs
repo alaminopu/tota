@@ -172,6 +172,14 @@ fn script(messages: &[Value]) -> Value {
             vec![call("write", json!({ "path": file, "content": format!("care {users}\n") })), call("answer_comments", json!({ "answers": answers })), say("Answered.")]
         }
         "Reviewers" => vec![call("write", json!({ "path": "auto.txt", "content": format!("answer {users}\n") })), say("Answered.")],
+        "The" if prompt.contains("SLEEPY") => vec![call("bash", json!({ "command": "sleep 20" })), say("Late.")],
+        "The" if prompt.contains("LEAVE") => vec![call("write", json!({ "path": "auto.txt", "content": "half\n" })), say("I gave up.")],
+        "The" if prompt.contains("have conflicts") => vec![
+            call("bash", json!({ "command": "cat hello.txt" })),
+            call("write", json!({ "path": "hello.txt", "content": "hello and theirs\n" })),
+            call("submit_evidence", json!({ "summary": "Kept both", "verification": "Read it", "prTitle": "Merge main" })),
+            say("Settled."),
+        ],
         "The" if prompt.contains("assert failed: boom") => vec![call("write", json!({ "path": "auto.txt", "content": format!("fix {users}\n") })), say("Fixed.")],
         "MORE" => vec![call("write", json!({ "path": "more.txt", "content": "more\n" })), say(&format!("users={users}"))],
         "COMMIT" => vec![

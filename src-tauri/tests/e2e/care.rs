@@ -52,8 +52,24 @@ impl C {
     fn show(&self, checks: &str, threads: &[Value]) {
         let put = |file: &str, v: Value| std::fs::write(self.t.repo.join("../gh.d").join(file), v.to_string()).unwrap();
         put("pr-view", json!({ "url": URL, "number": 7, "state": "OPEN", "isDraft": false, "reviewDecision": "APPROVED", "headRefOid": self.tip(),
+            "mergeable": if self.t.repo.join("../conflicts").exists() { "CONFLICTING" } else { "MERGEABLE" }, "baseRefName": "main",
             "statusCheckRollup": [{ "name": "test", "conclusion": checks, "detailsUrl": "https://github.com/acme/app/actions/runs/1/job/2" }] }));
         std::fs::write(self.t.repo.join("../gh.d/api-graphql"), comments(threads)).unwrap();
+    }
+    /// Others merge something that changes the same file, and more.
+    fn main_moves(&self) -> String {
+        sh(&self.t.repo, "git clone -q ../github.git ../else && cd ../else && git config user.email a@b && git config user.name a && git checkout -q main && echo theirs > hello.txt && mkdir -p src/auth && echo x > src/auth/login.ts && git add -A && git commit -qm theirs && git push -q origin main && touch ../conflicts");
+        self.show("NONE", &[]);
+        sh(&self.t.repo, "git --git-dir ../github.git rev-parse main")
+    }
+    /// The user's own words for such work, which the stand-in model goes by.
+    fn note(&self, text: &str) {
+        let mut cfg = self.t.engine.config();
+        cfg.desk.notes.insert("ownPrs".into(), text.into());
+        self.t.engine.save_config(cfg).unwrap();
+    }
+    fn at(&self, sha: &str, what: &str) -> String {
+        sh(&self.t.repo, &format!("git --git-dir ../github.git show {sha}{what}"))
     }
     fn watch(&self) -> (bool, String) {
         self.run().watch.map(|w| (w.trouble, w.text)).unwrap_or_default()
@@ -419,4 +435,88 @@ async fn checks_it_cannot_fix_do_not_keep_it_from_reviewers() {
     std::fs::write(c.t.repo.join("../gh.d/pr-view"), v.to_string()).unwrap();
     let r = c.round().await;
     assert!(!c.log().contains("pr merge") && !r.auto_held && r.pr.unwrap().state == "CLOSED");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn conflicts_are_settled_and_pushed_as_a_merge() {
+    let Some(c) = opened("care-conflict").await else { return };
+    let first = c.tip();
+    let main = c.main_moves();
+    c.round().await;
+    assert_eq!(c.tip(), first, "nobody asked for it");
+
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the merge", |r| r.messages.iter().any(|m| m.text.starts_with("Pushed updates"))).await;
+    let r = c.round().await;
+    let tip = c.tip();
+    // Both sides are its parents, so nobody loses a commit and nothing is forced.
+    assert_eq!(c.at(&tip, " -s --format=%P"), format!("{first} {main}"), "{r:#?}");
+    assert_eq!((c.at(&tip, ":hello.txt"), c.at(&tip, ":src/auth/login.ts")), ("hello and theirs".into(), "x".into()));
+    // It had to settle marks, and a sensitive file that came from main is no reason to stop.
+    let seen = tool(&r, "bash").last().unwrap().output.clone().unwrap();
+    assert!(seen.contains("<<<<<<<") && seen.contains("theirs"), "{seen}");
+    assert!(r.status == Status::Done && !r.auto_held && r.join.is_none(), "{r:#?}");
+    // What the task shows is what the pull request adds, without the news from main.
+    let files = c.t.engine.changes(&c.id, true).await.unwrap().files;
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["hello.txt"]);
+
+    // GitHub has not looked again yet. There is nothing to settle, so nothing happens.
+    c.show("SUCCESS", &[]);
+    c.round().await;
+    assert_eq!((c.tip(), c.watch()), (tip.clone(), (false, "Waits until GitHub sees that it no longer conflicts.".into())));
+
+    // The next comment goes on from there, with a plain commit.
+    std::fs::remove_file(c.t.repo.join("../conflicts")).unwrap();
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    c.round().await;
+    assert_eq!(c.at(&c.tip(), " -s --format=%P"), tip);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_that_is_not_settled_never_goes_out() {
+    let Some(c) = opened("care-conflict-left").await else { return };
+    let first = c.tip();
+    let main = c.main_moves();
+    c.note("LEAVE it");
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the stop", |r| r.auto_held).await;
+    let r = c.round().await;
+    assert!(c.watch().1.contains("still conflicts in hello.txt") && c.tip() == first && r.join.is_some(), "{r:#?}");
+
+    // Not by the user's hand either.
+    let tree = c.t.engine.changes(&c.id, true).await.unwrap().tree;
+    let sent = c.t.engine.publish(PublishRequest { run_id: c.id.clone(), tree, title: "Merge".into(), ..Default::default() }).await;
+    assert!(sent.is_err_and(|e| e.contains("still conflicts")) && c.tip() == first);
+
+    // The user has it go on. It still is the same merge.
+    c.t.engine.send(&c.id, "The files have conflicts, settle them").unwrap();
+    c.t.done(&c.id).await;
+    c.publish().await;
+    assert_eq!(c.at(&c.tip(), " -s --format=%P"), format!("{first} {main}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_that_is_cut_off_is_taken_up_again() {
+    let Some(c) = opened("care-conflict-cut").await else { return };
+    let first = c.tip();
+    let main = c.main_moves();
+    c.note("SLEEPY");
+    let n = tool(&c.run(), "bash").len();
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the first round", |r| r.caring && tool(r, "bash").len() > n).await;
+    let saved = c.t.repo.join("../home/runs").join(format!("{}.json", c.id));
+    let mut r: Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    c.t.engine.kill_all();
+    c.t.done(&c.id).await;
+    r["status"] = json!("running");
+    std::fs::write(&saved, r.to_string()).unwrap();
+    let engine = Engine::new(c.t.engine.paths.home.clone(), Arc::new(|_, _| {}));
+    let c = C { t: T { engine, repo: c.t.repo.clone() }, id: c.id.clone() };
+    assert!(c.run().join.is_some() && c.run().unsent.is_empty(), "{:#?}", c.run());
+    // Comments wait, as its copy is in the middle of a merge.
+    c.note("Take care");
+    c.show("NONE", &[maya("1", "Say y instead")]);
+    let r = c.round().await;
+    assert_eq!(c.at(&c.tip(), " -s --format=%P"), format!("{first} {main}"), "{r:#?}");
+    assert_eq!((c.told("Tota is settling that"), c.told("Looking at")), (2, 0));
 }
