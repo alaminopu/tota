@@ -88,13 +88,15 @@ const SHELL_GH = /(^|[;&|(`\n]\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+
 
 /** Whether a shell command runs gh, not counting text it only writes down. */
 function runsGh(command: string): boolean {
-	// A script given to another shell runs too.
-	const inner = [...command.matchAll(/\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+(?:'([^']*)'|"((?:[^"\\]|\\[\s\S])*)")/g)].map((m) => m[1] ?? m[2]);
-	if (inner.some(runsGh)) return true;
-	const code = command
-		.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3")
-		.replace(/'[^']*'/g, "''")
-		.replace(/"[^"$`]*"/g, '""');
+	const shown = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
+	// A script given to another shell runs too. Other quoted text goes first, so one that is only written down inside it doesn't count.
+	let nested = false;
+	const code = shown.replace(/(\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+)?('[^']*'|"(?:[^"\\]|\\[\s\S])*")/g, (all, sh, text) => {
+		if (sh) nested ||= runsGh(text.slice(1, -1));
+		else if (text[0] === "'" || !/[$`]/.test(text)) return text[0] + text[0];
+		return all;
+	});
+	if (nested) return true;
 	return SHELL_GH.test(code);
 }
 
