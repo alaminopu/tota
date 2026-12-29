@@ -9,7 +9,7 @@ import { ONLY_PICTURES } from '../lib/pictures';
 import { Sent } from './Pictures';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
-import { baseName, canEdit, isActive, money, plural } from '../lib/format';
+import { agoShort, fullTime, baseName, canEdit, isActive, money, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
 import { isPull, quote } from '../lib/inbox';
 import { hostOf, isMr, isPr } from '../lib/pr';
@@ -287,7 +287,10 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
     pr.state === 'MERGED' ? [GitMerge, 'violet', 'Merged'] : pr.state !== 'OPEN' ? [GitPullRequestClosed, 'coral', 'Closed'] : pr.isDraft ? [GitPullRequestDraft, '', 'Draft'] : [GitPullRequest, 'sage', 'Open'];
   const cared = !!run.care && !run.autoHeld;
   const watching = run.autopilot && !cared && !run.autoHeld && pr.state === 'OPEN' && (isActive(run.status) ? 'Autopilot is fixing it' : pr.checks !== 'pass' && 'Autopilot is watching');
+  // What it waits for, or why it stopped.
+  const watch = pr.state === 'OPEN' && (run.care || run.autopilot) ? (isActive(run.status) ? { text: 'Working on it.', trouble: false, at: 0 } : run.watch) : null;
   return (
+    <div className="pr-card">
     <div className="line boxed">
       <span className="line-left">
         <span className={`tag mark ${tone}`} title={state}>
@@ -298,7 +301,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
         <Bits>
           {pr.state === 'OPEN' && checks && <Bit icon={checks[0]} tone={checks[1]} name={checks[2]} />}
           {review && <Bit icon={review[0]} tone={review[1]} name={review[2]} />}
-          {watching && <Bit icon={Rocket} tone="violet" name={watching}>{watching}</Bit>}
+          {watching && !watch && <Bit icon={Rocket} tone="violet" name={watching}>{watching}</Bit>}
         </Bits>
       </span>
       <span className="btns">
@@ -306,7 +309,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
           <button
             className={`btn care ${cared ? 'on' : ''}`}
             aria-pressed={cared}
-            title={cared ? 'Tota fixes failing checks, takes up review comments, pushes, and replies in your name. Click to stop' : 'Fix failing checks and take up review comments until it is merged. Tota pushes, replies in your name and resolves what is settled'}
+            title={cared ? 'Tota fixes failing checks, takes up review comments, pushes, and replies in your name. Reviewers resolve their comments. Click to stop' : 'Fix failing checks and take up review comments until it is merged. Tota pushes and replies in your name. Reviewers resolve their comments'}
             onClick={() => void tota.attempt(() => api.lookAfter(run.id, !cared), cared ? 'Tota no longer looks after it' : 'Tota looks after it from here')}
           >
             <HeartHandshake size={14} />
@@ -319,6 +322,14 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
           <ExternalLink size={13} />
         </button>
       </span>
+    </div>
+      {watch && (
+        <div className={`pr-watch ${watch.trouble ? 'trouble' : ''}`} role="status">
+          {watch.trouble ? <AlertTriangle size={13} /> : <HeartHandshake size={13} />}
+          <span>{run.autoHeld ? `Stopped: ${watch.text}` : watch.text}</span>
+          {!!watch.at && <time title={`Last looked ${fullTime(watch.at)}`}>{agoShort(watch.at)}</time>}
+        </div>
+      )}
     </div>
   );
 }

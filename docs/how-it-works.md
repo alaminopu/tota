@@ -49,7 +49,7 @@ If the change shows on a page, the task looks at it in a browser and fixes what 
 
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
-**Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post.
+**Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post. Each one shows its last runs as dots: green worked, amber needs you, red failed. Click them for the list, where a click opens the task. What kept it from starting is in there too, and a run stays listed when you delete its task.
 
 ## Your day
 
@@ -88,10 +88,13 @@ On Autopilot a task runs without plan approvals or questions, and Tota opens the
 
 - failing checks are fixed as above
 - when reviewers have written nothing new for two minutes, the agent goes through their open comments, changes what is right and pushes one commit
-- each comment gets a reply in your name. What is settled is resolved. Where the agent disagrees, it says why and leaves the comment open for the reviewer
+- each comment gets a reply in your name, unless it asks for nothing. Tota never resolves a comment: that is for the reviewer. Where the agent disagrees, it says why
+- comments people write beside the lines are taken up too, on GitHub. Reports that bots post there are not
 - if someone adds commits, such as with **Update branch**, it goes on from there
 
-Only comments from people who can change the repository, and from apps installed there, are taken up. It never merges while a reviewer waits for an answer. After ten rounds of comments it stops until you write to the task. It also stops when you stop the task, when a change needs your eyes first (see below), or when someone rewrites the branch. Then the button says **Look after it** again, and choosing it goes on.
+Only comments from people who can change the repository, and from apps installed there, are taken up. In a private repository that is everyone. Autopilot never merges while a review comment is unresolved.
+
+Below the pull request you see when it last looked and what it waits for. If the task fails, for example because the model is out of reach, it tries again after 5 minutes, 30 minutes and 2 hours. If the checks can't be fixed, it still takes up comments. After ten rounds of comments it stops until you write to the task. It also stops when you stop the task, when a change needs your eyes first (see below), or when someone rewrites the branch. Then the button says **Look after it** again, and choosing it goes on.
 
 It stops and waits for you when the list below applies. The task keeps the access you chose, so Autopilot goes on with your next message:
 

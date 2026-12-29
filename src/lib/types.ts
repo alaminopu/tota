@@ -231,6 +231,8 @@ export interface Run {
   autoHeld?: boolean;
   /** Tota looks after its pull request: failing checks and review comments. */
   care?: boolean;
+  /** What Tota's last look at the pull request came to. */
+  watch?: { at: number; text: string; trouble: boolean } | null;
   /** The task it was started from. */
   parent?: string | null;
   /** Tasks that wait for its result. */
@@ -375,6 +377,17 @@ export interface Trigger {
   dailyAt: string;
 }
 
+/** One time a routine started a task, or tried to. */
+export interface Firing {
+  at: number;
+  title: string;
+  runId?: string | null;
+  /** How that task ended, once it is deleted. */
+  ended?: Run['status'] | null;
+  error?: string | null;
+  times: number;
+}
+
 export interface Routine {
   id: string;
   title: string;
@@ -390,6 +403,8 @@ export interface Routine {
   lastFiredAt?: number | null;
   lastCheckedAt?: number | null;
   lastError?: string | null;
+  /** Oldest first. */
+  history?: Firing[];
 }
 
 export interface Feed<T> {

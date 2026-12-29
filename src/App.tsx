@@ -293,7 +293,7 @@ export default function App() {
               onConnect={connect}
             />
           ) : view === 'routines' ? (
-            <RoutinesView tota={tota} onShowToday={() => go('today')} onConnect={connect} />
+            <RoutinesView tota={tota} onOpen={setRunId} onShowToday={() => go('today')} onConnect={connect} />
           ) : (
             <SettingsView tota={tota} tab={settingsTab} onTab={setSettingsTab} source={source} onSource={setSource} onOpen={setRunId} onProject={(p) => void openProject(p, 'settings')} />
           )}

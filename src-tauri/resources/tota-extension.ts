@@ -614,13 +614,12 @@ A good page starts with the answer in one or two sentences, then the one diagram
 		pi.registerTool({
 			name: "answer_comments",
 			label: "Answer review comments",
-			description: "Answer the review comments you were given. Tota posts the answers on the pull request in the user's name, after your changes are pushed. Calling it again replaces an answer.",
+			description: "Answer the review comments you were given. Tota posts the answers on the pull request in the user's name, after your changes are pushed. The reviewer resolves them. Calling it again replaces an answer.",
 			parameters: Type.Object({
 				answers: Type.Array(
 					Type.Object({
 						comment: Type.String({ description: "The id in brackets, such as c1" }),
-						reply: Type.String({ description: "One to three plain sentences to the reviewer: what you changed, or why nothing has to change. No greeting, no praise" }),
-						settled: Type.Boolean({ description: "True if you did what was asked, or it was done already. This resolves the comment. False if you disagree or something is still open, which leaves that to the reviewer" }),
+						reply: Type.String({ description: "One to three plain sentences to the reviewer: what you changed, or why nothing has to change. No greeting, no praise. Empty if the comment asks for nothing, such as a thank-you" }),
 					}),
 				),
 			}),
