@@ -55,6 +55,9 @@ impl C {
             "statusCheckRollup": [{ "name": "test", "conclusion": checks, "detailsUrl": "https://github.com/acme/app/actions/runs/1/job/2" }] }));
         std::fs::write(self.t.repo.join("../gh.d/api-graphql"), comments(threads)).unwrap();
     }
+    fn watch(&self) -> (bool, String) {
+        self.run().watch.map(|w| (w.trouble, w.text)).unwrap_or_default()
+    }
     fn log(&self) -> String {
         std::fs::read_to_string(self.t.repo.join("../gh.log")).unwrap_or_default()
     }
@@ -76,7 +79,7 @@ impl C {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn reviewers_get_a_commit_an_answer_and_a_resolved_comment() {
+async fn reviewers_get_a_commit_and_an_answer() {
     let Some(c) = opened("care").await else { return };
     let e = &c.t.engine;
     let first = c.tip();
@@ -98,12 +101,11 @@ async fn reviewers_get_a_commit_an_answer_and_a_resolved_comment() {
     assert_eq!(r.published_sha.as_ref(), Some(&c.tip()));
     let asked = r.unsent.is_empty().then(|| tool(&r, "answer_comments")[0].clone()).unwrap();
     assert_eq!(asked.ok, Some(true));
-    // The one that is done is resolved. The one it disagrees with stays open for the reviewer.
+    // Whether that settles it is for the reviewer to say.
     let log = c.log();
     assert!(log.contains("id=T1 -f body=Reply to c1") && log.contains("id=T2 -f body=Reply to c2"), "{log}");
-    let resolved: Vec<&str> = log.lines().filter(|l| l.contains("resolveReviewThread")).collect();
-    assert!(resolved.len() == 1 && resolved[0].ends_with("id=T1"), "{log}");
-    assert_eq!(c.told("Answered 2 review comments and resolved 1."), 1);
+    assert!(!log.contains("resolveReviewThread"), "{log}");
+    assert_eq!(c.told("Answered 2 review comments."), 1);
     assert!(!log.contains("id=T3") && !log.contains("id=T4"));
 
     // The same words don't start it again. New ones do, once the reviewer has stopped writing.
@@ -213,7 +215,7 @@ async fn answers_that_were_not_posted_are_not_forgotten() {
     tokio::join!(e.refresh_prs(), e.refresh_prs(), e.refresh_pr(&c.id));
     let r = c.round().await;
     assert_eq!(replies(), before + 1);
-    assert_eq!((r.asked.len(), r.care_tries, c.told("Answered 1 review comment and resolved 1."), c.told("Looking at")), (0, 0, 1, 2));
+    assert_eq!((r.asked.len(), r.care_tries, c.told("Answered 1 review comment."), c.told("Looking at")), (0, 0, 1, 2));
     assert!(c.tip() == pushed && !c.log().contains("pr merge"));
 
     // What the agent leaves out is asked again. If it says nothing at all, the user hears of it, and nothing is merged.
@@ -305,6 +307,10 @@ async fn it_merges_only_when_no_reviewer_waits() {
     c.show("SUCCESS", &[maya("1", "Wait")]);
     let r = c.round().await;
     assert!(!c.log().contains("pr merge") && r.care_rounds == 1);
+    // Answered, but the reviewer has not resolved it.
+    c.show("SUCCESS", &[thread("T1", &[said("m1", "maya", "MEMBER", OLD, "Wait"), said("u1", "sam", "OWNER", OLD, "Done")])]);
+    c.round().await;
+    assert!(!c.log().contains("pr merge") && c.watch() == (false, "Waits for reviewers to resolve 1 comment.".into()), "{:?}", c.watch());
     c.show("SUCCESS", &[]);
     c.round().await;
     assert!(c.log().contains("pr merge") && c.run().pr.unwrap().state == "MERGED");
@@ -316,4 +322,63 @@ async fn it_merges_only_when_no_reviewer_waits() {
     assert!(!next.run().care);
     next.publish().await;
     assert!(next.run().care);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_goes_on_after_trouble_and_says_what_it_waits_for() {
+    let Some(c) = opened("care-trouble").await else { return };
+    let e = &c.t.engine;
+    care::set(e, &c.id, true).await.unwrap();
+    c.round().await;
+    assert_eq!(c.watch(), (false, "Nothing to do. You can merge it.".into()));
+
+    // GitHub can't be reached, and then it can.
+    let fail = c.t.repo.join("../gh.d/pr-view.fail");
+    std::fs::write(&fail, "no network").unwrap();
+    c.round().await;
+    assert!(c.watch().0 && c.watch().1.contains("no network") && c.run().follows(), "{:?}", c.watch());
+    std::fs::remove_file(&fail).unwrap();
+
+    // Commits it can't fetch right now are no reason to stop for good.
+    let branch = c.run().branch.unwrap();
+    sh(&c.t.repo, &format!("git clone -q ../github.git ../else && cd ../else && git config user.email a@b && git config user.name a && git checkout -q {branch} && echo x > other.txt && git add -A && git commit -qm other && git push -q origin {branch}"));
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    sh(&c.t.repo, "mv ../github.git ../away.git");
+    let r = c.round().await;
+    assert!(r.follows() && c.watch().0 && c.watch().1.contains("could not be fetched"), "{:?}", c.watch());
+    sh(&c.t.repo, "mv ../away.git ../github.git");
+
+    // The model fails. It tries again later by itself, and starts over with the comment.
+    c.show("SUCCESS", &[maya("1", "BROKEN say y instead")]);
+    let r = c.round().await;
+    assert!(r.follows() && r.status == Status::Done && r.care_fails == 1 && r.care_seen.is_empty(), "{r:#?}");
+    c.round().await;
+    assert!(c.watch().0 && c.watch().1.contains("tries again in 5 min") && c.told("Looking at") == 1, "{:?}", c.watch());
+    care::set(e, &c.id, true).await.unwrap();
+    c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    c.t.until(&c.id, "the answer", |r| r.messages.iter().any(|m| m.text.starts_with("Answered 1"))).await;
+
+    // Someone only says thanks. There is nothing to answer, and it is not asked again.
+    let answers = || c.log().matches("addPullRequestReviewThreadReply").count();
+    let before = answers();
+    c.show("SUCCESS", &[thread("T1", &[said("m1", "maya", "MEMBER", OLD, "Say y"), said("u1", "sam", "OWNER", OLD, "Done"), said("m9", "maya", "MEMBER", OLD, "Thanks")])]);
+    let looks = c.told("Looking at");
+    c.round().await;
+    let r = c.round().await;
+    assert!(r.follows() && answers() == before && c.told("Looking at") == looks + 1, "{r:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checks_it_cannot_fix_do_not_keep_it_from_reviewers() {
+    let Some(c) = opened("care-checks").await else { return };
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    for _ in 0..6 {
+        c.show("FAILURE", &[]);
+        c.round().await;
+    }
+    assert!(c.run().follows() && c.watch().0 && c.watch().1.contains("still fail after 3"), "{:?}", c.watch());
+    assert_eq!(c.told("still fail after 3"), 1, "it says so once");
+    c.show("FAILURE", &[maya("1", "Say y instead")]);
+    c.round().await;
+    assert_eq!(c.told("Answered 1"), 1);
 }

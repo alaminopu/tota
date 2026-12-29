@@ -485,8 +485,18 @@ pub struct Ask {
     pub last: String,
     /// About the whole change, which can be answered but not resolved.
     pub whole: bool,
-    /// What to say, and whether that settles it.
-    pub answer: Option<(String, bool)>,
+    /// What to say. Empty: nothing, because nothing was asked.
+    pub reply: Option<String>,
+}
+
+/// What the last look at a pull request came to, so that the user sees why something happens or doesn't.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Watch {
+    pub at: u64,
+    pub text: String,
+    /// It can't go on by itself, or not now.
+    pub trouble: bool,
 }
 
 /// Something the agent changed about Tota, for the user to see and take back.
@@ -722,7 +732,14 @@ pub struct Run {
     /// How often its answers could not be posted. They wait in `asked`.
     #[serde(default)]
     pub care_tries: u32,
-    /// The last word of each talk it has taken up.
+    /// How often in a row the task failed on it, and when it is tried again.
+    #[serde(default)]
+    pub care_fails: u32,
+    #[serde(default)]
+    pub care_after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<Watch>,
+    /// The last word of each talk it has taken up, and links to what it said itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub care_seen: Vec<String>,
     /// The review comments of this round.

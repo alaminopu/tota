@@ -655,6 +655,10 @@ pub struct Talk {
     pub text: String,
     /// About the whole change.
     pub whole: bool,
+    /// The user or Tota had the last word. It is still open, which is for the reviewer to change.
+    pub answered: bool,
+    /// Said beside a review. Nobody can settle it, so it only counts for whoever looks after the pull request.
+    pub loose: bool,
 }
 
 /// Review comments nobody has settled yet, whose last word is not the user's.
@@ -686,7 +690,7 @@ pub async fn my_pull_requests(cwd: &Path) -> Result<Vec<MyPr>, String> {
     );
     let (mut asked, mut own) = (asked?, own?);
     // Not being able to read them is no reason to hide the pull requests.
-    if let Ok(mut all) = open_comments(&own.iter().map(|p| (p.pr.number, p.pr.url.as_str())).collect::<Vec<_>>(), cwd).await {
+    if let Ok(mut all) = open_comments(&own.iter().map(|p| (p.pr.number, p.pr.url.as_str())).collect::<Vec<_>>(), &[], cwd).await {
         own.iter_mut().for_each(|p| p.comments = all.remove(&p.pr.number).unwrap_or_default());
     }
     asked.retain(|p| !p.pr.is_draft && !own.iter().any(|o| o.pr.url == p.pr.url));
@@ -706,27 +710,29 @@ async fn asked_by_name(cwd: &Path) -> Result<Vec<u64>, String> {
     Ok(v.as_array().ok_or("not a list")?.iter().filter_map(|p| p["number"].as_u64()).collect())
 }
 
-async fn open_comments(prs: &[(u64, &str)], cwd: &Path) -> Result<HashMap<u64, Comments>, String> {
+async fn open_comments(prs: &[(u64, &str)], ours: &[String], cwd: &Path) -> Result<HashMap<u64, Comments>, String> {
     let Some((owner, name)) = prs.first().and_then(|p| p.1.split_once("github.com/")).and_then(|(_, rest)| {
         let mut parts = rest.split('/');
         Some((parts.next()?.to_string(), parts.next()?.to_string()))
     }) else {
         return Ok(HashMap::new());
     };
-    let who = "id body createdAt authorAssociation author { login __typename }";
+    let who = "id url body createdAt authorAssociation author { login __typename }";
     let each: String = prs.iter().map(|(n, _)| {
-        format!("p{n}: pullRequest(number: {n}) {{ latestReviews(first: 20) {{ nodes {{ {who} state }} }} reviewThreads(last: 60) {{ nodes {{ id isResolved path line comments(last: 20) {{ nodes {{ {who} }} }} }} }} }} ")
+        format!("p{n}: pullRequest(number: {n}) {{ latestReviews(first: 20) {{ nodes {{ {who} state }} }} comments(last: 50) {{ nodes {{ {who} }} }} reviewThreads(last: 60) {{ nodes {{ id isResolved path line comments(last: 20) {{ nodes {{ {who} }} }} }} }} }} ")
     }).collect();
-    let query = format!("query=query($owner: String!, $name: String!) {{ viewer {{ login }} repository(owner: $owner, name: $name) {{ {each}}} }}");
+    let query = format!("query=query($owner: String!, $name: String!) {{ viewer {{ login }} repository(owner: $owner, name: $name) {{ isPrivate {each}}} }}");
     let raw = run("gh", &["api", "graphql", "-f", &query, "-f", &format!("owner={owner}"), "-f", &format!("name={name}")], cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let me = v["data"]["viewer"]["login"].as_str().unwrap_or("");
-    Ok(prs.iter().map(|(n, _)| (*n, waiting(&v["data"]["repository"][format!("p{n}")], me))).collect())
+    Ok(prs.iter().map(|(n, _)| (*n, waiting(&v["data"]["repository"][format!("p{n}")], me, ours, v["data"]["repository"]["isPrivate"] == true))).collect())
 }
 
-fn waiting(pr: &Value, me: &str) -> Comments {
+/// `ours` are links to what Tota said in the user's name, which is no word of theirs about what others wrote meanwhile.
+fn waiting(pr: &Value, me: &str, ours: &[String], private: bool) -> Comments {
     // Anyone can comment on a public repository. Only people who may change it, and apps installed there, are listened to.
-    let known = |c: &Value| c["author"]["__typename"] == "Bot" || matches!(c["authorAssociation"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
+    // Into a private one nobody comes uninvited, and GitHub doesn't always say what they may do there.
+    let known = |c: &Value| private || c["author"]["__typename"] == "Bot" || matches!(c["authorAssociation"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
     let mine = |c: &Value| c["author"]["login"] == me && !me.is_empty();
     let list = |v: &Value| v["nodes"].as_array().cloned().unwrap_or_default();
     let mut out = Comments::default();
@@ -737,13 +743,18 @@ fn waiting(pr: &Value, me: &str) -> Comments {
     let (mut parts, mut talks) = (vec![], vec![]);
     for t in list(&pr["reviewThreads"]).iter().filter(|t| t["isResolved"] != true) {
         let said: Vec<Value> = list(&t["comments"]).into_iter().filter(|c| known(c) || mine(c)).collect();
-        let Some(last) = said.last().filter(|c| !mine(c)) else { continue };
-        heard(last);
+        let Some(last) = said.last().filter(|_| !said.iter().all(mine)) else { continue };
+        let answered = mine(last);
+        if !answered {
+            heard(last);
+        }
         let line = t["line"].as_u64().map(|l| format!(":{l}")).unwrap_or_else(|| " (the line has changed since)".into());
         let talk: Vec<String> = said.iter().map(|c| format!("{}: {}", text(&c["author"]["login"]), crate::util::truncate(text(&c["body"]).trim(), 3000))).collect();
         let (place, said) = (format!("{}{line}", text(&t["path"])), talk.join("\n\n"));
-        parts.push(format!("## {place}\n{said}"));
-        talks.push(Talk { id: text(&t["id"]), last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, whole: false });
+        if !answered {
+            parts.push(format!("## {place}\n{said}"));
+        }
+        talks.push(Talk { id: text(&t["id"]), last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, answered, ..Default::default() });
     }
     for r in list(&pr["latestReviews"]).iter().filter(|r| r["state"] == "CHANGES_REQUESTED" && known(r) && !mine(r)) {
         let body = text(&r["body"]);
@@ -751,7 +762,18 @@ fn waiting(pr: &Value, me: &str) -> Comments {
             heard(r);
             let said = format!("{}: {}", text(&r["author"]["login"]), crate::util::truncate(body.trim(), 3000));
             parts.push(format!("## About the whole change\n{said}"));
-            talks.push(Talk { id: text(&r["id"]), last: text(&r["id"]), at: crate::desk::iso_time(&text(&r["createdAt"])), place: "About the whole change".into(), text: said, whole: true });
+            talks.push(Talk { id: text(&r["id"]), last: text(&r["id"]), at: crate::desk::iso_time(&text(&r["createdAt"])), place: "About the whole change".into(), text: said, whole: true, ..Default::default() });
+        }
+    }
+    // What people say beside the lines. Bots post their reports there, and what they want changed is in their threads.
+    let beside = list(&pr["comments"]);
+    let until = beside.iter().filter(|c| mine(c) && !ours.contains(&text(&c["url"]))).map(|c| text(&c["createdAt"])).max().unwrap_or_default();
+    let reviews = list(&pr["latestReviews"]).into_iter().filter(|r| r["state"] == "COMMENTED");
+    for c in beside.into_iter().chain(reviews) {
+        let body = text(&c["body"]);
+        if known(&c) && !mine(&c) && c["author"]["__typename"] != "Bot" && !body.trim().is_empty() && text(&c["createdAt"]) > until {
+            let said = format!("{}: {}", text(&c["author"]["login"]), crate::util::truncate(body.trim(), 3000));
+            talks.push(Talk { id: text(&c["id"]), last: text(&c["id"]), at: crate::desk::iso_time(&text(&c["createdAt"])), place: "About the whole change".into(), text: said, whole: true, loose: true, ..Default::default() });
         }
     }
     out.open = parts.len() as u32;
@@ -760,33 +782,25 @@ fn waiting(pr: &Value, me: &str) -> Comments {
     out
 }
 
-/// The talks on one pull request that wait for the user.
-pub async fn talks(e: &Engine, url: &str, cwd: &Path) -> Result<Vec<Talk>, String> {
+/// The open talks on one pull request, also those that wait for the reviewer. `ours`: see `waiting`.
+pub async fn talks(e: &Engine, url: &str, ours: &[String], cwd: &Path) -> Result<Vec<Talk>, String> {
     if let Some(mr) = gitlab::at(e, url)? {
         return mr.talks().await;
     }
     let n = url.rsplit('/').next().and_then(|n| n.parse().ok()).ok_or("That is not a pull request.")?;
-    Ok(open_comments(&[(n, url)], cwd).await?.remove(&n).unwrap_or_default().talks)
+    Ok(open_comments(&[(n, url)], ours, cwd).await?.remove(&n).unwrap_or_default().talks)
 }
 
-/// Answer a talk, and resolve it if that settles it. Whether it is resolved now.
-pub async fn answer(e: &Engine, url: &str, t: &Talk, reply: &str, settle: bool, cwd: &Path) -> Result<bool, String> {
+/// Answer a talk. Whether that settles it is for the reviewer to say. Gives the link to an answer that stands by itself.
+pub async fn answer(e: &Engine, url: &str, t: &Talk, reply: &str, cwd: &Path) -> Result<Option<String>, String> {
     if let Some(mr) = gitlab::at(e, url)? {
-        return mr.answer(t, reply, settle).await;
+        return mr.answer(t, reply).await.map(|()| None);
     }
     if t.whole {
-        run("gh", &["pr", "comment", url, "--body", reply], cwd).await?;
-        return Ok(false);
+        return run("gh", &["pr", "comment", url, "--body", reply], cwd).await.map(|link| Some(link.trim().to_string()));
     }
-    let ask = async |query: &str, more: &[&str]| {
-        let (q, id) = (format!("query={query}"), format!("id={}", t.id));
-        run("gh", &[&["api", "graphql", "-f", &q, "-f", &id], more].concat(), cwd).await
-    };
-    ask("mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id } } }", &["-f", &format!("body={reply}")]).await?;
-    if settle {
-        ask("mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }", &[]).await?;
-    }
-    Ok(settle)
+    let query = "query=mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id } } }";
+    run("gh", &["api", "graphql", "-f", query, "-f", &format!("id={}", t.id), "-f", &format!("body={reply}")], cwd).await.map(|_| None)
 }
 
 async fn my_prs(cwd: &Path, which: &[&str], to_review: bool) -> Result<Vec<MyPr>, String> {
@@ -1089,6 +1103,33 @@ pub async fn report_back(e: &Engine, src: &Source, message: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_which_comments_wait_for_the_user() {
+        let c = |id: &str, who: &str, role: &str, at: &str| json!({ "id": id, "url": format!("https://x/{id}"), "body": "Hi", "createdAt": at, "authorAssociation": role, "author": { "login": who, "__typename": if role == "BOT" { "Bot" } else { "User" } } });
+        let mut review = c("r1", "lena", "MEMBER", "5");
+        review["state"] = json!("COMMENTED");
+        let pr = json!({
+            "latestReviews": { "nodes": [review] },
+            "comments": { "nodes": [c("a", "maya", "MEMBER", "1"), c("b", "me", "OWNER", "2"), c("d", "maya", "MEMBER", "3"), c("e", "bot", "BOT", "3"), c("f", "eve", "NONE", "3"), c("ours", "me", "OWNER", "4")] },
+            "reviewThreads": { "nodes": [
+                { "id": "T1", "comments": { "nodes": [c("t1", "maya", "MEMBER", "1")] } },
+                { "id": "T2", "comments": { "nodes": [c("t2", "maya", "MEMBER", "1"), c("t3", "me", "OWNER", "2")] } },
+                { "id": "T3", "comments": { "nodes": [c("t4", "me", "OWNER", "2")] } },
+            ] },
+        });
+        let ours = ["https://x/ours".to_string()];
+        let of = |c: &Comments| c.talks.iter().map(|t| (t.id.clone(), t.answered, t.loose)).collect::<Vec<_>>();
+        let is = |id: &str, answered, loose| (id.to_string(), answered, loose);
+        // What came in before Tota's own answer was posted still counts.
+        let all = waiting(&pr, "me", &ours, false);
+        assert_eq!(of(&all), [is("T1", false, false), is("T2", true, false), is("d", false, true), is("r1", false, true)]);
+        assert_eq!((all.open, all.ids.len()), (1, 1), "the morning screen only counts review comments");
+        // The user's own answer settles what was said beside the lines.
+        assert_eq!(of(&waiting(&pr, "me", &[], false)).len(), 3);
+        // In a private repository everyone is known.
+        assert!(of(&waiting(&pr, "me", &ours, true)).contains(&is("f", false, true)));
+    }
 
     #[test]
     fn team_advice_fits_the_problem() {

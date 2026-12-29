@@ -490,6 +490,9 @@ impl Engine {
             caring: false,
             care_rounds: 0,
             care_tries: 0,
+            care_fails: 0,
+            care_after: 0,
+            watch: None,
             care_seen: vec![],
             asked: vec![],
             auto_sha: None,
@@ -2010,11 +2013,12 @@ impl Engine {
     // ---- autopilot --------------------------------------------------------------
 
     /// Autopilot stops here until the user says something. Their choice of access is theirs, so it stays.
-    pub(crate) fn hand_back(&self, id: &str, why: &str) {
+    pub(crate) fn hand_back(&self, id: &str, why: &str) -> Watch {
         self.audit("autopilot_stopped", why, Some(id));
         // Both at once, so it is never held without saying why.
         let said = self.update(id, |r| {
             r.auto_held = true;
+            r.watch = Some(crate::care::trouble(why));
             let who = if r.autopilot { "Autopilot waits for you." } else { "Tota stopped looking after the pull request." };
             r.push("info", format!("{who} {why}"))
         });
@@ -2022,6 +2026,7 @@ impl Engine {
             self.emit_message(id, &m);
         }
         self.notify(id, "Needs you");
+        crate::care::trouble(why)
     }
 
     fn busy(&self, id: &str) -> bool {
@@ -2035,7 +2040,14 @@ impl Engine {
             return;
         }
         if r.status == Status::Done && r.auto_rounds > 0 && r.auto_sha.is_some() && r.auto_sha == r.published_sha {
-            self.hand_back(id, "The checks on the pull request fail, and the agent found nothing to change.");
+            let why = "The checks on the pull request fail, and the agent found nothing to change.";
+            if r.care {
+                // Reviewers are still heard, and the checks may pass when they run again.
+                self.say(id, "info", why);
+                self.notify(id, "Needs you");
+            } else {
+                self.hand_back(id, why);
+            }
             return;
         }
         if r.status != Status::Review {
@@ -2048,13 +2060,13 @@ impl Engine {
         let changes = match self.changes(id, true).await {
             Ok(c) => c,
             Err(_) if self.busy(id) => return,
-            Err(e) => return self.hand_back(id, &e),
+            Err(e) => return drop(self.hand_back(id, &e)),
         };
         // The user has decided about what is on the pull request already.
         let warnings = match r.published_sha.as_ref().filter(|_| r.caring) {
             Some(out) => match git::changes(Path::new(&r.workspace), out, changes.tree.clone(), &self.config().sensitive_paths).await {
                 Ok(c) => c.warnings,
-                Err(e) => return self.hand_back(id, &e),
+                Err(e) => return drop(self.hand_back(id, &e)),
             },
             None => changes.warnings.clone(),
         };
@@ -2094,46 +2106,69 @@ impl Engine {
             Ok(_) => self.notify(id, if r.onto.is_some() { "Pushed a fix to your pull request" } else { "Pull request is up" }),
             // A message from the user got in first. Autopilot carries on after it.
             Err(_) if self.busy(id) => {}
-            Err(e) => self.hand_back(id, &format!("The pull request could not be {}: {e}", if fresh { "opened" } else { "updated" })),
+            Err(e) => drop(self.hand_back(id, &format!("The pull request could not be {}: {e}", if fresh { "opened" } else { "updated" }))),
         }
     }
 
     /// Look after a pull request Autopilot opened: fix failing checks, and
     /// merge it if this project allows that.
-    async fn follow_pr(self: &Arc<Self>, id: &str) {
-        let Ok(r) = self.get_run(id) else { return };
-        let (Some(pr), Some(sha)) = (&r.pr, &r.published_sha) else { return };
-        if self.paused() || r.active() || r.status != Status::Done || r.outcome.as_deref() != Some("pr") || pr.state != "OPEN" {
-            return;
+    /// Says what it waits for.
+    async fn follow_pr(self: &Arc<Self>, id: &str) -> Watch {
+        use crate::care::{fine, trouble};
+        let Ok(r) = self.get_run(id) else { return fine("") };
+        let (Some(pr), Some(sha)) = (&r.pr, &r.published_sha) else { return fine("") };
+        if self.paused() {
+            return trouble("Everything is paused.");
+        }
+        if r.active() {
+            return fine("Working on it.");
+        }
+        if r.status != Status::Done || r.outcome.as_deref() != Some("pr") {
+            return trouble("The task has changes that are not on the pull request yet.");
         }
         let repo = Path::new(&r.workspace);
-        if pr.checks == "fail" && r.auto_sha.as_ref() != Some(sha) {
-            let Ok(checks) = integrations::failed_checks(self, &pr.url, sha, repo).await else { return };
+        if pr.checks == "fail" && r.auto_sha.as_ref() == Some(sha) {
+            return trouble("The checks fail, and the agent found nothing to change. Running them again may help.");
+        }
+        if pr.checks == "fail" {
+            let checks = match integrations::failed_checks(self, &pr.url, sha, repo).await {
+                Ok(checks) => checks,
+                Err(why) => return trouble(format!("The checks fail, and their logs could not be read: {why}")),
+            };
             if r.care && matches!(checks, integrations::Checks::Moved) {
-                // The checks of that commit are looked at next time.
-                if let Err(why) = crate::care::catch_up(self, id).await {
-                    self.hand_back(id, &why);
-                }
-                return;
+                return match crate::care::catch_up(self, id).await {
+                    Ok(()) => fine("Took over the newest commits. It looks at their checks next."),
+                    Err(miss) => crate::care::missed(self, id, miss),
+                };
             }
             {
                 // Held throughout, so a message from the user can't slip in between.
                 let mut live = self.live.lock().unwrap();
-                let Ok(now) = self.get_run(id) else { return };
+                let Ok(now) = self.get_run(id) else { return fine("") };
                 // Reading the logs takes a while. Paused, switched off or picked up by the user meanwhile: leave it be.
                 if self.paused() || !now.follows() || now.active() || live.contains_key(id) || now.published_sha.as_ref() != Some(sha) {
-                    return;
+                    return fine("Working on it.");
                 }
                 let log = match checks {
-                    integrations::Checks::Wait => return,
+                    integrations::Checks::Wait => return fine("Waits until all checks are done."),
                     integrations::Checks::Moved => return self.hand_back(id, "Someone pushed another commit to the pull request, and its checks fail."),
                     integrations::Checks::Failed(log) => log,
                 };
                 if now.auto_rounds >= MAX_FIXES {
-                    return self.hand_back(id, &format!("The checks still fail after {MAX_FIXES} attempts to fix them."));
+                    let why = format!("The checks still fail after {MAX_FIXES} attempts to fix them.");
+                    if !now.care {
+                        return self.hand_back(id, &why);
+                    }
+                    // Reviewers are still heard.
+                    if now.watch.as_ref().is_none_or(|w| w.text != why) {
+                        self.say(id, "info", &why);
+                        self.notify(id, "Needs you");
+                    }
+                    return trouble(why);
                 }
                 if let Err(why) = self.check_task(id) {
-                    return self.hand_back(id, &format!("The checks on the pull request fail. {why}"));
+                    let why = format!("The checks on the pull request fail. {why}");
+                    return if now.care { trouble(why) } else { self.hand_back(id, &why) };
                 }
                 let round = now.auto_rounds + 1;
                 let text = format!(
@@ -2152,14 +2187,27 @@ impl Engine {
                 self.spawn(&mut live, id);
             }
             self.audit("autopilot_fix", &pr.url, Some(id));
-            return;
+            return fine("Fixing the checks.");
+        }
+        if pr.checks == "pending" {
+            return fine("Waits for the checks.");
+        }
+        // Only the reviewer says when a comment is settled.
+        let open = match crate::care::unresolved(self, &r, &pr.url).await {
+            Ok(open) => open,
+            Err(why) => return trouble(format!("The comments could not be read: {why}")),
+        };
+        if open > 0 {
+            return fine(format!("Waits for reviewers to resolve {open} comment{}.", if open == 1 { "" } else { "s" }));
+        }
+        if !matches!(pr.review.as_str(), "" | "APPROVED") {
+            return fine("Waits for a review.");
         }
         let allowed = self.config().workspaces.get(&r.workspace).is_some_and(|w| w.auto_merge);
-        let approved = matches!(pr.review.as_str(), "" | "APPROVED");
         // The user opened that one, so the user merges it.
-        if allowed && approved && r.on_autopilot() && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
-            let Ok(_held) = self.reserve(id) else { return };
-            match integrations::merge(self, pr, sha, repo).await {
+        if allowed && r.on_autopilot() && pr.checks == "pass" && !r.untrusted && r.onto.is_none() {
+            let Ok(_held) = self.reserve(id) else { return fine("Working on it.") };
+            return match integrations::merge(self, pr, sha, repo).await {
                 Ok(()) => {
                     self.audit("merge", &pr.url, Some(id));
                     self.update(id, |r| {
@@ -2169,10 +2217,12 @@ impl Engine {
                     });
                     self.say(id, "info", format!("Merged {}", pr.url));
                     self.notify(id, "Pull request merged");
+                    fine("Merged.")
                 }
                 Err(e) => self.hand_back(id, &format!("The pull request could not be merged: {e}")),
-            }
+            };
         }
+        fine("Nothing to do. You can merge it.")
     }
 
     /// Go on with a finished task by itself, if it still is one and `change` agrees.
@@ -2235,24 +2285,38 @@ impl Engine {
 
     async fn refresh_one(self: &Arc<Self>, r: Run, old: PullRequest) {
         {
-            if let Ok(pr) = integrations::pr_status(self, &old.url, Path::new(&r.workspace)).await {
-                let merged = pr.state == "MERGED";
-                let failed = pr.checks == "fail" && old.checks != "fail";
-                let passed = pr.checks == "pass" && old.checks != "pass";
-                self.update(&r.id, |r| r.pr = Some(pr));
-                if merged {
-                    self.notify(&r.id, "Pull request merged");
-                } else if r.follows() {
-                    if passed {
-                        self.notify(&r.id, "Pull request checks passed");
+            let pr = match integrations::pr_status(self, &old.url, Path::new(&r.workspace)).await {
+                Ok(pr) => pr,
+                Err(why) => {
+                    if r.follows() {
+                        self.update(&r.id, |r| r.watch = Some(crate::care::trouble(format!("The pull request could not be read: {why}"))));
                     }
-                    // Never merged while a reviewer waits for an answer.
-                    if crate::care::look(self, &r.id).await == crate::care::Now::Quiet {
-                        self.follow_pr(&r.id).await;
-                    }
-                } else if failed {
-                    self.notify(&r.id, "Pull request checks failed");
+                    return;
                 }
+            };
+            let merged = pr.state == "MERGED";
+            let failed = pr.checks == "fail" && old.checks != "fail";
+            let passed = pr.checks == "pass" && old.checks != "pass";
+            self.update(&r.id, |r| r.pr = Some(pr));
+            if merged {
+                self.notify(&r.id, "Pull request merged");
+            } else if r.follows() {
+                if passed {
+                    self.notify(&r.id, "Pull request checks passed");
+                }
+                // Never merged while a reviewer waits for an answer.
+                let watch = match crate::care::look(self, &r.id).await {
+                    crate::care::Now::Quiet => self.follow_pr(&r.id).await,
+                    crate::care::Now::Busy(watch) => watch,
+                };
+                self.update(&r.id, |r| {
+                    // What made it stop stays.
+                    if r.follows() {
+                        r.watch = Some(watch).filter(|w| !w.text.is_empty());
+                    }
+                });
+            } else if failed {
+                self.notify(&r.id, "Pull request checks failed");
             }
         }
     }
