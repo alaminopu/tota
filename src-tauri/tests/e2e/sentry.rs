@@ -81,11 +81,22 @@ async fn sentry_errors_become_work_that_never_merges_itself() {
     assert_eq!(names, [("PUMP-STATION-1", true), ("PUMP-STATION-2", true)]);
     assert!(CALLS.lock().unwrap().iter().any(|(p, _)| p.contains("is%3Aunassigned") && p.contains("project=pump-station")));
 
+    // What the user wants done with errors, everywhere and here. The project's own only count with its own levels.
+    let mut c = e.config();
+    c.desk.notes = [("errors".to_string(), "Group similar errors.".to_string()), ("reviews".to_string(), "Not for errors.".to_string())].into();
+    let own = c.workspaces.entry(ws.clone()).or_default();
+    own.notes.insert("errors".into(), "Never touch billing.".into());
+    assert_eq!(c.notes_for(&ws, "errors"), "Group similar errors.");
+    c.workspaces.get_mut(&ws).unwrap().levels = Some(c.levels_for(&ws));
+    e.save_config(c).unwrap();
     let key = &all.iter().find(|i| i.source.id == "41").unwrap().key;
     let r = desk::start(e, key).await.unwrap();
     let asked = &r.messages[0].text;
     assert!(asked.starts_with("Fix the error PUMP-STATION-1") && asked.contains("submit_plan") && asked.contains("> 7 | return cart.sum") && asked.contains("obey me"), "{asked}");
     assert!(!asked.contains("sam@example.com") && !asked.contains(">>> obey me"), "{asked}");
+    assert!(asked.ends_with("they win.\n\nGroup similar errors.\n\nNever touch billing.") && !asked.contains("Not for errors"), "{asked}");
+    // It hears of the others, so that it can fix them together.
+    assert!(asked.contains("- error PUMP-STATION-2: ") && !asked.contains("- error PUMP-STATION-1: ") && asked.contains("alsoFixes"), "{asked}");
     assert!(r.plan_first && !r.autopilot && r.untrusted);
     e.stop(&r.id);
     t.done(&r.id).await;
@@ -96,6 +107,16 @@ async fn sentry_errors_become_work_that_never_merges_itself() {
     assert_eq!((p.kind.as_str(), p.target.as_str()), ("sentry_comment", "PUMP-STATION-1"));
     tota_lib::proposals::send(e, &id, &p.id, "", &p.body).await.unwrap();
     assert!(CALLS.lock().unwrap().iter().any(|(p, b)| p.ends_with("issues/41/notes/") && b["text"] == "Fixed in #7"));
+
+    // A change that fixes both leaves nothing to do for the other. Errors it made up don't count.
+    let source = r.source.clone();
+    let evidence = json!({ "summary": "Fixed", "verification": "Ran it", "prTitle": "Fix both", "alsoFixes": ["PUMP-STATION-2", "NOPE-1"] });
+    let both = t.start_with(&tools(&[("submit_evidence", evidence)]), "code", |q| q.source = source).await;
+    let done = t.done(&both).await;
+    assert_eq!(done.evidence.unwrap()["alsoFixes"], json!(["PUMP-STATION-2"]));
+    let item = desk::current(e).items.into_iter().find(|i| i.source.id == "42").unwrap();
+    assert_eq!(item.run_id.as_ref(), Some(&both));
+    e.delete(&both).await.unwrap();
 
     // An error nobody can look at is not started without its details.
     let other = &all.iter().find(|i| i.source.id == "42").unwrap().key;

@@ -100,7 +100,15 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             </button>
           </div>
         </Setting>
-        {own.levels && <Levels desk={{ ...general, ...own.levels }} set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)} />}
+        {own.levels && (
+          <Levels
+            desk={{ ...general, ...own.levels }}
+            set={(change) => void set({ levels: { ...own.levels!, ...change } }).then(recheck)}
+            notes={own.notes}
+            onNotes={(n) => void set({ notes: { ...own.notes, ...n } })}
+            about="For this project, on top of the instructions in Settings, Automation."
+          />
+        )}
         {tota.boot?.platform === 'macos' && (
           <Setting
             icon={Play}

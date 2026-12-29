@@ -304,6 +304,17 @@ impl<'a> Now<'a> {
     }
 }
 
+/// What the settings call this kind of work.
+fn kind_of(f: &Found) -> &'static str {
+    match f.item.kind.as_str() {
+        "review" => "reviews",
+        "mention" | "message" => "mentions",
+        "issue" => "issues",
+        "error" => "errors",
+        _ => "ownPrs",
+    }
+}
+
 fn is_dismissed(s: &Saved, f: &Found) -> bool {
     s.dismissed.get(&f.item.key).is_some_and(|at| f.item.at <= *at)
 }
@@ -378,7 +389,28 @@ fn published(r: &Run, f: &Found) -> bool {
 
 /// The newest task for an item. `runs` has the newest first.
 fn run_for<'a>(runs: &'a [Run], f: &Found) -> Option<&'a Run> {
-    runs.iter().find(|r| r.desk_key.as_ref() == Some(&f.item.key) || opened(r, f) || r.source.as_ref().is_some_and(|s| same_source(s, &r.workspace, &f.item)))
+    runs.iter().find(|r| r.desk_key.as_ref() == Some(&f.item.key) || opened(r, f) || also_fixes(r, f) || r.source.as_ref().is_some_and(|s| same_source(s, &r.workspace, &f.item)))
+}
+
+/// A task about another error found that this one has the same cause.
+fn also_fixes(r: &Run, f: &Found) -> bool {
+    let named = || r.evidence.as_ref().is_some_and(|e| e["alsoFixes"].as_array().is_some_and(|a| a.iter().any(|l| *l == f.item.source.label.as_str())));
+    f.item.kind == "error" && r.source.as_ref().is_some_and(|s| s.kind == "sentry") && named()
+}
+
+/// Errors often share a cause. One after the other, the next task sees what the one before it fixed.
+fn queues(f: &Found, runs: &[Run], place: &str) -> bool {
+    f.item.kind == "error" && runs.iter().any(|r| matches!(r.status, Status::Queued | Status::Running) && r.workspace == place && r.source.as_ref().is_some_and(|s| s.kind == "sentry"))
+}
+
+/// Of what the agent says it fixed too, only errors that are there.
+pub fn keep_known(e: &Engine, evidence: &mut Value) {
+    if let Some(named) = evidence["alsoFixes"].as_array() {
+        let s = e.desk.saved.lock().unwrap();
+        let known: Vec<Value> = named.iter().filter(|l| s.found.iter().any(|f| f.item.kind == "error" && *l == f.item.source.label.as_str())).cloned().collect();
+        drop(s);
+        evidence["alsoFixes"] = json!(known);
+    }
 }
 
 fn same_source(s: &Source, workspace: &str, item: &DeskItem) -> bool {
@@ -736,7 +768,7 @@ async fn start_due(e: &Arc<Engine>) {
         // The user may have started or dismissed it, or changed the settings, since.
         let (now, s) = (Now::new(e), saved(e));
         let place = workspace(&now.cfg, &f);
-        if place.is_empty() || !now.should_start(&s, &f) || now.worn_out(&s, &f) || now.limit(&s, &f).is_some() {
+        if place.is_empty() || !now.should_start(&s, &f) || now.worn_out(&s, &f) || now.limit(&s, &f).is_some() || queues(&f, &now.runs, &place) {
             continue;
         }
         let level = level(&now.cfg, &f);
@@ -784,7 +816,8 @@ async fn answer(e: &Arc<Engine>, runs: &[Run], f: &Found, level: Level, workspac
     let mark = Started { at: now_ms(), asked_ids: f.asked_ids.clone(), rounds, ..mark_of(e, f) };
     noting(e, &f.item.key, Some(mark), async {
         if let Some(r) = behind(runs, f) {
-            return e.take_up(&r.id, answer_prompt(f), act);
+            let text = with_notes(&e.config(), &r.workspace, "ownPrs", answer_prompt(f));
+            return e.take_up(&r.id, text, act);
         }
         let title = format!("Comments on PR #{}: {}", f.item.source.id, f.item.title);
         let mut req = if f.fork || f.head.is_empty() {
@@ -794,6 +827,7 @@ async fn answer(e: &Arc<Engine>, runs: &[Run], f: &Found, level: Level, workspac
             let onto = Onto { branch: f.item.state.clone(), sha: f.head.clone(), checks: f.item.checks.clone() };
             StartRequest { mode: "code".into(), prompt: answer_prompt(f), autopilot: act, onto: Some(onto), ..base(f, workspace) }
         };
+        req.prompt = with_notes(&e.config(), &req.workspace, "ownPrs", req.prompt);
         req.title = title;
         req.desk_key = by_itself.then(|| f.item.key.clone());
         e.start(req).await
@@ -846,7 +880,10 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
     }
     let req = match request(e, &f, level, place.clone(), &now.cfg).await? {
         Some(req) => req,
-        None => own_pr_request(&f, place, None),
+        None => {
+            let req = own_pr_request(&f, place, None);
+            StartRequest { prompt: with_notes(&now.cfg, &req.workspace, kind_of(&f), req.prompt.clone()), ..req }
+        }
     };
     let run = launch(e, &f, req).await?;
     let _ = change(e, |s| drop(s.failed.remove(key)));
@@ -874,8 +911,47 @@ pub fn dismiss(e: &Engine, key: &str, away: bool) -> Result<(), String> {
 
 // ---- what the agent is asked ------------------------------------------------
 
-/// The work for one item, or nothing while its failing checks can't be told yet.
+/// The user's instructions come last and count more than Tota's advice.
+pub(crate) fn with_notes(cfg: &Config, workspace: &str, kind: &str, prompt: String) -> String {
+    match cfg.notes_for(workspace, kind).as_str() {
+        "" => prompt,
+        notes => format!("{prompt}\n\n# The user's instructions for this kind of work\nThe user wrote these in Tota's settings. Follow them. Where they differ from the advice above, they win.\n\n{notes}"),
+    }
+}
+
+/// What else is going on in the project, so that nothing is done twice.
+fn around(e: &Engine, f: &Found, workspace: &str, cfg: &Config) -> String {
+    let (s, runs) = (saved(e), e.list_runs());
+    let state = |r: &Run| match &r.pr {
+        Some(p) => format!("{} {}", p.url, p.state.to_lowercase()),
+        None if r.active() => "a task is on it".into(),
+        None => format!("a task looked at it: {}", json!(r.status).as_str().unwrap_or_default()),
+    };
+    let errors = s.found.iter().filter(|o| f.item.kind == "error" && o.item.kind == "error" && o.item.key != f.item.key && self::workspace(cfg, o) == workspace).take(40).map(|o| {
+        let task = run_for(&runs, o).map(|r| format!(" [{}]", state(r))).unwrap_or_default();
+        format!("- error {}: {} ({}){task}\n  {}", o.item.source.label, one_line(&o.item.title), o.item.state, cut(&one_line(&o.text), 200))
+    });
+    let open = s.open.get(workspace).into_iter().flatten().take(40).map(|p| format!("- open {}: {} {}", p.source.pull_name(), one_line(&p.title), p.url));
+    let all: Vec<String> = errors.chain(open).collect();
+    if all.is_empty() {
+        return String::new();
+    }
+    let how = if f.item.kind == "error" {
+        "Nothing should be done twice. If a pull request below fixes this error already, change nothing and say which one. If other errors below have the same cause, let your one change fix them too, and name them in alsoFixes of submit_evidence."
+    } else {
+        "Nothing should be done twice. If a pull request below does this already, change nothing and say which one."
+    };
+    format!("\n\n{how}\n\n{}", untrusted_block("the project's other errors and pull requests", &all.join("\n")))
+}
+
+/// The work for one item with all it should know, or nothing as below.
 async fn request(e: &Engine, f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
+    let more = if matches!(f.item.kind.as_str(), "issue" | "error") { around(e, f, &workspace, cfg) } else { String::new() };
+    Ok(plain_request(e, f, level, workspace, cfg).await?.map(|req| StartRequest { prompt: with_notes(cfg, &req.workspace, kind_of(f), req.prompt.clone() + &more), ..req }))
+}
+
+/// The work for one item, or nothing while its failing checks can't be told yet.
+async fn plain_request(e: &Engine, f: &Found, level: Level, workspace: String, cfg: &Config) -> Result<Option<StartRequest>, String> {
     // Anyone can open a pull request from a fork, but not from a branch of this repository.
     let runs = cfg.workspaces.get(&workspace).is_some_and(|w| w.run_reviews) && crate::tryout::possible(cfg) && !f.fork && !f.head.is_empty();
     let act = level == Level::Do;
@@ -1099,6 +1175,27 @@ mod tests {
         let mut v = json!({ "id": "r", "title": "t", "mode": "ask", "workspace": "/b", "status": status, "createdAt": 1, "updatedAt": 1 });
         v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn errors_wait_for_each_other_and_are_fixed_once() {
+        let error = |n: u32| {
+            let source = Source { kind: "sentry".into(), id: n.to_string(), label: format!("SHOP-{n}"), ..Default::default() };
+            Found { item: DeskItem { key: format!("error:{n}"), kind: "error".into(), source, ..Default::default() }, ..Default::default() }
+        };
+        let on = |status: &str, more: Value| {
+            let mut v = json!({ "source": error(1).item.source });
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            task(status, v)
+        };
+        let two = error(2);
+        assert!(queues(&two, &[on("running", json!({}))], "/b") && !queues(&two, &[on("running", json!({}))], "/other"));
+        // A plan can wait for the user for days. That holds nothing up.
+        assert!(!queues(&two, &[on("waiting", json!({})), on("review", json!({}))], "/b"));
+        assert!(!queues(&found("review", "pass", "b"), &[on("running", json!({}))], "/b"));
+        assert!(is_due(&two, &[on("review", json!({}))], None));
+        assert!(!is_due(&two, &[on("review", json!({ "evidence": { "alsoFixes": ["SHOP-2"] } }))], None));
+        assert!(is_due(&error(3), &[on("review", json!({ "evidence": { "alsoFixes": ["SHOP-2"] } }))], None));
     }
 
     #[test]

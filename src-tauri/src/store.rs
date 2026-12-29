@@ -120,6 +120,8 @@ pub struct DeskConfig {
     /// Which project a Linear team (such as `ENG`), a Jira project (`jira:ENG`), a Sentry project (`sentry:shop`), a Slack channel (`#eng`) or
     /// every other Slack message (`slack`) belongs to.
     pub projects: BTreeMap<String, String>,
+    /// What the user wants done for each kind of work, by the names of the levels (`reviews`, `errors`).
+    pub notes: BTreeMap<String, String>,
     /// The user's own Slack member id.
     pub slack_user: String,
     /// List direct messages too, and new replies in threads the user wrote in. They never start a task by themselves.
@@ -138,6 +140,7 @@ impl Default for DeskConfig {
             own_prs: Level::Prepare,
             per_day: 12,
             projects: BTreeMap::new(),
+            notes: BTreeMap::new(),
             slack_user: String::new(),
             slack_direct: true,
             slack_threads: true,
@@ -210,6 +213,8 @@ pub struct WorkspaceConfig {
     pub look_after: bool,
     /// What Tota does by itself here. Unset: as everywhere.
     pub levels: Option<Levels>,
+    /// With its own levels: what to do here besides what the general settings say, for each kind of work.
+    pub notes: BTreeMap<String, String>,
     /// `provider/model` for new tasks. Empty: pi's own choice.
     pub model: String,
     /// What a new Code task may do, as the task box calls it. Empty: edit.
@@ -271,6 +276,12 @@ impl Config {
         let general = Levels { reviews: d.reviews, issues: d.issues, errors: Some(d.errors), mentions: d.mentions, own_prs: d.own_prs };
         let own = self.workspaces.get(workspace).and_then(|w| w.levels).unwrap_or(general);
         Levels { errors: own.errors.or(general.errors), ..own }
+    }
+
+    /// The user's instructions for one kind of work, the general ones first.
+    pub fn notes_for(&self, workspace: &str, kind: &str) -> String {
+        let own = self.workspaces.get(workspace).filter(|w| w.levels.is_some()).and_then(|w| w.notes.get(kind));
+        [self.desk.notes.get(kind), own].into_iter().flatten().map(|n| n.trim()).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// The Linear team new issues go to: the project's own if it has just one.

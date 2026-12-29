@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AtSign, Bug, CalendarCheck, CircleDot, FilePen, Folder, FolderCog, GitPullRequest, Power, PowerOff, SearchCheck, Sparkles, Workflow, Zap, type LucideIcon } from 'lucide-react';
+import { AtSign, Bug, CalendarCheck, CircleDot, FilePen, Folder, FolderCog, GitPullRequest, NotebookPen, NotebookText, Power, PowerOff, SearchCheck, Sparkles, Workflow, Zap, type LucideIcon } from 'lucide-react';
 import type { DeskConfig, Level, WorkLevels } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -9,7 +9,7 @@ import { homeName, homeOf, projectFor } from '../lib/projects';
 import Logo from './Logo';
 import { Head, type Tone } from './marks';
 import Picker from './Picker';
-import { SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
+import { Reveal, SavedInput, Setting, Toggle, useMarker, radio, radioKeys } from './ui';
 
 type Kind = keyof WorkLevels;
 export const ROWS: { kind: Kind; title: string; short: string; icon: LucideIcon; tone: Tone }[] = [
@@ -20,15 +20,49 @@ export const ROWS: { kind: Kind; title: string; short: string; icon: LucideIcon;
   { kind: 'issues', title: 'Issues assigned to you', short: 'Issues', icon: CircleDot, tone: 'amber' },
 ];
 
+type Notes = Partial<Record<Kind, string>>;
+const EXAMPLES: Record<Kind, string> = {
+  reviews: 'Check that new endpoints have tests. Be brief about style.',
+  mentions: 'Answer in the language of the message. Never promise a date.',
+  errors: 'Look for similar errors and fix them together. Don’t open a second pull request for the same cause.',
+  ownPrs: 'Keep commits small. Don’t change the public API to please a check.',
+  issues: 'Start with a failing test. Leave database changes to me.',
+};
+
 /** Settings for work Tota begins by itself. `set` keeps the changes; nothing here starts anything. */
-export function Levels({ desk, set }: { desk: WorkLevels; set: (change: Partial<WorkLevels>) => void }) {
+export function Levels({ desk, set, notes, onNotes, about }: { desk: WorkLevels; set: (change: Partial<WorkLevels>) => void; notes?: Notes; /** Without it, instructions can't be given here. */ onNotes?: (change: Notes) => void; /** What the instructions are for, if not for everywhere. */ about?: string }) {
+  const [open, setOpen] = useState<Kind | null>(null);
   return (
     <>
-      {ROWS.map((r) => (
-        <Setting key={r.kind} icon={r.icon} tone={r.tone} title={r.title} help={<span key={desk[r.kind]} className="level-note">{LEVEL_NOTES[r.kind][desk[r.kind]]}</span>}>
-          <LevelPicker label={r.title} value={desk[r.kind]} onChange={(v) => set({ [r.kind]: v })} />
-        </Setting>
-      ))}
+      {ROWS.map((r) => {
+        const has = !!notes?.[r.kind]?.trim();
+        return (
+          <React.Fragment key={r.kind}>
+            <Setting icon={r.icon} tone={r.tone} title={r.title} help={<span key={desk[r.kind]} className="level-note">{LEVEL_NOTES[r.kind][desk[r.kind]]}</span>}>
+              {onNotes && (
+                <button
+                  className={`note-btn ${has ? 'on' : ''}`}
+                  aria-expanded={open === r.kind}
+                  aria-label={`Instructions for ${r.title}`}
+                  title={has ? `Your instructions: ${notes![r.kind]}` : 'Add your instructions'}
+                  onClick={() => setOpen(open === r.kind ? null : r.kind)}
+                >
+                  {has ? <NotebookText size={15} /> : <NotebookPen size={15} />}
+                </button>
+              )}
+              <LevelPicker label={r.title} value={desk[r.kind]} onChange={(v) => set({ [r.kind]: v })} />
+            </Setting>
+            {onNotes && (
+              <Reveal open={open === r.kind}>
+                <div className="level-notes">
+                  <SavedInput long aria-label={`Your instructions for ${r.title}`} placeholder={`For example: ${EXAMPLES[r.kind]}`} value={notes?.[r.kind] ?? ''} onSave={(v) => onNotes({ [r.kind]: v.trim() })} />
+                  <p>{about ?? 'Every task of this kind gets these. A project with its own choices can add to them.'}</p>
+                </div>
+              </Reveal>
+            )}
+          </React.Fragment>
+        );
+      })}
     </>
   );
 }
@@ -116,7 +150,7 @@ export default function AutomationTab({ tota, onProject }: { tota: Tota; onProje
       </div>
       <Head icon={Zap} tone="violet">How far it goes</Head>
       <div className={`panel ${c.desk.on ? '' : 'asleep'}`}>
-        <Levels desk={c.desk} set={(change) => void set(change)} />
+        <Levels desk={c.desk} set={(change) => void set(change)} notes={c.desk.notes} onNotes={(n) => void tota.updateConfig((now) => ({ desk: { ...now.desk, notes: { ...now.desk.notes, ...n } } }))} />
       </div>
       {own.length > 0 && (
         <p className="foot-note">

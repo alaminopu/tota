@@ -66,6 +66,10 @@ Tota can start on that work by itself. For each kind you choose how far it goes,
 | Errors in Sentry | Finds the cause and writes a plan, which you approve | Fixes it and opens a pull request, which you merge. It asks before each command |
 | Linear and Jira issues | Writes a plan, which you approve | Runs the issue on Autopilot |
 
+**Your instructions:** the notebook next to each kind opens a box for what Tota should do there, such as "Look for similar errors and fix them together". Every task of that kind gets them, and they count more than Tota's own advice. They don't change what a task may do. A project with its own choices can add to them.
+
+**Nothing twice:** tasks for errors and issues are told about the project's other errors and open pull requests. Errors start one after the other. If one change fixes several, the task names them, the pull request mentions them all, and Tota starts nothing for the others.
+
 Nothing starts before you turn this on, and only while Tota runs, with or without its window. There is a limit on tasks per day, next to your spending limit. Pausing stops it.
 
 To see Slack mentions, connect Slack and tell Tota which person you are. On Today and in the inbox you see messages that mention you by name, direct messages you have not answered, and new replies in threads you wrote in. Other channel messages and `@channel` don't show. Each conversation is one line, which goes once you answer. Direct messages and thread replies are only listed: Tota never starts work on them or answers them by itself, unless a reply in a thread mentions you. You can switch both off in **Integrations → Slack**. Tota looks back 14 days, reads up to 15 channels, and checks direct messages you used recently more often than old ones. To see meetings, connect Google, Outlook, iCloud, Proton or any calendar with an iCal link in **Integrations**. If you have several projects, Tota asks which project a Linear team, a Jira or Sentry project or Slack belongs to, and you can set it in each project's settings.

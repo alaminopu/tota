@@ -108,7 +108,7 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
         return Now::Busy;
     }
     let asked: Vec<Ask> = new.iter().take(AT_ONCE).enumerate().map(|(i, t)| Ask { n: format!("c{}", i + 1), thread: t.id.clone(), last: t.last.clone(), whole: t.whole, answer: None }).collect();
-    let text = prompt(&asked, &new);
+    let text = crate::desk::with_notes(&e.config(), &r.workspace, "ownPrs", prompt(&asked, &new));
     let n = asked.len();
     e.go_on(id, &format!("Looking at {n} review comment{} on the pull request.", if n == 1 { "" } else { "s" }), |r| {
         // Another look may have been faster.

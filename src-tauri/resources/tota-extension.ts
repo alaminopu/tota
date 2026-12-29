@@ -810,6 +810,7 @@ A good page starts with the answer in one or two sentences, then the one diagram
 				assumptions: Type.Optional(Type.Array(Type.String())),
 				untested: Type.Optional(Type.Array(Type.String())),
 				prTitle: Type.String({ description: "Imperative pull request title, under 70 characters" }),
+				alsoFixes: Type.Optional(Type.Array(Type.String(), { description: "Only if you were given a list of other errors: the ids of those that this change fixes too, such as SHOP-4F" })),
 			}),
 			async execute() {
 				return text("Recorded.");

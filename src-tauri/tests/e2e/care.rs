@@ -253,13 +253,15 @@ async fn a_round_that_is_cut_off_starts_over_and_a_stopped_one_does_not() {
     let first = c.tip();
     let slow = [maya("1", "SLEEPY say y instead")];
     c.show("SUCCESS", &slow);
-    let works = |r: &Run| r.caring && !tool(r, "bash").is_empty();
+    // Its command, not the one from when it was built.
+    let n = tool(&c.run(), "bash").len();
+    let works = |r: &Run| r.caring && tool(r, "bash").len() > n;
     care::set(&c.t.engine, &c.id, true).await.unwrap();
     c.t.until(&c.id, "the first round", works).await;
-    // As when the app quits in the middle of it.
-    c.t.engine.kill_all();
+    // As when the app quits in the middle of it. Read before that, as this engine lives on and notes that it ended.
     let saved = c.t.repo.join("../home/runs").join(format!("{}.json", c.id));
     let mut r: Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    c.t.engine.kill_all();
     c.t.done(&c.id).await;
     r["status"] = json!("running");
     std::fs::write(&saved, r.to_string()).unwrap();

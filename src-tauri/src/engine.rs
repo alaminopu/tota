@@ -2077,6 +2077,7 @@ impl Engine {
             if name == "Sentry" {
                 // Sentry looks for this, and marks the error resolved once it is merged.
                 body.push(format!("Fixes {}", src.label));
+                body.extend(ev["alsoFixes"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(|l| format!("Fixes {l}")));
             }
         }
         let title = Some(s("prTitle")).filter(|t| !t.is_empty()).unwrap_or_else(|| r.title.clone());
@@ -2353,10 +2354,14 @@ impl Worker<'_> {
                     at: now_ms(),
                     ..Default::default()
                 };
+                let mut evidence = (tool == "submit_evidence").then(|| v["args"].clone());
+                if let Some(ev) = &mut evidence {
+                    crate::desk::keep_known(e, ev);
+                }
                 e.update(self.id, |r| {
                     r.steps += 1;
-                    if tool == "submit_evidence" {
-                        r.evidence = Some(v["args"].clone());
+                    if evidence.is_some() {
+                        r.evidence = evidence;
                     }
                     r.messages.push(m.clone());
                 });
