@@ -1213,12 +1213,12 @@ impl Engine {
         std::fs::create_dir_all(&sessions).map_err(|e| e.to_string())?;
 
         let tools = if r.edits() {
-            "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,serve,look,submit_plan,submit_evidence"
+            "read,bash,edit,write,grep,find,ls,ask_user,git_read,pr_read,github,serve,look,submit_plan,submit_evidence"
         } else if place.is_some() {
             // The others would look at the pull request's files from outside the sandbox.
-            "read,bash,ask_user,git_read,pr_read,serve,look"
+            "read,bash,ask_user,git_read,pr_read,github,serve,look"
         } else {
-            "read,grep,find,ls,ask_user,git_read,pr_read"
+            "read,grep,find,ls,ask_user,git_read,pr_read,github"
         };
         let mut tools = tools.to_string();
         if r.edits() && !r.sets_up {
@@ -2685,6 +2685,7 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "grep" | "find" => format!("{} {}", s("pattern"), s("path")),
         "git_read" => format!("{} {} {}", s("op"), s("ref"), s("path")),
         "pr_read" => format!("#{} {}", args["number"], s("part")),
+        "github" => args["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).collect::<Vec<_>>().join(" "),
         "ask_user" => s("question"),
         "submit_plan" => s("plan"),
         "integration_tools" => format!("{} {}", s("server"), s("query")),

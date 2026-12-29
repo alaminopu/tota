@@ -182,7 +182,7 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 // ---- what an agent did, and what was decided ------------------------------------------
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
-  read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, setup: Hammer,
+  read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, github: GitPullRequest, setup: Hammer,
   submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, show_page: Presentation, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split, your_day: CalendarCheck, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText,
 };
 
