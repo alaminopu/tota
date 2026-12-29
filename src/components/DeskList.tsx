@@ -70,18 +70,23 @@ export default function DeskList({ tota, desk: whole, planned = [], onOpen, onPr
   );
 }
 
+/** Pull requests can be read here. Everything else opens where it lives. */
+const readable = (i: DeskItem, tota: Tota) => !taskOf(i, tota.runs) && !!i.workspace && isPr(i.url);
+
+export function openItem(i: DeskItem, tota: Tota, onOpen: (id: string) => void, onPr: OnPr) {
+  const run = taskOf(i, tota.runs);
+  if (run) onOpen(run.id);
+  else if (readable(i, tota)) onPr({ url: i.url, workspace: i.workspace, title: i.title, label: i.source.label, start: () => (i.kind === 'review' ? api.startDeskItem(i.key) : api.start({ ...reviewRequest(i.source.id, i.title, i.url), workspace: i.workspace })) });
+  else if (i.url) openLink(i.url);
+}
+
 export function DeskRow({ item: i, tota, onOpen, onPr, showRepo, lead, why }: { /** Its place in the plan, and the reason for it. */ lead?: React.ReactNode; why?: string; item: DeskItem; tota: Tota; onOpen: (id: string) => void; onPr: OnPr; showRepo: boolean }) {
   const [busy, setBusy] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const run = taskOf(i, tota.runs);
   const homeless = !i.workspace && tota.config!.recentWorkspaces.length > 0;
-  // Pull requests can be read here. Everything else opens where it lives.
-  const here = !run && i.workspace && isPr(i.url);
-  const open = () => {
-    if (run) onOpen(run.id);
-    else if (here) onPr({ url: i.url, workspace: i.workspace, title: i.title, label: i.source.label, start: () => (i.kind === 'review' ? api.startDeskItem(i.key) : api.start({ ...reviewRequest(i.source.id, i.title, i.url), workspace: i.workspace })) });
-    else if (i.url) openLink(i.url);
-  };
+  const here = readable(i, tota);
+  const open = () => openItem(i, tota, onOpen, onPr);
 
   const start = async () => {
     setBusy(true);

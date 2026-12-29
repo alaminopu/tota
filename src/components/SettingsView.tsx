@@ -13,7 +13,7 @@ import { Rules } from './ProjectSettings';
 import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
 
 export type SettingsTab = 'agent' | 'automation' | 'integrations' | 'rules' | 'limits' | 'appearance' | 'activity';
-const TABS: [SettingsTab, string, LucideIcon, Tone][] = [
+export const TABS: [SettingsTab, string, LucideIcon, Tone][] = [
   ['agent', 'Agent', Bot, 'blue'],
   ['automation', 'Automation', Zap, 'violet'],
   ['integrations', 'Integrations', Plug, 'sage'],
