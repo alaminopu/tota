@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Bell, Clock, Folder, History, Pause, Pencil, Play, Plus, Repeat, Trash2 } from 'lucide-react';
+import { AlertTriangle, Bell, CalendarClock, Clock, Folder, Pause, Pencil, Play, Plus, RefreshCw, Repeat, Trash2 } from 'lucide-react';
 import type { Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { needs, type Known, type Service } from '../lib/connect';
 import { baseName, modeName, agoShort, fullTime } from '../lib/format';
+import { nextRun, whenNext } from '../lib/history';
 import Logo from './Logo';
 import Picker from './Picker';
+import RoutineHistory from './RoutineHistory';
 import { Act, Bit, Bits, Hint } from './marks';
 import { Empty, Menu, ModeIcon, Toggle } from './ui';
 
@@ -61,6 +63,11 @@ function Source({ kind, size = 30 }: { kind: Trigger['kind']; size?: number }) {
   );
 }
 
+const next = (r: Routine) => {
+  const at = nextRun(r);
+  return at && whenNext(at);
+};
+
 function describe(t: Trigger): string {
   switch (t.kind) {
     case 'slack':
@@ -83,7 +90,7 @@ function describe(t: Trigger): string {
 let parked: { project?: string; routine: Routine } | null = null;
 
 /** All routines, or with `project` only that one's. */
-export default function RoutinesView({ tota, project, onShowToday, onConnect }: { tota: Tota; project?: string; onShowToday: () => void; onConnect: (s: Service) => void }) {
+export default function RoutinesView({ tota, project, onOpen, onShowToday, onConnect }: { tota: Tota; project?: string; onOpen: (id: string) => void; onShowToday: () => void; onConnect: (s: Service) => void }) {
   const [editing, setEditing] = useState<Routine | null>(() => (parked && parked.project === project ? parked.routine : null));
   useEffect(() => {
     if (parked?.project === project) parked = null;
@@ -160,9 +167,14 @@ export default function RoutinesView({ tota, project, onShowToday, onConnect }: 
                 <Bit icon={r.trigger.kind === 'schedule' ? Clock : Bell} name="Starts">{describe(r.trigger)}</Bit>
                 <span className={`bit mode-${r.mode}`} title={modeName[r.mode]}><ModeIcon mode={r.mode} bare /><span className="sr">{modeName[r.mode]}</span></span>
                 {!project && <Bit icon={Folder} name="Project">{baseName(r.workspace)}</Bit>}
-                {!!r.lastFiredAt && <Bit icon={History} name={`Last ran ${fullTime(r.lastFiredAt)}`}>{agoShort(r.lastFiredAt)}</Bit>}
+                {r.enabled && !tota.paused && (next(r) ? (
+                  <Bit icon={CalendarClock} name="Runs next">{next(r)}</Bit>
+                ) : (
+                  !!r.lastCheckedAt && <Bit icon={RefreshCw} name={`Last looked for something new ${fullTime(r.lastCheckedAt)}`}>{agoShort(r.lastCheckedAt)}</Bit>
+                ))}
               </Bits>
               {r.enabled && (needs(r.trigger.kind, tota) ? <Need kind={r.trigger.kind} known={tota} onConnect={onConnect} /> : r.lastError && <div className="routine-sub minus">{r.lastError}</div>)}
+              <RoutineHistory routine={r} tota={tota} onOpen={onOpen} />
             </div>
             <Act
               icon={Play}
