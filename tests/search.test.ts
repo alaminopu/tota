@@ -32,4 +32,20 @@ test('every setting can be found, under the name on its row and on the right tab
   );
   expect(rows.length).toBeGreaterThan(18);
   expect(SETTINGS.map(([name, tab]) => `${tab}: ${name}`).sort()).toEqual([...new Set(rows)].sort());
+  // Names that come from data need a list of their own in Search.tsx. These have one, or are not settings to look for.
+  const known = ['p.name', 'r.title', "pi.outdated ? 'Update pi' : 'Install pi'", "mac ? 'Keep Tota in the menu bar' : 'Keep Tota in the system tray'"];
+  const dynamic = Object.values(tabs).flatMap((src) => [...src.matchAll(/<Setting\b(?:(?!<Setting\b)[\s\S])*?\btitle=\{([^}]+)\}/g)].map((m) => m[1]));
+  expect(dynamic.filter((d) => !known.includes(d) && !d.includes('homeName'))).toEqual([]);
+  const search = await read('Search');
+  expect(search.includes('PLANS.map') && search.includes('ROWS.map')).toBe(true);
+});
+
+test('a pull request is found by its number', async () => {
+  globalThis.localStorage ??= { getItem: () => null, setItem: () => {} } as unknown as Storage;
+  const { numberOf } = await import('../src/components/Search');
+  expect(numberOf('https://github.com/acme/app/pull/212')).toBe('pr #212');
+  expect(numberOf('https://gitlab.com/a/b/-/merge_requests/7')).toBe('pr #7');
+  expect(numberOf('https://github.com/acme/app/issues/9')).toBe('#9');
+  expect(titles([e('Saved carts', { words: numberOf('https://github.com/acme/app/pull/212') })], 'PR #212')).toEqual(['Saved carts']);
+  expect(numberOf('')).toBe('');
 });

@@ -14,7 +14,7 @@ const NAMES: Record<string, string> = {
   deepseek: 'DeepSeek', 'openai-codex': 'ChatGPT plan', 'github-copilot': 'GitHub Copilot plan', 'google-ai-ultra': 'Google AI Ultra plan', [CLAUDE_CODE]: 'Claude Code',
 };
 const KEYED = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'xai', 'mistral', 'deepseek'];
-const PLANS = [
+export const PLANS = [
   { id: 'openai-codex', name: 'ChatGPT', help: 'Plus, Pro or Business' },
   { id: 'github-copilot', name: 'GitHub Copilot', help: 'Your Copilot plan' },
 ];
