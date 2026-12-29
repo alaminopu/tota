@@ -32,9 +32,13 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 /// PowerShell can take long to start on a busy machine, and what is typed before that can get lost.
+/// A prompt of the user's own can look like anything, so it does not wait forever.
 async fn ready(shown: impl Fn() -> String) {
-    if cfg!(windows) {
-        until("the prompt", || shown().contains("PS ")).await;
+    for _ in 0..if cfg!(windows) { 200 } else { 0 } {
+        if shown().contains("PS ") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
