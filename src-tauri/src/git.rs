@@ -453,10 +453,13 @@ pub async fn follow(repo: &Path, worktree: &Path, commit: &str, branch: &str) {
     }
 }
 
-/// Move the task's copy from the commit it has to `head`, which `branch` of the remote has now. False if the remote
-/// is only behind. An error if either side has something the other would lose.
-pub async fn fetch_onto(repo: &Path, worktree: &Path, branch: &str, own: &str, have: &str, head: &str) -> Result<bool, String> {
-    run_env("git", &["fetch", "--quiet", "origin", &format!("refs/heads/{branch}")], repo, &[], 120).await?;
+pub async fn fetch_branch(repo: &Path, branch: &str) -> Result<(), String> {
+    run_env("git", &["fetch", "--quiet", "origin", &format!("refs/heads/{branch}")], repo, &[], 120).await.map(|_| ())
+}
+
+/// Move the task's copy from the commit it has to `head`, which the remote's branch has now and `fetch_branch` got.
+/// False if the remote is only behind. An error if either side has something the other would lose.
+pub async fn move_onto(repo: &Path, worktree: &Path, own: &str, have: &str, head: &str) -> Result<bool, String> {
     if git(repo, &["merge-base", "--is-ancestor", head, have]).await.is_ok() {
         return Ok(false);
     }

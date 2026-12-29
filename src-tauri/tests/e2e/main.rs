@@ -163,11 +163,11 @@ fn script(messages: &[Value]) -> Value {
         ],
         "ONLY_PR" => vec![call("open_pull_request", json!({ "title": "My work", "body": "Why" })), say("Tried.")],
         "AUTO_SENSITIVE" => vec![call("write", json!({ "path": "src/auth/login.ts", "content": "x" })), say("Done.")],
+        "Reviewers" if prompt.contains("BROKEN") => vec![json!({ "error": "The model is out of reach" })],
         "Reviewers" if prompt.contains("SLEEPY") => vec![call("bash", json!({ "command": "sleep 20" })), say("Late.")],
         "Reviewers" if prompt.contains("answer_comments") => {
             let ids: Vec<&str> = prompt.split("## [").skip(1).filter_map(|p| p.split(']').next()).collect();
-            // Every comment is settled, except one it doesn't agree with.
-            let answers: Vec<Value> = prompt.split("## [").skip(1).zip(&ids).filter(|(p, _)| !p.contains("SKIP")).map(|(p, id)| json!({ "comment": id, "reply": format!("Reply to {id}"), "settled": !p.contains("DISAGREE") })).collect();
+            let answers: Vec<Value> = prompt.split("## [").skip(1).zip(&ids).filter(|(p, _)| !p.contains("SKIP")).map(|(p, id)| json!({ "comment": id, "reply": if p.contains("Thanks") { String::new() } else { format!("Reply to {id}") } })).collect();
             let file = if prompt.contains("SENSITIVE") { "src/auth/login.ts" } else { "auto.txt" };
             vec![call("write", json!({ "path": file, "content": format!("care {users}\n") })), call("answer_comments", json!({ "answers": answers })), say("Answered.")]
         }
@@ -762,6 +762,12 @@ async fn autopilot_carries_a_task_to_merge() {
     let ws = t.engine.get_run(&id).unwrap().workspace;
     c.workspaces.insert(ws, WorkspaceConfig { auto_merge: true, ..Default::default() });
     t.engine.save_config(c).unwrap();
+    // Not while it can't tell whether a reviewer waits.
+    t.engine.refresh_prs().await;
+    let r = t.engine.get_run(&id).unwrap();
+    assert!(!asked().contains("pr merge") && r.watch.as_ref().is_some_and(|w| w.trouble && w.text.contains("comments could not be read")), "{r:#?}");
+    std::fs::create_dir_all(t.repo.join("../gh.d")).unwrap();
+    std::fs::write(t.repo.join("../gh.d/api-graphql"), r#"{"data":{"viewer":{"login":"me"},"repository":{}}}"#).unwrap();
     poll(&id, &|r| r.pr.as_ref().unwrap().state == "MERGED").await;
     assert!(asked().contains(&format!("--squash --match-head-commit {sha}")), "{}", asked());
 
