@@ -31,6 +31,17 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}. Last heard: {:?}", &said[end..]);
 }
 
+/// PowerShell can take long to start on a busy machine, and what is typed before that can get lost.
+/// A prompt of the user's own can look like anything, so it does not wait forever.
+async fn ready(shown: impl Fn() -> String) {
+    for _ in 0..if cfg!(windows) { 200 } else { 0 } {
+        if shown().contains("PS ") {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// A word the shell has to work out, so that seeing it typed is not enough.
 fn sum(word: &str) -> String {
     if cfg!(windows) { format!("echo {word}$(40+2)\r") } else { format!("echo {word}$((40+2))\r") }
@@ -45,6 +56,7 @@ async fn the_user_has_a_terminal_in_the_tasks_copy() {
     let shown = || e.term_open(&id, 100, 30, false).unwrap();
     let a = shown();
     assert!(a.copy && !a.ended && a.key > 0);
+    ready(|| shown().text).await;
     e.term_write(&id, a.key, &sum("first")).unwrap();
     until("the answer", || shown().text.contains("first42")).await;
 
@@ -71,6 +83,7 @@ async fn the_user_has_a_terminal_in_the_tasks_copy() {
     let c = e.term_open(&id, 100, 30, true).unwrap();
     assert!(c.key != a.key && !c.ended && c.text.is_empty());
     e.term_write(&id, a.key, &sum("late")).unwrap();
+    ready(|| shown().text).await;
     e.term_write(&id, c.key, &sum("next")).unwrap();
     until("the new one", || shown().text.contains("next42")).await;
     assert!(!shown().text.contains("late42"));
@@ -118,6 +131,7 @@ async fn a_loud_terminal_waits_and_a_read_only_task_is_in_the_project() {
     assert!(!a.copy, "there is no copy to be in");
     // PowerShell is slow at this, so there it says less, in longer lines.
     let loud = if cfg!(windows) { "$long = 'x' * 50; 1..12000 | % { \"line $_ of many $long\" }; echo over$(40+2)\r" } else { "i=0; while [ $i -lt 60000 ]; do echo \"line $i of many\"; i=$((i+1)); done; echo over$((40+2))\r" };
+    ready(|| e.term_open(&id, 80, 24, false).unwrap().text).await;
     e.term_write(&id, a.key, loud).unwrap();
     until("all of it", || e.term_open(&id, 80, 24, false).unwrap().text.contains("over42")).await;
     let kept = e.term_open(&id, 80, 24, false).unwrap();
