@@ -110,7 +110,10 @@ function runsGh(command: string): boolean {
 				const from = at;
 				const script = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+$/.test(code);
 				// In $'...' a backslash keeps a quote from ending it.
-				quoted(c, !script, c === "'" && expands(code));
+				const dollar = expands(code);
+				quoted(c, !script, c === "'" && dollar);
+				// The $ is part of the quote.
+				if (dollar) code = code.slice(0, -1);
 				// A script given to another shell runs too.
 				if (script) found ||= runsGh(text.slice(from, at - 1));
 				word = true;

@@ -438,14 +438,13 @@ pub async fn combine(e: &Arc<Engine>, id: &str) -> Watch {
 /// Someone pushed to the pull request in the middle of a merge: add that to it, and keep what is settled already.
 async fn keep_up(e: &Engine, id: &str) -> Result<(), Miss> {
     let r = e.get_run(id).map_err(Miss::Later)?;
-    let (Some(pr), Some(wt), Some(mine), Some(join)) = (&r.pr, &r.worktree, &r.published_sha, &r.join) else { return Ok(()) };
+    let (Some(wt), Some(mine), Some(join)) = (&r.worktree, &r.published_sha, &r.join) else { return Ok(()) };
     let (repo, wt) = (Path::new(&r.workspace), Path::new(wt));
-    let Some(head) = integrations::pr_head(e, &pr.url, repo).await.filter(|h| h != mine) else { return Ok(()) };
     let _hold = e.reserve(id).map_err(Miss::Later)?;
     let branch = r.onto.as_ref().map(|o| o.branch.clone()).or(r.branch.clone()).unwrap_or_default();
-    git::fetch_branch(repo, &branch).await.map_err(Miss::Later)?;
+    // Asked where it is pushed to, as that is what refuses a push. Not knowing is no reason to have the agent start.
+    let head = git::fetch_tip(repo, &branch).await.map_err(Miss::Later)?;
     if git::contains(repo, mine, &head).await {
-        // GitHub's answer is older than what was pushed last.
         return Ok(());
     }
     if !git::contains(repo, &head, mine).await {

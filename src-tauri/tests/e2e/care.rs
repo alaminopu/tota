@@ -584,6 +584,14 @@ async fn a_push_that_comes_too_late_is_made_up_for_without_the_user() {
     c.t.until(&c.id, "the refusal", |r| r.messages.iter().any(|m| m.text.starts_with("Someone pushed to the pull request meanwhile"))).await;
     // The round ends a moment after that. The app looks again minutes later.
     c.t.until(&c.id, "the end of the round", |r| !r.caring && !c.t.engine.held(&c.id)).await;
+    // While the remote can't be asked, no round is spent on a push that would fail again.
+    let rounds = c.run().care_rounds;
+    sh(&c.t.repo, "mv ../github.git ../away.git");
+    c.t.engine.refresh_prs().await;
+    let r = c.run();
+    sh(&c.t.repo, "mv ../away.git ../github.git");
+    assert!(!r.active() && r.care_rounds == rounds && c.watch().1.contains("could not be fetched"), "{r:#?}");
+
     c.show("NONE", &[]);
     c.note("Take care");
     let r = c.round().await;
