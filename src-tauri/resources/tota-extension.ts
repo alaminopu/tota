@@ -91,10 +91,11 @@ function runsGh(command: string): boolean {
 	const shown = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
 	// A script given to another shell runs too. Other quoted text goes first, so one that is only written down inside it doesn't count.
 	let nested = false;
-	const code = shown.replace(/(\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+)?('[^']*'|"(?:[^"\\]|\\[\s\S])*")/g, (all, sh, text) => {
+	const code = shown.replace(/(\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+)?('[^']*'|"(?:[^"\\]|\\[\s\S])*")/g, (_, sh, text) => {
 		if (sh) nested ||= runsGh(text.slice(1, -1));
-		else if (text[0] === "'" || !/[$`]/.test(text)) return text[0] + text[0];
-		return all;
+		// In double quotes only what is in $( ) or backticks runs.
+		else if (text[0] === '"') nested ||= [...text.slice(1, -1).matchAll(/(?<!\\)\$\(([\s\S]*)\)|(?<!\\)`([^`]*)`/g)].some((m) => runsGh(m[1] ?? m[2]));
+		return "''";
 	});
 	if (nested) return true;
 	return SHELL_GH.test(code);
