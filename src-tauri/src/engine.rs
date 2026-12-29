@@ -1756,6 +1756,12 @@ impl Engine {
         git::changes(repo, base, tree, &self.config().sensitive_paths).await.map(Some)
     }
 
+    /// The files a task's copy has right now.
+    pub(crate) async fn tree_now(&self, r: &Run) -> Result<String, String> {
+        let wt = r.worktree.as_ref().ok_or("The task has no copy of the project.")?;
+        self.snapshot(r, Path::new(&r.workspace), Path::new(wt)).await
+    }
+
     async fn snapshot(&self, r: &Run, repo: &Path, wt: &Path) -> Result<String, String> {
         git::verify_worktree(repo, wt).await?;
         let profile = self.sandbox(r, wt).await?;
@@ -2163,6 +2169,11 @@ impl Engine {
             Ok(_) => self.notify(id, if r.onto.is_some() { "Pushed a fix to your pull request" } else { "Pull request is up" }),
             // A message from the user got in first. Autopilot carries on after it.
             Err(_) if self.busy(id) => {}
+            // The next look adds those commits to the merge and goes on.
+            Err(e) if r.care && r.join.is_some() && (e.contains("! [rejected]") || e.contains("Someone pushed another commit")) => {
+                self.update(id, |r| r.status = Status::Done);
+                self.say(id, "info", "Someone pushed to the pull request meanwhile. Tota adds that to the merge next.");
+            }
             Err(e) => drop(self.hand_back(id, &format!("The pull request could not be {}: {e}", if fresh { "opened" } else { "updated" }))),
         }
     }

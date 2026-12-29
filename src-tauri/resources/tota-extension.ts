@@ -91,6 +91,8 @@ function runsGh(command: string): boolean {
 	const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
 	let at = 0;
 	let found = false;
+	/** Whether what comes next belongs to a $. Two of them are a word of their own: the number of the shell. */
+	const expands = (code: string) => /(?<!\$)(?:\$\$)*\$$/.test(code);
 	/** From `at` to `close`, or to the end: the commands there, without comments and what is in quotes. */
 	const commands = (close = ""): string => {
 		let code = "";
@@ -108,7 +110,7 @@ function runsGh(command: string): boolean {
 				const from = at;
 				const script = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+$/.test(code);
 				// In $'...' a backslash keeps a quote from ending it.
-				quoted(c, !script, c === "'" && /\$$/.test(code));
+				quoted(c, !script, c === "'" && expands(code));
 				// A script given to another shell runs too.
 				if (script) found ||= runsGh(text.slice(from, at - 1));
 				word = true;
@@ -116,7 +118,7 @@ function runsGh(command: string): boolean {
 				const plain = text.slice(from, at - 1);
 				code += /^(?!(?:then|do|else)$)[\w./-]*$/.test(plain) ? plain : "''";
 			} else if (c === "`" || c === "(") {
-				const joined = c === "`" || /\$$/.test(code);
+				const joined = c === "`" || expands(code);
 				code += `${c}${commands(c === "`" ? "`" : ")")}${c === "`" ? ";" : ")"}`;
 				at++;
 				word = joined;
