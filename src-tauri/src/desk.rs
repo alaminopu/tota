@@ -395,7 +395,8 @@ fn run_for<'a>(runs: &'a [Run], f: &Found) -> Option<&'a Run> {
 /// A task about another error found that this one has the same cause. That counts while its change is made, waits for
 /// the user or is on its way. One that came to nothing leaves the error to be looked at.
 fn also_fixes(r: &Run, f: &Found) -> bool {
-    let counts = r.active() || r.status == Status::Review || (r.status == Status::Done && r.pr.as_ref().map_or(r.outcome.as_deref().is_some_and(|o| o != "discarded"), |p| p.state != "CLOSED"));
+    let kept = r.pr.as_ref().map_or(r.status == Status::Done && r.outcome.as_deref().is_some_and(|o| o != "discarded"), |p| p.state != "CLOSED");
+    let counts = r.active() || r.status == Status::Review || kept;
     let named = || r.evidence.as_ref().is_some_and(|e| e["alsoFixes"].as_array().is_some_and(|a| a.iter().any(|l| *l == f.item.source.label.as_str())));
     counts && f.item.kind == "error" && r.source.as_ref().is_some_and(|s| s.kind == "sentry") && named()
 }
@@ -1206,7 +1207,8 @@ mod tests {
         };
         let pr = |state: &str| json!({ "outcome": "pr", "pr": PullRequest { state: state.into(), ..Default::default() } });
         assert!(!after("running", json!({})) && !after("done", pr("OPEN")) && !after("done", pr("MERGED")) && !after("done", json!({ "outcome": "applied" })));
-        assert!(after("done", pr("CLOSED")) && after("done", json!({ "outcome": "discarded" })) && after("error", json!({})) && after("stopped", json!({})) && after("done", json!({})));
+        assert!(!after("error", pr("OPEN")) && !after("stopped", pr("MERGED")), "the pull request stands, whatever became of a later round");
+        assert!(after("error", pr("CLOSED")) && after("done", pr("CLOSED")) && after("done", json!({ "outcome": "discarded" })) && after("error", json!({})) && after("stopped", json!({})) && after("done", json!({})));
         assert!(is_due(&error(3), &[on("review", json!({ "evidence": { "alsoFixes": ["SHOP-2"] } }))], None));
     }
 
