@@ -66,7 +66,7 @@ export default function ProjectView({
         <div>
           <h1>{baseName(path)}</h1>
           <div className="page-sub">
-            <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), 0)} text={brief(work.needs, work.working.length, todoCount(work.desk), 0)} />
+            <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk))} text={brief(work.needs, work.working.length, todoCount(work.desk), 0)} />
             {ws?.isGit && (
               <Bits>
                 <Bit icon={GitBranch} name={path}>{ws.branch}</Bit>

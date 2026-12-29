@@ -133,11 +133,14 @@ nav .nav[aria-current]:hover { background: none; }
 .project .spinner { margin: 0 4px; }
 .project-hide { position: absolute; right: 6px; top: 6px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: var(--frame); color: var(--ink-3); opacity: 0; }
 .project:hover .project-hide, .project-hide:focus-visible { opacity: 1; }
-.project:hover:has(.nav-count) .nav-count { visibility: hidden; }
+.project .side-run .dot { margin-left: auto; }
 .side-runs { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
 .side-label { padding: 8px 10px 4px; font-size: 12px; color: var(--ink-3); }
 .side-run { font-weight: 400; font-size: 13px; flex-shrink: 0; }
 .side-run.sub { width: calc(100% - 16px); margin-left: 16px; }
+.side-runs .side-run > svg { flex-shrink: 0; }
+.side-run.more { color: var(--ink-3); }
+.side-run.more > span { padding-left: 24px; }
 .side-runs .side-run > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.stop-all { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--coral); }
 .dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; flex-shrink: 0; }
@@ -778,6 +781,17 @@ button.routine-line:hover { background: var(--hover); }
 .need { border-radius: 12px; }
 .need + .need { border-top: 1px solid transparent; }
 .need-body { padding: 2px 0 14px; }
+/* Going through what waits, by keyboard. */
+[data-need] { scroll-margin: 12px 0; }
+.need.picked, .day-plan .picked { border-radius: 14px; box-shadow: 0 0 0 6px var(--sheet), 0 0 0 7.5px var(--violet); }
+kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 5px; background: var(--tray); box-shadow: inset 0 0 0 1px var(--line); font: 600 11px var(--mono); color: var(--ink-2); }
+.group-head:has(.review-keys, .review-start) { min-height: 38px; }
+.day-plan-head h2 { white-space: nowrap; }
+.review-keys { display: inline-flex; align-items: center; gap: 12px; font-size: 12px; color: var(--ink-2); }
+.review-keys > span { display: inline-flex; align-items: center; gap: 4px; }
+.picked .need-body > .gate:first-child [data-answer]::after { content: attr(data-answer); display: inline-grid; place-items: center; min-width: 17px; height: 17px; margin-left: 2px; border-radius: 4px; box-shadow: inset 0 0 0 1px currentColor; font: 600 10px var(--mono); opacity: 0.75; }
+.picked .need-body > .gate:first-child [data-answer=yes]::after { content: 'A'; }
+.picked .need-body > .gate:first-child [data-answer=no]::after { content: 'D'; }
 .need-body .gate { margin: 4px 0 8px; }
 .need-summary { max-width: 78ch; padding: 2px 0 10px 44px; color: var(--ink-2); }
 .need-open { margin-left: 44px; }

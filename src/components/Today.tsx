@@ -18,6 +18,7 @@ import NeedBody, { hasMore } from './NeedBody';
 import { Bit, Bits, Glance, Head, Lines, ProjectBit } from './marks';
 import PastDay, { PastBrief } from './PastDay';
 import type { PrPageOf } from './PullRequest';
+import { PickedOne, ReviewKeys, usePicked, useReview } from './Review';
 import Schedule, { useNow } from './Schedule';
 import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from './ui';
 
@@ -124,7 +125,7 @@ export default function Today({
           <div className="page-sub">
             {day === today ? (
               <>
-                <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk), meetings)} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
+                <Glance parts={glance(work.needs, work.working.length, todoCount(work.desk))} text={brief(work.needs, work.working.length, todoCount(work.desk), meetings)} />
                 {ready && !work.desk?.plan && work.needs.length + todoCount(work.desk) > 1 && <PlanButton tota={tota} onOpen={onOpen} />}
               </>
             ) : day < today ? <PastBrief day={data.day} all={tota.runs} /> : 'Not here yet.'}
@@ -175,8 +176,12 @@ export function Board({
   const done = project ? work.rest.slice(0, 5) : work.finished;
   const start = (prompt: string, title: string, mode: 'review' | 'ask') =>
     tota.attempt(async () => onOpen((await api.start({ prompt, title, mode, workspace: ws!.path })).id));
+  const box = useRef<HTMLDivElement>(null);
+  const review = useReview(box, runs, onOpen);
+  const keys = work.needs.length > 1 && <ReviewKeys review={review} />;
   return (
-    <>
+    <PickedOne value={review.at}>
+    <div ref={box}>
       {setup && (
         <div className="notice">
           <Tile icon={KeyRound} tone="blue" />
@@ -219,11 +224,14 @@ export function Board({
         </div>
       )}
 
-      {!project && <DayPlan tota={tota} onOpen={onOpen} onPr={onPr} onAgain />}
+      {!project && <DayPlan tota={tota} onOpen={onOpen} onPr={onPr} onAgain keys={keys} reviewing={!!review.at} />}
 
       {needs.length > 0 && (
         <div className="group">
-          <Head icon={Bell} tone="amber" count={needs.length}>Needs you</Head>
+          <div className="group-head">
+            <Head icon={Bell} tone="amber" count={needs.length}>Needs you</Head>
+            {(project || !desk?.plan) && keys}
+          </div>
           {needs.map((r, n) => (
             <NeedRow key={r.id} run={r} first={n === 0} tota={tota} onOpen={onOpen} showRepo={many} />
           ))}
@@ -303,7 +311,8 @@ export function Board({
           </button>
         </Empty>
       )}
-    </>
+    </div>
+    </PickedOne>
   );
 }
 
@@ -311,9 +320,10 @@ export function Board({
 function NeedRow({ run: r, first, tota, onOpen, showRepo }: { run: Run; first: boolean; tota: Tota; onOpen: (id: string) => void; showRepo: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
   const folds = hasMore(r);
-  const open = folds && (chosen ?? first);
+  const picked = usePicked(r.id);
+  const open = folds && (picked || (chosen ?? first));
   return (
-    <div className={`need ${open ? 'open' : ''}`}>
+    <div className={`need ${open ? 'open' : ''} ${picked ? 'picked' : ''}`} data-need={r.id} aria-current={picked || undefined}>
       <RunRow run={r} tota={tota} onOpen={onOpen} onFold={folds ? () => setChosen(!open) : undefined} showRepo={showRepo} open={open} />
       {r.status === 'error' && !r.seen && <SeenHere id={r.id} />}
       <Reveal open={open}>

@@ -72,9 +72,9 @@ export default function ProposalCard({ run, proposal: p, tota, children, comment
         {comments > 0 && <div className="dim">Your {plural(comments, 'comment')} on the code {comments === 1 ? 'goes' : 'go'} with it.</div>}
         {p.error && <div className="minus">{p.error}</div>}
         <div className="gate-actions">
-          <Act icon={X} tone="coral" name="Dismiss" disabled={busy} onClick={() => void act(() => api.dismissProposal(run.id, p.id))} />
+          <Act icon={X} tone="coral" name="Dismiss" data-answer="no" disabled={busy} onClick={() => void act(() => api.dismissProposal(run.id, p.id))} />
           {!editing && <Act icon={Pencil} name="Edit the text" onClick={() => setEditing(true)} />}
-          <button className="btn primary" disabled={busy || (!body.trim() && !onPost) || (issue && !title.trim())} onClick={() => void (onPost ? act(() => onPost(body)) : act(() => api.sendProposal(run.id, p.id, title, body), names.sent))}>
+          <button className="btn primary" data-answer="yes" disabled={busy || (!body.trim() && !onPost) || (issue && !title.trim())} onClick={() => void (onPost ? act(() => onPost(body)) : act(() => api.sendProposal(run.id, p.id, title, body), names.sent))}>
             <Send size={13} />
             {busy ? 'Sending…' : names.send}
           </button>
