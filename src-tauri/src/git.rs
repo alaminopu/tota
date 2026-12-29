@@ -424,8 +424,11 @@ pub async fn apply_to(repo: &Path, base: &str, tree: &str) -> Result<(), String>
 /// One commit holding exactly the reviewed tree. Built from the tree rather
 /// than the worktree, so nothing the agent does meanwhile can get in, and no
 /// hook it may have edited runs.
-pub async fn commit(repo: &Path, tree: &str, parent: &str, title: &str, body: &str) -> Result<String, String> {
-    let mut args = vec!["commit-tree", tree, "-p", parent, "-m", title];
+pub async fn commit(repo: &Path, tree: &str, parents: &[&str], title: &str, body: &str) -> Result<String, String> {
+    let mut args = vec!["commit-tree", tree, "-m", title];
+    for p in parents {
+        args.extend(["-p", p]);
+    }
     if !body.is_empty() {
         args.extend(["-m", body]);
     }
@@ -477,6 +480,54 @@ pub async fn move_onto(repo: &Path, worktree: &Path, own: &str, have: &str, head
     Ok(true)
 }
 
+/// The newest commit of a branch on the remote, fetched.
+pub async fn fetch_tip(repo: &Path, branch: &str) -> Result<String, String> {
+    let name = format!("refs/heads/{branch}");
+    let out = run_env("git", &["ls-remote", "origin", &name], repo, &[], 60).await?;
+    let sha = out.split_whitespace().next().ok_or_else(|| format!("There is no `{branch}` on the remote."))?.to_string();
+    fetch_branch(repo, branch).await?;
+    Ok(sha)
+}
+
+/// What `mine` and `theirs` give together: the files, and which of them have conflicts. Changes nothing but adds objects.
+pub async fn merged(repo: &Path, mine: &str, theirs: &str) -> Result<(String, Vec<String>), String> {
+    let mut cmd = crate::util::command("git");
+    cmd.args(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", mine, theirs]).current_dir(repo).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output()).await.map_err(|_| "Merging took too long.")?.map_err(|e| format!("Could not run git: {e}"))?;
+    // 1 means that there are conflicts. Before 2.38 git can't do this at all.
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return Err(format!("Git could not merge them. It has to be version 2.38 or newer. {}", crate::util::truncate(String::from_utf8_lossy(&out.stderr).trim(), 300)));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut parts = text.split('\0').filter(|p| !p.is_empty());
+    let tree = parts.next().filter(|t| t.len() >= 40 && t.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("Git gave no result for the merge.")?.to_string();
+    Ok((tree, parts.map(String::from).collect()))
+}
+
+/// Give the task's copy the files of `tree`. Only if it still is what `have` holds. Its branch stays where it is.
+pub async fn put_tree(repo: &Path, worktree: &Path, have: &str, tree: &str) -> Result<(), String> {
+    verify_worktree(repo, worktree).await?;
+    if snapshot_tree(worktree, None).await? != tree_of(repo, have).await? {
+        return Err("The task's copy has changes that are not on the pull request.".into());
+    }
+    git(worktree, &["read-tree", have]).await?;
+    let _ = git(worktree, &["update-index", "-q", "--refresh"]).await;
+    git(worktree, &["read-tree", "-m", "-u", have, tree]).await.map(|_| ())
+}
+
+/// Which of these files still have the marks of a conflict.
+pub async fn unsettled(repo: &Path, tree: &str, files: &[String]) -> Vec<String> {
+    let mut left = vec![];
+    for f in files {
+        // Gone is settled too.
+        let Ok(text) = git(repo, &["cat-file", "blob", &format!("{tree}:{f}")]).await else { continue };
+        if text.lines().any(|l| l.starts_with("<<<<<<< ")) && text.lines().any(|l| l.starts_with(">>>>>>> ")) {
+            left.push(f.clone());
+        }
+    }
+    left
+}
+
 /// Where a new pull request goes, and what else would be in it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -514,6 +565,45 @@ pub async fn tree_of(repo: &Path, commit: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_merge_names_what_conflicts_and_what_is_left() {
+        let repo = std::env::temp_dir().join(format!("tota-merge-{}", std::process::id()));
+        std::fs::create_dir_all(&repo).unwrap();
+        let put = |f: &str, text: &str| std::fs::write(repo.join(f), text).unwrap();
+        let save = async |m: &str| {
+            git(&repo, &["add", "-A"]).await.unwrap();
+            git(&repo, &["-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false", "commit", "-qm", m]).await.unwrap();
+            git(&repo, &["rev-parse", "HEAD"]).await.unwrap()
+        };
+        git(&repo, &["init", "-q"]).await.unwrap();
+        put("a file é.txt", "one\n");
+        put(" gap.txt", "one\n");
+        put("gone.txt", "one\n");
+        put("same.txt", "one\n");
+        let base = save("base").await;
+        put("a file é.txt", "mine\n");
+        put(" gap.txt", "mine\n");
+        put("gone.txt", "mine\n");
+        let mine = save("mine").await;
+        git(&repo, &["checkout", "-q", &base]).await.unwrap();
+        put("same.txt", "theirs\n");
+        let easy = save("easy").await;
+        put("a file é.txt", "theirs\n");
+        put(" gap.txt", "theirs\n");
+        std::fs::remove_file(repo.join("gone.txt")).unwrap();
+        let theirs = save("theirs").await;
+
+        let (tree, files) = merged(&repo, &mine, &easy).await.unwrap();
+        assert!(files.is_empty() && show(&repo, &tree, "same.txt").await.unwrap().starts_with("theirs"));
+        let (tree, files) = merged(&repo, &mine, &theirs).await.unwrap();
+        assert_eq!(files, [" gap.txt", "a file é.txt", "gone.txt"]);
+        // A file that one side removed has no marks.
+        assert_eq!(unsettled(&repo, &tree, &files).await, [" gap.txt", "a file é.txt"]);
+        assert!(unsettled(&repo, &mine, &files).await.is_empty());
+        assert!(merged(&repo, &mine, "nothing").await.is_err());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
 
     #[test]
     fn credentials_in_text() {
