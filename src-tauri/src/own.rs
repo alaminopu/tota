@@ -352,12 +352,14 @@ fn read_days(v: &str) -> Result<Vec<u8>, String> {
         "weekends" => return Ok(vec![6, 7]),
         _ => {}
     }
-    let mut days = v
-        .split([',', ' '])
-        .filter(|w| !w.is_empty() && *w != "and")
-        .map(|w| DAYS.iter().position(|d| w.len() >= 3 && w.starts_with(&d.to_lowercase())).map(|i| i as u8 + 1))
-        .collect::<Option<Vec<u8>>>()
-        .ok_or("Write days like Mon, Wed or weekdays.")?;
+    let day = |w: &str| ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].iter().position(|d| w.len() >= 3 && d.starts_with(w)).map(|i| i as u8 + 1);
+    let mut days = vec![];
+    for w in v.split([',', ' ']).filter(|w| !w.is_empty() && *w != "and") {
+        // Such as fri-mon, which goes over the weekend.
+        let (from, to) = w.split_once(['-', '\u{2013}']).unwrap_or((w, w));
+        let (Some(from), Some(to)) = (day(from), day(to)) else { return Err("Write days like Mon, Wed or Mon-Fri or weekdays.".into()) };
+        days.extend((0..7).map(|n| (from - 1 + n) % 7 + 1).take(usize::from((to + 7 - from) % 7) + 1));
+    }
     days.sort_unstable();
     days.dedup();
     Ok(days)
@@ -656,6 +658,19 @@ pub fn guidance(e: &Engine, r: &Run) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_are_read_as_written_or_not_at_all() {
+        let read = |v: &str| read_days(v).ok();
+        assert_eq!(read("Mon-Fri"), Some(vec![1, 2, 3, 4, 5]));
+        assert_eq!(read("Fri-Mon"), Some(vec![1, 5, 6, 7]));
+        assert_eq!(read("Tues, thursday and Sat"), Some(vec![2, 4, 6]));
+        assert_eq!(read("daily"), Some(vec![]));
+        for wrong in ["monthly", "mo", "Mon-", "Mon - Fri", "every monday", "1"] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+        assert_eq!(on_days(&[1, 2, 3, 4, 5]), "Weekdays");
+    }
     use crate::store::Level;
 
     #[test]

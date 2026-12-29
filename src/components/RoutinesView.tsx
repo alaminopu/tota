@@ -26,7 +26,7 @@ const blank = (workspace: string): Routine => ({
 
 const WEEKDAYS = [1, 2, 3, 4, 5];
 /** Only such a routine can start other work, so only there it is a question. */
-const plans = (r: Routine) => !!r.startsWork || r.title === PLAN_TITLE || /\byour_day\b|\bplan (my|the|your) day\b/i.test(`${r.title} ${r.instruction}`);
+export const plans = (r: Pick<Routine, 'startsWork' | 'title' | 'instruction'>) => !!r.startsWork || r.title === PLAN_TITLE || r.instruction.includes(planFor(false).prompt.split('?')[0]) || /\byour_day\b|\bplan (my|the|your) day\b/i.test(`${r.title} ${r.instruction}`);
 
 const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string; trigger: Partial<Trigger> }[] = [
   {

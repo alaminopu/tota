@@ -63,3 +63,12 @@ test('a schedule can leave out days', () => {
   expect(nextRun(on([1], { everyMinutes: 60 }), at(1, 12))).toBe(at(4, 0));
   expect([onDays(), onDays([5, 4, 3, 2, 1]), onDays([3, 1]), onDays([1, 2, 3, 4, 5, 6, 7])]).toEqual(['Every day', 'Weekdays', 'Mon, Wed', 'Every day']);
 });
+
+test('a routine that plans the day is known by what it does, not only by its name', async () => {
+  const { plans } = await import('../src/components/RoutinesView');
+  const { planFor } = await import('../src/lib/plan');
+  expect(plans({ title: 'Morning plan', instruction: planFor(false).prompt })).toBe(true);
+  expect(plans({ title: 'Plan my day', instruction: 'x' })).toBe(true);
+  expect(plans({ title: 'x', instruction: 'x', startsWork: true })).toBe(true);
+  expect(plans({ title: 'Weekly summary', instruction: 'Sum up the week' })).toBe(false);
+});
