@@ -93,13 +93,13 @@ async fn the_agent_looks_after_routines_and_rules() {
         ("tota_routines", a)
     };
     // It asks, whatever the access is.
-    let id = t.start_with(&tools(&[routine(json!({ "daily_at": "9:00", "mode": "code", "autopilot": true }))]), "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
+    let id = t.start_with(&tools(&[routine(json!({ "daily_at": "9:00", "days": "Friday, mon", "mode": "code", "autopilot": true }))]), "code", |r| (r.autopilot, r.no_ask) = (true, true)).await;
     let r = t.until(&id, "the question", |r| !r.gates.is_empty()).await;
-    assert!(r.gates[0].payload["rows"].to_string().contains("Every day at 09:00") && r.gates[0].payload["rows"].to_string().contains("on Autopilot") && t.engine.routines().is_empty());
+    assert!(r.gates[0].payload["rows"].to_string().contains("Mon, Fri at 09:00") && r.gates[0].payload["rows"].to_string().contains("on Autopilot") && t.engine.routines().is_empty());
     t.gate(&id, "setting", json!({ "approved": true })).await;
     let made = t.done(&id).await;
     let now = t.engine.routines();
-    assert!(now.len() == 1 && now[0].enabled && now[0].autopilot && now[0].trigger.kind == "schedule" && now[0].created_at > 0, "{made:#?}");
+    assert!(now.len() == 1 && now[0].enabled && now[0].autopilot && now[0].trigger.days == [1, 5] && now[0].trigger.kind == "schedule" && now[0].created_at > 0, "{made:#?}");
 
     // Off without asking. On, and what it does, only with it.
     let rid = now[0].id.clone();
@@ -116,11 +116,11 @@ async fn the_agent_looks_after_routines_and_rules() {
     assert!(t.engine.routines().is_empty());
 
     // Wrong ones never reach the user. One that can't start yet says so.
-    let id = t.start(&tools(&[routine(json!({})), routine(json!({ "every_minutes": 1 })), routine(json!({ "starts_from": "linear", "label": "fix" }))]), "ask").await;
+    let id = t.start(&tools(&[routine(json!({})), routine(json!({ "every_minutes": 1 })), routine(json!({ "daily_at": "9:00", "days": "someday" })), routine(json!({ "starts_from": "linear", "label": "fix" }))]), "ask").await;
     t.gate(&id, "setting", json!({ "approved": true })).await;
     let r = t.done(&id).await;
     let out = tool(&r, "tota_routines");
-    assert!(out[0].ok == Some(false) && out[1].ok == Some(false) && out[2].output.as_ref().unwrap().contains("Linear is not connected"), "{r:#?}");
+    assert!(out[0].ok == Some(false) && out[1].ok == Some(false) && out[2].ok == Some(false) && out[3].output.as_ref().unwrap().contains("Linear is not connected"), "{r:#?}");
 
     // A rule reaches later tasks once the user agreed, and can be taken back.
     let id = t.start(&tools(&[("tota_rules", json!({ "op": "add", "rule": "Never edit old migrations", "project": "all" })), ("tota_rules", json!({ "op": "add", "rule": "Never edit old migrations" }))]), "ask").await;

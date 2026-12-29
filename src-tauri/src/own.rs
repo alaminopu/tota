@@ -333,12 +333,45 @@ fn show_settings(c: &Config, workspace: &str) -> String {
 
 // ---- routines ---------------------------------------------------------------
 
+const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// Such as "Weekdays" or "Mon, Wed".
+fn on_days(days: &[u8]) -> String {
+    match days {
+        [] | [1, 2, 3, 4, 5, 6, 7] => "Every day".into(),
+        [1, 2, 3, 4, 5] => "Weekdays".into(),
+        _ => days.iter().filter_map(|d| DAYS.get(usize::from(*d).wrapping_sub(1)).copied()).collect::<Vec<_>>().join(", "),
+    }
+}
+
+fn read_days(v: &str) -> Result<Vec<u8>, String> {
+    let v = v.trim().to_lowercase();
+    match v.as_str() {
+        "" | "every day" | "daily" | "all" => return Ok(vec![]),
+        "weekdays" => return Ok(vec![1, 2, 3, 4, 5]),
+        "weekends" => return Ok(vec![6, 7]),
+        _ => {}
+    }
+    let day = |w: &str| ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].iter().position(|d| w.len() >= 3 && d.starts_with(w)).map(|i| i as u8 + 1);
+    let mut days = vec![];
+    for w in v.split([',', ' ']).filter(|w| !w.is_empty() && *w != "and") {
+        // Such as fri-mon, which goes over the weekend.
+        let (from, to) = w.split_once(['-', '\u{2013}']).unwrap_or((w, w));
+        let (Some(from), Some(to)) = (day(from), day(to)) else { return Err("Write days like Mon, Wed or Mon-Fri or weekdays.".into()) };
+        days.extend((0..7).map(|n| (from - 1 + n) % 7 + 1).take(usize::from((to + 7 - from) % 7) + 1));
+    }
+    days.sort_unstable();
+    days.dedup();
+    Ok(days)
+}
+
 fn starts(r: &Routine) -> String {
     let t = &r.trigger;
     let labelled = |s: &str| if t.label.is_empty() { format!("New {s} issue") } else { format!("{s} issue labelled {}", t.label) };
     match t.kind.as_str() {
-        "schedule" if t.every_minutes > 0 => format!("Every {} minutes", t.every_minutes),
-        "schedule" => format!("Every day at {}", t.daily_at),
+        "schedule" if t.every_minutes > 0 && t.days.is_empty() => format!("Every {} minutes", t.every_minutes),
+        "schedule" if t.every_minutes > 0 => format!("{}, every {} minutes", on_days(&t.days), t.every_minutes),
+        "schedule" => format!("{} at {}", on_days(&t.days), t.daily_at),
         "slack" if t.keyword.is_empty() => format!("Message in {}", t.channel),
         "slack" => format!("Message in {} with \"{}\"", t.channel, t.keyword),
         "linear" => labelled("Linear"),
@@ -397,6 +430,7 @@ fn routine(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
     if let Some(v) = args["every_minutes"].as_u64() {
         t.every_minutes = u32::try_from(v).ok().filter(|v| *v >= 5).ok_or("every_minutes is at least 5.")?;
     }
+    if let Some(v) = s("days") { t.days = read_days(&v)? }
     if t.kind.is_empty() && (t.every_minutes > 0 || !t.daily_at.is_empty()) { t.kind = "schedule".into() }
     if let Some(v) = s("channel") { t.channel = v }
     if let Some(v) = s("keyword") { t.keyword = v }
@@ -624,6 +658,19 @@ pub fn guidance(e: &Engine, r: &Run) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_are_read_as_written_or_not_at_all() {
+        let read = |v: &str| read_days(v).ok();
+        assert_eq!(read("Mon-Fri"), Some(vec![1, 2, 3, 4, 5]));
+        assert_eq!(read("Fri-Mon"), Some(vec![1, 5, 6, 7]));
+        assert_eq!(read("Tues, thursday and Sat"), Some(vec![2, 4, 6]));
+        assert_eq!(read("daily"), Some(vec![]));
+        for wrong in ["monthly", "mo", "Mon-", "Mon - Fri", "every monday", "1"] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
+        assert_eq!(on_days(&[1, 2, 3, 4, 5]), "Weekdays");
+    }
     use crate::store::Level;
 
     #[test]

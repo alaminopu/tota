@@ -674,7 +674,8 @@ button.routine-line:hover { background: var(--hover); }
 .source { scroll-margin: 60px; }
 .form label { display: flex; flex-direction: column; gap: 5px; flex: 1; font-size: 12.5px; font-weight: 550; color: var(--ink-2); }
 .form .field { font-size: 13.5px; font-weight: 400; color: var(--ink); }
-.form-row { display: flex; gap: 12px; }
+.form-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.form-row > label { min-width: 130px; }
 .form-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 /* Seven of them fit in the smallest window. */
 .settings > .tabs { gap: 15px; }
@@ -981,6 +982,11 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .tab-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; margin-bottom: 18px; color: var(--ink-2); }
 .tab-note { margin-bottom: 14px; color: var(--ink-2); }
 .panel-note { padding: 0 16px 14px; color: var(--ink-3); font-size: 12.5px; }
+/* The days of a schedule. */
+.days { display: flex; gap: 4px; height: var(--control); align-items: center; }
+.days button { display: grid; place-items: center; flex-shrink: 0; padding: 0; width: 28px; height: 28px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line-2); font-size: 12px; font-weight: 550; color: var(--ink-3); }
+.days button[aria-pressed=true] { background: var(--violet-bg); box-shadow: none; color: var(--violet); }
+.btns.wrap { flex-wrap: wrap; }
 .form-field { display: grid; justify-items: start; gap: 5px; }
 :is(.setting-control, .form-field) .picker-button { height: var(--control); padding: 0 10px; border: 1px solid var(--line-2); background: var(--sheet); color: var(--ink); font-size: 13px; }
 :is(.setting-control, .form-field) .picker-button:hover { border-color: var(--ink-3); }

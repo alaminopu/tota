@@ -3,10 +3,10 @@ import { Coins, GitPullRequest, History, ListChecks } from 'lucide-react';
 import type { Day, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { clock } from '../lib/desk';
-import { ACTIONS, money, plural } from '../lib/format';
+import { ACTIONS, linkName, money, plural } from '../lib/format';
 import { ActionIcon, Bit, Bits, Head } from './marks';
 import { RunRow } from './Today';
-import { Empty } from './ui';
+import { Empty, openLink } from './ui';
 
 /** The day's tasks as they are now. One that was deleted since is gone here too. */
 const runsOf = (day: Day, all: Run[]) => day.runs.flatMap((r) => all.find((x) => x.id === r.id) ?? []);
@@ -52,8 +52,10 @@ export default function PastDay({ tota, day, past, onOpen }: { tota: Tota; day: 
                   <strong>{ACTIONS[m.action] ?? m.action}</strong>{' '}
                   {m.runId && runs.some((r) => r.id === m.runId) ? (
                     <button className="link" onClick={() => onOpen(m.runId!)}>
-                      {m.detail || 'Open task'}
+                      {linkName(m.detail) ?? (m.detail || 'Open task')}
                     </button>
+                  ) : linkName(m.detail) ? (
+                    <button className="link" onClick={() => openLink(m.detail)}>{linkName(m.detail)}</button>
                   ) : (
                     m.detail
                   )}
