@@ -2126,8 +2126,18 @@ impl Engine {
         if r.status != Status::Done || r.outcome.as_deref() != Some("pr") {
             return trouble("The task has changes that are not on the pull request yet.");
         }
+        if pr.state != "OPEN" {
+            return fine("");
+        }
         let repo = Path::new(&r.workspace);
         if pr.checks == "fail" && r.auto_sha.as_ref() == Some(sha) {
+            // Unless they are about a commit someone else pushed since.
+            if r.care && let Err(miss) = crate::care::catch_up(self, id).await {
+                return crate::care::missed(self, id, miss);
+            }
+            if self.get_run(id).is_ok_and(|now| now.published_sha.as_ref() != Some(sha)) {
+                return fine("Took over the newest commits. It looks at their checks next.");
+            }
             return trouble("The checks fail, and the agent found nothing to change. Running them again may help.");
         }
         if pr.checks == "fail" {

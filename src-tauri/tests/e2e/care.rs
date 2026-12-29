@@ -255,13 +255,15 @@ async fn a_round_that_is_cut_off_starts_over_and_a_stopped_one_does_not() {
     let first = c.tip();
     let slow = [maya("1", "SLEEPY say y instead")];
     c.show("SUCCESS", &slow);
-    let works = |r: &Run| r.caring && !tool(r, "bash").is_empty();
+    // Its command, not the one from when it was built.
+    let n = tool(&c.run(), "bash").len();
+    let works = |r: &Run| r.caring && tool(r, "bash").len() > n;
     care::set(&c.t.engine, &c.id, true).await.unwrap();
     c.t.until(&c.id, "the first round", works).await;
-    // As when the app quits in the middle of it.
-    c.t.engine.kill_all();
+    // As when the app quits in the middle of it. Read before that, as this engine lives on and notes that it ended.
     let saved = c.t.repo.join("../home/runs").join(format!("{}.json", c.id));
     let mut r: Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    c.t.engine.kill_all();
     c.t.done(&c.id).await;
     r["status"] = json!("running");
     std::fs::write(&saved, r.to_string()).unwrap();
@@ -354,8 +356,12 @@ async fn it_goes_on_after_trouble_and_says_what_it_waits_for() {
     assert!(r.follows() && r.status == Status::Done && r.care_fails == 1 && r.care_seen.is_empty(), "{r:#?}");
     c.round().await;
     assert!(c.watch().0 && c.watch().1.contains("tries again in 5 min") && c.told("Looking at") == 1, "{:?}", c.watch());
-    care::set(e, &c.id, true).await.unwrap();
+    // The user's own message goes through, so the wait is over.
+    e.send(&c.id, "Hello").unwrap();
+    c.t.done(&c.id).await;
+    assert_eq!((c.run().care_fails, c.run().care_after), (0, 0));
     c.show("SUCCESS", &[maya("1", "Say y instead")]);
+    c.round().await;
     c.t.until(&c.id, "the answer", |r| r.messages.iter().any(|m| m.text.starts_with("Answered 1"))).await;
 
     // Someone only says thanks. There is nothing to answer, and it is not asked again.
@@ -381,4 +387,33 @@ async fn checks_it_cannot_fix_do_not_keep_it_from_reviewers() {
     c.show("FAILURE", &[maya("1", "Say y instead")]);
     c.round().await;
     assert_eq!(c.told("Answered 1"), 1);
+
+    // It found nothing to change. Then someone else pushes, and that fails too: it goes on from there.
+    c.show("SUCCESS", &[]);
+    c.round().await;
+    let mine = c.run().published_sha;
+    let saved = c.t.repo.join("../home/runs").join(format!("{}.json", c.id));
+    let mut r: Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    r["autoSha"] = json!(mine);
+    std::fs::write(&saved, r.to_string()).unwrap();
+    let engine = Engine::new(c.t.engine.paths.home.clone(), Arc::new(|_, _| {}));
+    let c = C { t: T { engine, repo: c.t.repo.clone() }, id: c.id.clone() };
+    c.show("FAILURE", &[]);
+    c.round().await;
+    assert!(c.watch().0 && c.watch().1.contains("found nothing to change"), "{:?}", c.watch());
+    let branch = c.run().branch.unwrap();
+    sh(&c.t.repo, &format!("git clone -q ../github.git ../else && cd ../else && git config user.email a@b && git config user.name a && git checkout -q {branch} && echo x > other.txt && git add -A && git commit -qm other && git push -q origin {branch}"));
+    c.show("FAILURE", &[]);
+    c.round().await;
+    assert_eq!((c.told("Took over"), c.run().published_sha), (1, Some(c.tip())));
+
+    // Closed on GitHub: nothing to merge or look after, even at the look that finds out.
+    let mut cfg = c.t.engine.config();
+    cfg.workspaces.entry(c.run().workspace).or_default().auto_merge = true;
+    c.t.engine.save_config(cfg).unwrap();
+    c.t.engine.set_access(&c.id, true, false).await.unwrap();
+    let v = json!({ "url": URL, "number": 7, "state": "CLOSED", "isDraft": false, "reviewDecision": "APPROVED", "headRefOid": c.tip(), "statusCheckRollup": [{ "name": "test", "conclusion": "SUCCESS" }] });
+    std::fs::write(c.t.repo.join("../gh.d/pr-view"), v.to_string()).unwrap();
+    let r = c.round().await;
+    assert!(!c.log().contains("pr merge") && !r.auto_held && r.pr.unwrap().state == "CLOSED");
 }

@@ -254,10 +254,13 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
         });
         return;
     }
+    // It works again, whoever asked.
+    if r.care_fails > 0 || r.care_after > 0 {
+        e.update(id, |r| (r.care_fails, r.care_after) = (0, 0));
+    }
     if !r.caring {
         return;
     }
-    e.update(id, |r| r.care_fails = 0);
     if may(&r) && r.asked.iter().all(|a| a.reply.is_none()) {
         e.hand_back(id, "It left the review comments without an answer.");
     }
