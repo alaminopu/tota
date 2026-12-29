@@ -178,7 +178,8 @@ export function Board({
     tota.attempt(async () => onOpen((await api.start({ prompt, title, mode, workspace: ws!.path })).id));
   const box = useRef<HTMLDivElement>(null);
   const review = useReview(box, runs, onOpen);
-  const keys = work.needs.length > 1 && <ReviewKeys review={review} />;
+  // While something is picked they stay, also for the last one.
+  const keys = (work.needs.length > 1 || !!review.at) && <ReviewKeys review={review} />;
   return (
     <PickedOne value={review.at}>
     <div ref={box}>
