@@ -3,13 +3,14 @@ import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
   HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
-import type { Changes, Message, PrTarget, Run } from '../lib/types';
+import type { Changes, FileChange, Message, PrTarget, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { ONLY_PICTURES } from '../lib/pictures';
 import { Sent } from './Pictures';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
-import { agoShort, fullTime, baseName, canEdit, isActive, money, plural } from '../lib/format';
+import { agoShort, fullTime, baseName, shortNames, canEdit, isActive, money, plural } from '../lib/format';
+import { checksIn } from '../lib/checks';
 import { languageOf } from '../lib/highlight';
 import { isPull, quote } from '../lib/inbox';
 import { hostOf, isMr, isPr } from '../lib/pr';
@@ -24,6 +25,8 @@ import { Act, Bit, Bits, Going, Lines, TOOL_ICONS, Under, type Tone } from './ma
 import ChangeCard from './ChangeCard';
 import DayPlan from './DayPlan';
 import { planIn } from '../lib/plan';
+import Picker from './Picker';
+import { modelOptions } from './ProjectSettings';
 import ProposalCard from './ProposalCard';
 import { PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
 import ReportView from './Report';
@@ -390,6 +393,7 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
           <Bubble key={b.id} run={run.id} m={b} onOpen={onOpen} onSettings={onSettings} />
         ),
       )}
+      {run.status === 'error' && <TryAgain run={run} tota={tota} />}
       {(run.status === 'running' || run.status === 'queued') && (
         <div className="working">
           <span className="pulse" />
@@ -412,6 +416,27 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
         </div>
       )}
       <div ref={end} className="transcript-end" />
+    </div>
+  );
+}
+
+/** A failure is seldom the end: the service may be back, or another model can take over. */
+function TryAgain({ run, tota }: { run: Run; tota: Tota }) {
+  const [busy, setBusy] = useState(false);
+  const go = async (model?: string) => {
+    setBusy(true);
+    await tota.attempt(() => api.tryAgain(run.id, model));
+    setBusy(false);
+  };
+  const others = modelOptions(tota).filter((o) => o.value !== run.model);
+  if (run.outcome === 'discarded') return null;
+  return (
+    <div className="try-again">
+      <button className="btn primary" disabled={busy} onClick={() => void go()}>
+        <RefreshCw size={14} />
+        Try again
+      </button>
+      {others.length > 0 && <Picker below label="Try again with another model" value="" empty={{ label: 'Use another model', icon: <Cpu size={14} /> }} options={others} disabled={busy} onChange={(m) => void go(m)} />}
     </div>
   );
 }
@@ -548,14 +573,13 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
 
 // ---- changes ------------------------------------------------------------------
 
-const CHECK = /\b(test|tests|jest|vitest|pytest|rspec|lint|eslint|tsc|typecheck|clippy|build|check|mypy|ruff)\b/i;
-
 function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: Tota; messages: Message[]; form: boolean; setForm: (on: boolean) => void }) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [target, setTarget] = useState<PrTarget | null | undefined>();
   const [file, setFile] = useState<OpenFile | null>(null);
+  const [focus, setFocus] = useState<Focus | null>(null);
   const [outgoing, setOutgoing] = useState<Changes | null>(null);
   // The task began from the user's uncommitted edits, which a pull request would include.
   const mixed = !!run.headSha && run.headSha !== run.baseSha;
@@ -624,7 +648,7 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
     );
   }
 
-  const checks = messages.filter((m) => m.tool === 'bash' && m.ok !== undefined && CHECK.test(m.text));
+  const checks = checksIn(messages);
   const pictures = messages.filter(isPicture).slice(-4);
   const ev = run.evidence;
   const applied = run.appliedTree === changes.tree;
@@ -641,6 +665,7 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
           This pull request also includes the uncommitted edits you started from. The full change is shown below.
         </div>
       )}
+      <FileList files={shown.files} onGo={(path) => setFocus((f) => ({ path, n: (f?.n ?? 0) + 1 }))} />
       {shown.warnings.map((w) => (
         <div key={w} className="warn">
           <AlertTriangle size={14} />
@@ -671,7 +696,8 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
                 {checks.slice(-6).map((c) => (
                   <li key={c.id} className={c.ok ? 'ok' : 'bad'}>
                     {c.ok ? <Check size={13} /> : <X size={13} />}
-                    <code>{c.text.split('\n')[0]}</code>
+                    <code>{c.command}</code>
+                    {c.note && <span className="dim">{c.note}</span>}
                   </li>
                 ))}
               </ul>
@@ -692,7 +718,7 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
         </div>
       )}
 
-      <Diff diff={shown.diff} files={shown.files} read={read} onOpen={(path) => setFile({ path })} />
+      <Diff diff={shown.diff} files={shown.files} focus={focus} read={read} onOpen={(path) => setFile({ path })} />
       {file && (
         <CodeFile
           file={file}
@@ -744,6 +770,27 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
         </div>
       )}
     </div>
+  );
+}
+
+const MANY = 12;
+
+/** Every changed file, first thing. A click goes to its changes. */
+function FileList({ files, onGo }: { files: FileChange[]; onGo: (path: string) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all || files.length <= MANY + 1 ? files : files.slice(0, MANY);
+  const names = shortNames(files.map((f) => f.path));
+  return (
+    <nav className="changed-files" aria-label="Changed files">
+      {shown.map((f) => (
+        <button key={f.path} title={`${f.path}${f.status === 'A' ? ', new' : f.status === 'D' ? ', deleted' : ''}`} onClick={() => onGo(f.path)}>
+          <FileDiff size={13} className={f.status === 'A' ? 'ink-sage' : f.status === 'D' ? 'ink-coral' : 'ink-blue'} aria-hidden />
+          <span>{names.get(f.path)}</span>
+          <Lines add={f.additions} del={f.deletions} />
+        </button>
+      ))}
+      {shown.length < files.length && <button onClick={() => setAll(true)}>{files.length - shown.length} more</button>}
+    </nav>
   );
 }
 

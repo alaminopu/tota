@@ -19,6 +19,12 @@ import { radio, radioKeys, SavedInput, Setting, Tile, Toggle, useMarker } from '
 const TIED: Record<Tie, string> = { team: 'linear', jira: 'jira', sentry: 'sentry', channel: 'slack' };
 
 /** What is true for this project only. Anything not chosen here follows the general settings. */
+/** Every model that can be used now. */
+export const modelOptions = (tota: Tota) => [
+  ...(tota.pi?.claudeCode.signedIn ? CLAUDE_MODELS.map((m) => ({ value: `${CLAUDE_CODE}/${m}`, label: modelName(m), note: 'Claude Code', icon: <Terminal size={14} /> })) : []),
+  ...(tota.pi?.models ?? []).map((m) => ({ value: `${m.provider}/${m.model}`, label: m.model, note: m.provider, icon: <Cpu size={14} /> })),
+];
+
 export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemove }: { tota: Tota; ws: Workspace; onOpen: (run: string) => void; onAutomation: () => void; onRemove: () => void }) {
   const c = tota.config!;
   const own: ProjectConfig = c.workspaces[ws.path] ?? { setupCommand: '' };
@@ -28,7 +34,6 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
   const { reviews, mentions, ownPrs, issues, errors } = c.desk;
   const general = { reviews, mentions, ownPrs, issues, errors };
   const which = useMarker<HTMLDivElement>();
-  const models = tota.pi?.models ?? [];
   const single = c.recentWorkspaces.length < 2;
 
   const tie = (kind: Tie, title: string, placeholder: string, more: string) => (
@@ -164,8 +169,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             empty={{ label: own.model ?? '', icon: <Cpu size={14} /> }}
             options={[
               { value: '', label: 'As everywhere', icon: <Cpu size={14} /> },
-              ...(tota.pi?.claudeCode.signedIn ? CLAUDE_MODELS.map((m) => ({ value: `${CLAUDE_CODE}/${m}`, label: modelName(m), note: 'Claude Code', icon: <Terminal size={14} /> })) : []),
-              ...models.map((m) => ({ value: `${m.provider}/${m.model}`, label: m.model, note: m.provider, icon: <Cpu size={14} /> })),
+              ...modelOptions(tota),
             ]}
             onChange={(model) => void set({ model })}
           />

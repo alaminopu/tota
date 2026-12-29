@@ -333,7 +333,7 @@ export default function App() {
           )}
         </div>
         {(run || (!pr && ((view === 'today' && ws?.exists) || (inProject && !inProject.missing && ['overview', 'inbox', 'tasks'].includes(inProject.tab))))) && (
-          <Composer tota={tota} run={run} project={inProject?.path} onStarted={setRunId} drafts={drafts} />
+          <Composer slim tota={tota} run={run} project={inProject?.path} onStarted={setRunId} drafts={drafts} />
         )}
       </main>
 

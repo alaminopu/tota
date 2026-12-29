@@ -265,6 +265,12 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
         show(r, { status: r.filesChanged ? 'review' : 'done' });
       });
     },
+    try_again: ({ id, model }) => {
+      const r = find(id);
+      say(r, { role: 'info', text: model ? `Trying again with ${model.split('/').pop()}.` : 'Trying again.' });
+      show(r, { status: 'running', model: model ?? r.model });
+      void wait(1500).then(() => live(r) && (say(r, { role: 'assistant', text: 'It worked this time.' }), show(r, { status: 'done' })));
+    },
     answer_gate: ({ id, gate, response }) => {
       const waiting = answers.get(gate);
       answers.delete(gate);
