@@ -65,6 +65,7 @@ export default function Composer({
   parent,
   onStarted,
   drafts,
+  slim,
 }: {
   tota: Tota;
   run: Run | null;
@@ -73,6 +74,8 @@ export default function Composer({
   /** The task the new one belongs to. */
   parent?: string | null;
   onStarted: (id: string) => void;
+  /** One line until it is used, below a page that needs the room. */
+  slim?: boolean;
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -109,6 +112,20 @@ export default function Composer({
     inputRef.current?.focus();
   };
   const closed = run?.outcome === 'discarded';
+  const shelf = useRef<HTMLDivElement>(null);
+  const [using, setUsing] = useState(false);
+  useEffect(() => {
+    if (!slim) return;
+    // A click on a part that takes no focus counts too, so the focus alone doesn't tell.
+    const look = (e: Event) => setUsing(!!shelf.current?.contains(e.target as Node));
+    window.addEventListener('mousedown', look);
+    window.addEventListener('focusin', look);
+    return () => {
+      window.removeEventListener('mousedown', look);
+      window.removeEventListener('focusin', look);
+    };
+  }, [slim]);
+  const small = slim && !using && !text && !pictures.length && !busy;
   const modes = useMarker<HTMLDivElement>();
   // Only Code starts with edits on. A read-only task can be switched once it has finished.
   const canSwitch = !run || !isActive(run.status);
@@ -129,7 +146,7 @@ export default function Composer({
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [text, key]);
+  }, [text, key, small]);
 
   const submit = async () => {
     const prompt = text.trim() || (pictures.length ? ONLY_PICTURES : '');
@@ -169,7 +186,8 @@ export default function Composer({
   if (closed) return null;
   return (
     <div
-      className={`shelf ${over > 0 ? 'over' : ''}`}
+      ref={shelf}
+      className={`shelf ${over > 0 ? 'over' : ''} ${small ? 'slim' : ''}`}
       onDragEnter={(e) => e.dataTransfer.types.includes('Files') && setOver((n) => n + 1)}
       onDragLeave={(e) => e.dataTransfer.types.includes('Files') && setOver((n) => Math.max(0, n - 1))}
       onDrop={(e) => {
@@ -190,7 +208,7 @@ export default function Composer({
           disabled={!ws?.exists}
           readOnly={busy}
           aria-label={run ? 'Reply to this task' : 'New task'}
-          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : 'Ask for a change or follow up…') : `${HINTS[mode]}${mode !== 'review' ? `${project ? ` in ${baseName(project)}` : ''}…` : ''}`}
+          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : canEdit(run) ? 'Ask for a change or follow up…' : 'Ask a question…') : `${HINTS[mode]}${mode !== 'review' ? `${project ? ` in ${baseName(project)}` : ''}…` : ''}`}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const images = picturesIn(e.clipboardData);
@@ -206,7 +224,7 @@ export default function Composer({
           }}
         />
         <div className="composer-bar">
-          {!run && (
+          {!run && !small && (
             <>
               <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes} onKeyDown={radioKeys}>
                 {(['code', 'review', 'ask'] as Mode[]).map((m) => (
@@ -267,7 +285,7 @@ export default function Composer({
           </button>
         </div>
       </div>
-      <div className="shelf-foot">
+      {!small && <div className="shelf-foot">
         {!run && !project && ws && projects.length > 1 ? (
           <Picker
             label="Project for this task"
@@ -294,7 +312,7 @@ export default function Composer({
             Include {plural(ws.changedFiles, 'uncommitted file')}
           </label>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

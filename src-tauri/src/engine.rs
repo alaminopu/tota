@@ -758,6 +758,40 @@ impl Engine {
         Ok(())
     }
 
+    /// Goes on with a task that ended in an error, with another model if one is given.
+    pub fn try_again(self: &Arc<Self>, id: &str, model: Option<&str>) -> Result<(), String> {
+        let r = self.get_run(id)?;
+        if r.outcome.as_deref() == Some("discarded") {
+            return Err("This task's changes were discarded. Start a new task instead.".into());
+        }
+        let model = model.map(str::trim).filter(|m| !m.is_empty() && r.model.as_deref() != Some(*m));
+        self.check_can_run_with(model.or(r.model.as_deref()))?;
+        // Held throughout, so a message from the user can't slip in between.
+        let mut live = self.live.lock().unwrap();
+        if live.contains_key(id) || self.get_run(id)?.status != Status::Error {
+            return Err("This task is no longer waiting to be tried again.".into());
+        }
+        // pi and Claude Code can't read each other's sessions, so the other one is given the conversation anew.
+        let moves = model.is_some_and(|m| self.claude_model(Some(m)).is_some() != self.claude_model(r.model.as_deref()).is_some());
+        self.say(id, "info", model.map_or("Trying again.".into(), |m| format!("Trying again with {}.", m.split_once('/').map_or(m, |(_, name)| name))));
+        self.update(id, |r| {
+            crate::care::forget(r);
+            if let Some(m) = model {
+                r.model = Some(m.into());
+            }
+            if moves {
+                r.session_file = None;
+            }
+            // Whatever did not reach the agent is said now.
+            if r.unsent.is_empty() {
+                r.unsent.push("Go on with your work. The last attempt was cut off by an error.".into());
+            }
+            r.status = Status::Queued;
+        });
+        self.spawn(&mut live, id);
+        Ok(())
+    }
+
     /// Put a message in the conversation. Gives what the agent is told.
     fn hear(&self, id: &str, text: &str, from: Option<&Run>, pictures: &[String]) -> String {
         // What a thread says is as good as what it read. The user's own tasks among themselves stay the user's.

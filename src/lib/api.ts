@@ -29,6 +29,7 @@ export const api = {
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
   send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }, pictures: string[] = []) => invoke<void>('send_message', { id, text, edits, pictures }),
+  tryAgain: (id: string, model?: string) => invoke<void>('try_again', { id, model }),
   stop: (id: string) => invoke<void>('stop_run', { id }),
   answer: (id: string, gate: string, response: unknown) =>
     invoke<void>('answer_gate', { id, gate, response }),

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CalendarCheck, Check, CheckCheck, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
 import type { Change, DeskItem, Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
+import { argRows, askFor } from '../lib/asks';
 import { plansDay, STARTS } from '../lib/plan';
 import { KINDS } from '../lib/desk';
 import { canEdit, plural } from '../lib/format';
@@ -143,8 +144,22 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'tool') {
     const preset = tota.integrations.find((s) => s.name === p.server)?.preset;
     return (
-      <Shell icon={preset ? <Logo id={preset} name={String(p.server)} size={22} /> : <Plug size={16} />} title={`Allow ${p.tool} in ${p.server}?`} sub={String(p.reason ?? '')}>
-        <pre className="gate-code"><Code text={JSON.stringify(p.arguments ?? {}, null, 2)} language="json" /></pre>
+      <Shell icon={preset ? <Logo id={preset} name={String(p.server)} size={22} /> : <Plug size={16} />} title={askFor(String(p.server), String(p.tool), p.arguments)} sub={String(p.reason ?? '')}>
+        <dl className="args">
+          {argRows(p.arguments).map((a) => (
+            <div key={a.name}>
+              <dt>{a.name}</dt>
+              <dd>{a.code ? <Code text={a.value} language="json" /> : a.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <details className="exact">
+          <summary>
+            <ChevronRight size={12} aria-hidden />
+            Exact call: <code>{String(p.tool)}</code>
+          </summary>
+          <pre className="gate-code"><Code text={JSON.stringify(p.arguments ?? {}, null, 2)} language="json" /></pre>
+        </details>
         {noteField('If you decline, say why (optional)')}
         {buttons(
           'Allow once',

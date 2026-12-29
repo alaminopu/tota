@@ -83,3 +83,15 @@ export const ACTIONS: Record<string, string> = {
   push: 'Pushed', open_pr: 'Opened PR', update_pr: 'Updated PR', merge: 'Merged PR', autopilot_fix: 'Fixing failed checks', autopilot_stopped: 'Waits for you', look_after: 'Looking after PR', look_after_off: 'Stopped looking after PR', answer_comments: 'Answered reviewers', post_review: 'Posted review', report_back: 'Posted link', slack_reply: 'Slack reply',
   linear_issue: 'Linear issue', linear_comment: 'Linear comment', jira_issue: 'Jira issue', jira_comment: 'Jira comment', github_issue: 'GitHub issue', gitlab_issue: 'GitLab issue', sentry_comment: 'Sentry comment', discard: 'Discarded', pause_all: 'Paused all', resume_all: 'Resumed',
 };
+
+/** File names, with as much of the folder as it takes to tell them apart. */
+export function shortNames(paths: string[]): Map<string, string> {
+  const tail = (p: string, n: number) => p.split('/').slice(-n).join('/');
+  return new Map(
+    paths.map((p) => {
+      let n = 1;
+      while (n < p.split('/').length && paths.some((o) => o !== p && tail(o, n) === tail(p, n))) n++;
+      return [p, tail(p, n)];
+    }),
+  );
+}
