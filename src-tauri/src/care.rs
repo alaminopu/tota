@@ -363,6 +363,10 @@ pub async fn catch_up(e: &Engine, id: &str) -> Result<(), Miss> {
     let Some(head) = integrations::pr_head(e, &pr.url, repo).await.filter(|h| h != mine) else { return Ok(()) };
     let branch = r.onto.as_ref().map(|o| o.branch.clone()).or(r.branch.clone()).unwrap_or_default();
     let _hold = e.reserve(id).map_err(Miss::Later)?;
+    // Another look was faster, and the copy has them already.
+    if e.get_run(id).map_err(Miss::Later)?.published_sha != r.published_sha {
+        return Ok(());
+    }
     git::fetch_branch(repo, &branch).await.map_err(Miss::Later)?;
     let own = r.branch.clone().unwrap_or_default();
     if !git::move_onto(repo, wt, &own, mine, &head).await.map_err(Miss::Stop)? {

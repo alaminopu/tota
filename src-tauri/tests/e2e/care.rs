@@ -404,8 +404,11 @@ async fn checks_it_cannot_fix_do_not_keep_it_from_reviewers() {
     let branch = c.run().branch.unwrap();
     sh(&c.t.repo, &format!("git clone -q ../github.git ../else && cd ../else && git config user.email a@b && git config user.name a && git checkout -q {branch} && echo x > other.txt && git add -A && git commit -qm other && git push -q origin {branch}"));
     c.show("FAILURE", &[]);
-    c.round().await;
-    assert_eq!((c.told("Took over"), c.run().published_sha), (1, Some(c.tip())));
+    // The user can ask to look at the same moment.
+    let e = &c.t.engine;
+    tokio::join!(e.refresh_pr(&c.id), e.refresh_pr(&c.id), e.refresh_pr(&c.id));
+    let r = c.round().await;
+    assert!(r.follows() && c.told("Took over") == 1 && r.worktree.is_some_and(|w| Path::new(&w).join("other.txt").exists()), "{:#?}", c.run());
 
     // Closed on GitHub: nothing to merge or look after, even at the look that finds out.
     let mut cfg = c.t.engine.config();
