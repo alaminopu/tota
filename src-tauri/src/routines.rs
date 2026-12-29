@@ -56,6 +56,8 @@ const KEPT: usize = 60;
 
 fn note(history: &mut Vec<Firing>, one: Firing) {
     history.push(one);
+    // The oldest go, also when an older one comes in late.
+    history.sort_by_key(|f| f.at);
     let extra = history.len().saturating_sub(KEPT);
     history.drain(..extra);
 }
@@ -76,7 +78,6 @@ pub fn forget_run(engine: &Engine, run: &Run) -> Result<(), String> {
         if !r.history.iter().any(|f| f.run_id.as_deref() == Some(&run.id)) {
             // It is from before there was a history.
             note(&mut r.history, Firing { at: run.created_at, title: run.title.clone(), run_id: Some(run.id.clone()), times: 1, ..Default::default() });
-            r.history.sort_by_key(|f| f.at);
         }
         for f in r.history.iter_mut().filter(|f| f.run_id.as_deref() == Some(&run.id)) {
             f.ended = Some(run.status);
@@ -339,6 +340,18 @@ pub fn validate(r: &Routine) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_drops_the_oldest() {
+        let mut h: Vec<Firing> = (0..KEPT as u64).map(|n| Firing { at: 100 + n, ..Default::default() }).collect();
+        note(&mut h, Firing { at: 1, ..Default::default() });
+        assert!(h.len() == KEPT && h[0].at == 100, "an older one that comes in late pushes nothing newer out");
+        note(&mut h, Firing { at: 500, ..Default::default() });
+        assert!(h.len() == KEPT && h[0].at == 101 && h[KEPT - 1].at == 500);
+        failed(&mut h, "No network");
+        failed(&mut h, "No network");
+        assert_eq!((h[KEPT - 1].times, h[KEPT - 2].at), (2, 500));
+    }
     use crate::store::Trigger;
     use chrono::TimeZone;
 
