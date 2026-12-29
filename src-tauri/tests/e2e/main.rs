@@ -1019,24 +1019,25 @@ async fn a_failed_task_goes_on_with_the_same_or_another_model() {
     let id = t.start("FAIL", "ask").await;
     let r = t.done(&id).await;
     assert_eq!((r.status, r.model.as_deref()), (Status::Error, Some("mock/m")));
-    t.engine.try_again(&id, Some("mock/eyes")).unwrap();
+    t.engine.try_again(&id, Some("mock/eyes")).await.unwrap();
     let r = t.done(&id).await;
     assert_eq!((r.status, r.model.as_deref()), (Status::Done, Some("mock/eyes")), "{r:#?}");
     // It knows what came before, and no words are put in the user's mouth.
     assert!(r.messages.iter().any(|m| m.text == "Went on, users=2") && r.messages.iter().any(|m| m.text == "Trying again with eyes."), "{r:#?}");
     assert_eq!(r.messages.iter().filter(|m| m.role == "user").count(), 1);
-    assert!(t.engine.try_again(&id, None).is_err(), "only a failed task can be tried again");
+    assert!(t.engine.try_again(&id, None).await.is_err(), "only a failed task can be tried again");
 
+    // Right as it fails, before the worker has let go.
     let id = t.start("FAIL", "ask").await;
-    t.done(&id).await;
-    t.engine.try_again(&id, None).unwrap();
+    t.until(&id, "the failure", |r| r.status == Status::Error).await;
+    t.engine.try_again(&id, None).await.unwrap();
     let r = t.done(&id).await;
     assert_eq!((r.status, r.model.as_deref()), (Status::Done, Some("mock/m")));
 
     // Claude Code can't read pi's session, so it is told everything again.
     let id = t.start("FAIL", "ask").await;
     let pi = t.done(&id).await.session_file.unwrap();
-    t.engine.try_again(&id, Some("claude-code/sonnet")).unwrap();
+    t.engine.try_again(&id, Some("claude-code/sonnet")).await.unwrap();
     let r = t.done(&id).await;
     assert_eq!(r.model.as_deref(), Some("claude-code/sonnet"));
     assert_ne!(r.session_file.as_ref(), Some(&pi));

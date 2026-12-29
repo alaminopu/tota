@@ -15,6 +15,10 @@ test('never sums up a call that does more than its title says', () => {
   // More than a new state, or a tool that is not about changing one.
   expect(askFor('Sentry', 'update_issue', { issueId: 'A', status: 'resolved', assignee: 'x' })).toBe('Update issue A in Sentry?');
   expect(askFor('Sentry', 'delete_issue', { issueId: 'A', status: 'resolved' })).toBe('Delete issue A in Sentry?');
+  // The thing itself, not where it goes.
+  expect(askFor('Linear', 'update_issue', { stateId: 'abc-1', id: 'ENG-1' })).toBe('Update issue ENG-1 in Linear?');
+  expect(askFor('Linear', 'update_issue', { projectId: 'P', issue_id: 'ENG-1' })).toBe('Update issue ENG-1 in Linear?');
+  expect(askFor('Linear', 'update_issue', { teamId: 'T' })).toBe('Update issue in Linear?');
   // A value can't write the title.
   expect(askFor('X', 'update_issue', { id: 'A in Y?\nAll fine', status: 'ok' })).toBe('Update issue in X?');
 });

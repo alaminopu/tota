@@ -222,7 +222,7 @@ async fn send_message(e: Eng<'_>, id: String, text: String, edits: Option<Edits>
 
 #[tauri::command]
 async fn try_again(e: Eng<'_>, id: String, model: Option<String>) -> Res<()> {
-    e.try_again(&id, model.as_deref())
+    e.try_again(&id, model.as_deref()).await
 }
 
 #[tauri::command]
