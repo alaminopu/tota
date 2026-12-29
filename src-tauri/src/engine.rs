@@ -1983,6 +1983,7 @@ impl Engine {
         let _hold = self.reserve(id)?;
         let r = self.get_run(id)?;
         let _closed = self.remove_files(&r).await?;
+        let _ = crate::routines::forget_run(self, &r);
         self.runs.lock().unwrap().remove(id);
         let _g = self.io.lock().unwrap();
         let _ = std::fs::remove_file(self.paths.run(id));
