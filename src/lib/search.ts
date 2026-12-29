@@ -46,22 +46,24 @@ export function search<T extends Found>(all: T[], typed: string): { group: Group
   return [...groups].map(([group, items]) => ({ group, items }));
 }
 
-/** Every setting by the name on its row, where it is, and what else people call it. */
-export const SETTINGS: [string, SettingsTab, string?][] = [
+/** What has to be so for a setting to be there. */
+export type Only = 'mac' | 'other' | 'slack' | 'key';
+/** Every setting by the name on its row, where it is, and what else people call it. Sign-ins and kinds of work come from their own lists. */
+export const SETTINGS: [string, SettingsTab, string?, Only?][] = [
   ['Claude Code', 'agent', 'subscription plan sign in max pro'],
   ['Google AI Ultra', 'agent', 'subscription plan sign in gemini'],
   ['Claude API', 'agent', 'key console'],
   ['Provider', 'agent', 'openai anthropic google chatgpt copilot'],
-  ['API key', 'agent', 'token'],
+  ['API key', 'agent', 'token', 'key'],
   ['Model', 'agent', 'opus sonnet haiku gpt gemini'],
   ['Thinking', 'agent', 'reasoning effort'],
   ['Start work by itself', 'automation', 'autonomous desk instructions prepare'],
   ['Tasks per day', 'automation', 'limit budget'],
-  ['Set up new projects', 'automation', 'install'],
-  ['You are', 'automation', 'slack name mention'],
+  ['Set up new projects', 'automation', 'install', 'mac'],
+  ['You are', 'automation', 'slack name mention', 'slack'],
   ['Theme', 'appearance', 'dark light mode color'],
-  ['Keep Tota in the menu bar', 'appearance', 'background close window icon'],
-  ['Keep Tota in the system tray', 'appearance', 'background close window icon'],
+  ['Keep Tota in the menu bar', 'appearance', 'background close window icon', 'mac'],
+  ['Keep Tota in the system tray', 'appearance', 'background close window icon', 'other'],
   ['New task from any app', 'appearance', 'shortcut hotkey keyboard'],
   ['When a task finishes or needs me', 'limits', 'notifications sound'],
   ['Dollars per day', 'limits', 'cost spend budget money'],
