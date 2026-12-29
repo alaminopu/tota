@@ -115,7 +115,7 @@ export function Setting({
   children: React.ReactNode;
 }) {
   return (
-    <div className="setting">
+    <div data-setting={title} className="setting">
       {React.isValidElement(icon) ? icon : icon ? <Tile icon={icon as LucideIcon} tone={tone} /> : null}
       <div className="setting-text">
         <div className="setting-title">

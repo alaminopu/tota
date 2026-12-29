@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
+import { AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plus, Repeat, Search as Glass, Settings, Sun, X } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { api } from './lib/api';
 import { baseName, isActive, needsYou, statusText } from './lib/format';
@@ -13,6 +13,7 @@ import type { InboxSource } from './components/IntegrationsView';
 import ProjectView, { type ProjectTab } from './components/ProjectView';
 import PullRequest, { type PrPageOf } from './components/PullRequest';
 import RoutinesView from './components/RoutinesView';
+import Search from './components/Search';
 import RunView from './components/RunView';
 import SettingsView, { signIns, type SettingsTab } from './components/SettingsView';
 import Today from './components/Today';
@@ -29,6 +30,7 @@ export default function App() {
   const [project, setProject] = useState<{ path: string; tab: ProjectTab; missing?: boolean } | null>(null);
   const [source, setSource] = useState<InboxSource | null>(null);
   const [asking, setAsking] = useState(false);
+  const [finding, setFinding] = useState(false);
   /** The task a new one is started from. */
   const [under, setUnder] = useState<string | null>(null);
   const drafts = useDrafts();
@@ -41,13 +43,15 @@ export default function App() {
 
   const go = (v: View) => {
     setAsking(false);
+    setFinding(false);
     setView(v);
     setRunId(null);
     setPr(null);
   };
-  const settings = (tab: SettingsTab) => {
+  const settings = (tab: SettingsTab, row?: string) => {
     setSettingsTab(tab);
     go('settings');
+    if (row) setRow(row);
   };
   const connect = (id: InboxSource) => {
     setSource(id);
@@ -63,6 +67,25 @@ export default function App() {
       window.removeEventListener('drop', keep);
     };
   }, []);
+  // Shows the setting that was searched for. It may need a moment to be there.
+  const [row, setRow] = useState<string | null>(null);
+  useEffect(() => {
+    if (!row) return;
+    let tries = 0;
+    const look = window.setInterval(() => {
+      const el = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(row)}"]`);
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('found');
+        window.setTimeout(() => el.classList.remove('found'), 1600);
+      }
+      if (el || ++tries > 20) {
+        window.clearInterval(look);
+        setRow(null);
+      }
+    }, 50);
+    return () => window.clearInterval(look);
+  }, [row]);
   const hasProject = useRef(false);
   hasProject.current = !!ws?.exists;
   const openProject = async (path: string, tab: ProjectTab = 'overview') => {
@@ -85,6 +108,7 @@ export default function App() {
     if (await tota.removeProject(path)) tota.say(`${baseName(path)} was removed from Tota. Its folder is untouched`);
   };
   const newTask = () => {
+    setFinding(false);
     setUnder(null);
     // A task needs a project, so without one this asks for the folder first.
     if (hasProject.current) setAsking(true);
@@ -106,7 +130,10 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       const k = e.key.toLowerCase();
-      if (k === 'k' || k === 'n') latestNewTask.current();
+      if (k === 'k') {
+        setAsking(false);
+        setFinding((on) => !on);
+      } else if (k === 'n') latestNewTask.current();
       else if (k === ',') go('settings');
       else if (k === '1') go('today');
       else if (k === '2') go('routines');
@@ -165,6 +192,7 @@ export default function App() {
     </button>
   );
 
+  const key = tota.boot?.platform === 'macos' ? '⌘' : 'Ctrl ';
   const stopAll = (
     <button className="stop-all" title="Stop every running task and pause routines until you resume" onClick={() => void tota.setPaused(true)}>
       <CircleStop size={13} />
@@ -186,7 +214,12 @@ export default function App() {
         <button className="new-task" onClick={newTask}>
           <Plus size={16} />
           New task
-          <kbd>{tota.boot?.platform === 'macos' ? '⌘K' : 'Ctrl K'}</kbd>
+          <kbd>{key}N</kbd>
+        </button>
+        <button className="nav find" onClick={() => setFinding(true)}>
+          <Glass size={16} />
+          Search
+          <kbd>{key}K</kbd>
         </button>
         <nav ref={pages}>
           {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs.length)}
@@ -319,6 +352,22 @@ export default function App() {
           />
           {toast}
         </NewTask>
+      )}
+      {finding && (
+        <Search
+          tota={tota}
+          onClose={() => setFinding(false)}
+          goes={{
+            task: setRunId,
+            pr: (p) => { setRunId(null); setPr(p); },
+            project: (p) => void openProject(p),
+            settings,
+            today: () => go('today'),
+            routines: () => go('routines'),
+            newTask,
+            openFolder: () => void pick(),
+          }}
+        />
       )}
       {!asking && toast}
     </div>
