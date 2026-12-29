@@ -91,6 +91,9 @@ function runsGh(command: string): boolean {
 	const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
 	/** What runs by itself: scripts for another shell, and what is in $( ) or backticks within double quotes. */
 	const inner: string[] = [];
+	/** A comment goes on to the end of its line, whatever quotes it has. */
+	const comment = (i: number) => text[i] === "#" && (i === 0 || /[\s;&|(]/.test(text[i - 1]));
+	const lineEnd = (i: number) => (text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i));
 	/** Where the quote, or the $( ), that starts before `i` ends. */
 	const end = (i: number, close: string, note?: string[]): number => {
 		for (; i < text.length && text[i] !== close; i++) {
@@ -103,6 +106,7 @@ function runsGh(command: string): boolean {
 			} else if (close === '"' || close === "`") continue;
 			else if (text[i] === "'" || text[i] === '"') i = end(i + 1, text[i]);
 			else if (text[i] === "(") i = end(i + 1, ")");
+			else if (comment(i)) i = lineEnd(i);
 		}
 		return i;
 	};
@@ -110,6 +114,7 @@ function runsGh(command: string): boolean {
 	for (let i = 0; i < text.length; i++) {
 		const c = text[i];
 		if (c === "\\") i++;
+		else if (comment(i)) i = lineEnd(i) - 1;
 		else if (c === "'" || c === '"') {
 			const from = i + 1;
 			const found: string[] = [];
@@ -392,8 +397,8 @@ export default function (pi: any) {
 			if (policy.tryout && !policy.sandbox) return { block: true, reason: "There is no sandbox to run this in." };
 			shellUsed = true;
 			const command = String(input.command ?? "");
-			// It would only say that nobody is signed in.
-			if (policy.sandbox && !policy.gitlab && !policy.tryout && runsGh(command)) return { block: true, reason: "gh has no sign-in inside the sandbox. Use the github tool, which has it: the same arguments, without gh. To open a pull request, call open_pull_request." };
+			// In the sandbox it would only say that nobody is signed in. Without one it could write without anyone being asked.
+			if (!policy.gitlab && !policy.tryout && runsGh(command)) return { block: true, reason: "gh is not for the shell here. Use the github tool, which has the sign-in: the same arguments, without gh. To open a pull request, call open_pull_request." };
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
