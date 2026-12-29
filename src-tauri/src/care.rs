@@ -267,7 +267,8 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
         return;
     }
     if r.join.is_some() {
-        e.hand_back(id, "It did not settle the conflicts with the branch the pull request goes to.");
+        // Its files are the same as there. Whether an empty pull request is any use is for the user to say.
+        e.hand_back(id, "With the conflicts settled, the pull request changes nothing that is not on the branch it goes to already. You may want to close it.");
     }
     if may(&r) && r.asked.iter().all(|a| a.reply.is_none()) {
         e.hand_back(id, "It left the review comments without an answer.");
@@ -456,7 +457,7 @@ async fn bring_in(e: &Engine, id: &str, base: &str) -> Result<bool, Miss> {
 }
 
 fn settle(base: &str, join: &Join) -> String {
-    let files: Vec<String> = join.files.iter().map(|f| format!("- {f}")).collect();
+    let files: Vec<String> = join.files.iter().map(|f| format!("- {}", if f.trim() == f { f.clone() } else { format!("{f:?}") })).collect();
     format!(
         "{JOINED} Tota has merged the newest commits of that branch into your copy, and these files have conflicts:
 

@@ -2173,13 +2173,19 @@ impl Engine {
     async fn follow_pr(self: &Arc<Self>, id: &str) -> Watch {
         use crate::care::{fine, trouble};
         let Ok(r) = self.get_run(id) else { return fine("") };
-        let (Some(pr), Some(sha)) = (&r.pr, &r.published_sha) else { return fine("") };
+        let Some(pr) = &r.pr else { return fine("") };
         if self.paused() {
             return trouble("Everything is paused.");
         }
         if r.active() {
             return fine("Working on it.");
         }
+        // First of all: services often run no checks while it conflicts. A task on the user's own pull request may have
+        // pushed nothing yet.
+        if r.status == Status::Done && pr.state == "OPEN" && (pr.conflicts || r.join.is_some()) && (r.published_sha.is_some() || r.onto.is_some()) {
+            return crate::care::combine(self, id).await;
+        }
+        let Some(sha) = &r.published_sha else { return fine("") };
         if r.status != Status::Done || r.outcome.as_deref() != Some("pr") {
             return trouble("The task has changes that are not on the pull request yet.");
         }
@@ -2187,10 +2193,6 @@ impl Engine {
             return fine("");
         }
         let repo = Path::new(&r.workspace);
-        // First of all: services often run no checks while it conflicts.
-        if pr.conflicts || r.join.is_some() {
-            return crate::care::combine(self, id).await;
-        }
         if pr.checks == "fail" && r.auto_sha.as_ref() == Some(sha) {
             // Unless they are about a commit someone else pushed since.
             if r.care && let Err(miss) = crate::care::catch_up(self, id).await {

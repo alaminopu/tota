@@ -174,6 +174,7 @@ fn script(messages: &[Value]) -> Value {
         "Reviewers" => vec![call("write", json!({ "path": "auto.txt", "content": format!("answer {users}\n") })), say("Answered.")],
         "The" if prompt.contains("SLEEPY") => vec![call("bash", json!({ "command": "sleep 20" })), say("Late.")],
         "The" if prompt.contains("LEAVE") => vec![call("write", json!({ "path": "auto.txt", "content": "half\n" })), say("I gave up.")],
+        "The" if prompt.contains("KEEP THEIRS") => vec![call("write", json!({ "path": "hello.txt", "content": "theirs\n" })), say("Theirs is right.")],
         "The" if prompt.contains("have conflicts") => vec![
             call("bash", json!({ "command": "cat hello.txt" })),
             call("write", json!({ "path": "hello.txt", "content": "hello and theirs\n" })),

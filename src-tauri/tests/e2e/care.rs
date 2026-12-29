@@ -520,3 +520,31 @@ async fn a_merge_that_is_cut_off_is_taken_up_again() {
     assert_eq!(c.at(&c.tip(), " -s --format=%P"), format!("{first} {main}"), "{r:#?}");
     assert_eq!((c.told("Tota is settling that"), c.told("Looking at")), (2, 0));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_that_leaves_nothing_of_the_pull_request_waits_for_the_user() {
+    let Some(c) = opened("care-conflict-empty").await else { return };
+    let first = c.tip();
+    c.main_moves();
+    c.note("KEEP THEIRS");
+    care::set(&c.t.engine, &c.id, true).await.unwrap();
+    c.t.until(&c.id, "the stop", |r| r.auto_held).await;
+    let r = c.round().await;
+    assert!(c.watch().1.contains("You may want to close it") && c.tip() == first, "{r:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn conflicts_on_the_users_own_pull_request_are_settled_before_anything_was_pushed() {
+    let Some(c) = opened("care-conflict-onto").await else { return };
+    let (first, branch) = (c.tip(), c.run().branch.unwrap());
+    let main = c.main_moves();
+    let id = c.t.start_with("HELLO there", "code", |r| {
+        r.onto = Some(tota_lib::store::Onto { branch, sha: first.clone(), checks: "none".into() });
+        r.source = Some(tota_lib::store::Source::pull(URL.into(), 7));
+    }).await;
+    let r = c.t.done(&id).await;
+    assert!(r.status == Status::Done && r.published_sha.is_none(), "{r:#?}");
+    care::set(&c.t.engine, &id, true).await.unwrap();
+    c.t.until(&id, "the merge", |r| r.messages.iter().any(|m| m.text.starts_with("Pushed updates"))).await;
+    assert_eq!(c.at(&c.tip(), " -s --format=%P"), format!("{first} {main}"));
+}

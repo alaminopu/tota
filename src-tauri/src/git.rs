@@ -499,7 +499,7 @@ pub async fn merged(repo: &Path, mine: &str, theirs: &str) -> Result<(String, Ve
         return Err(format!("Git could not merge them. It has to be version 2.38 or newer. {}", crate::util::truncate(String::from_utf8_lossy(&out.stderr).trim(), 300)));
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut parts = text.split('\0').map(str::trim).filter(|p| !p.is_empty());
+    let mut parts = text.split('\0').filter(|p| !p.is_empty());
     let tree = parts.next().filter(|t| t.len() >= 40 && t.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("Git gave no result for the merge.")?.to_string();
     Ok((tree, parts.map(String::from).collect()))
 }
@@ -578,25 +578,28 @@ mod tests {
         };
         git(&repo, &["init", "-q"]).await.unwrap();
         put("a file é.txt", "one\n");
+        put(" gap .txt ", "one\n");
         put("gone.txt", "one\n");
         put("same.txt", "one\n");
         let base = save("base").await;
         put("a file é.txt", "mine\n");
+        put(" gap .txt ", "mine\n");
         put("gone.txt", "mine\n");
         let mine = save("mine").await;
         git(&repo, &["checkout", "-q", &base]).await.unwrap();
         put("same.txt", "theirs\n");
         let easy = save("easy").await;
         put("a file é.txt", "theirs\n");
+        put(" gap .txt ", "theirs\n");
         std::fs::remove_file(repo.join("gone.txt")).unwrap();
         let theirs = save("theirs").await;
 
         let (tree, files) = merged(&repo, &mine, &easy).await.unwrap();
         assert!(files.is_empty() && show(&repo, &tree, "same.txt").await.unwrap().starts_with("theirs"));
         let (tree, files) = merged(&repo, &mine, &theirs).await.unwrap();
-        assert_eq!(files, ["a file é.txt", "gone.txt"]);
+        assert_eq!(files, [" gap .txt ", "a file é.txt", "gone.txt"]);
         // A file that one side removed has no marks.
-        assert_eq!(unsettled(&repo, &tree, &files).await, ["a file é.txt"]);
+        assert_eq!(unsettled(&repo, &tree, &files).await, [" gap .txt ", "a file é.txt"]);
         assert!(unsettled(&repo, &mine, &files).await.is_empty());
         assert!(merged(&repo, &mine, "nothing").await.is_err());
         let _ = std::fs::remove_dir_all(&repo);
