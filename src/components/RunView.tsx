@@ -792,7 +792,7 @@ function PrForm({
       ev?.untested?.length && `**Not tested**\n${ev.untested.map((u) => `- ${u}`).join('\n')}`,
       (src?.kind === 'linear' || src?.kind === 'jira' || src?.kind === 'sentry') && `${{ linear: 'Linear', jira: 'Jira', sentry: 'Sentry' }[src.kind]}: ${src.url || src.label}`,
       // Sentry looks for this, and marks the error resolved once it is merged.
-      src?.kind === 'sentry' && `Fixes ${src.label}`,
+      src?.kind === 'sentry' && [src.label, ...(ev?.alsoFixes ?? [])].map((l) => `Fixes ${l}`).join('\n\n'),
     ]
       .filter(Boolean)
       .join('\n\n'),

@@ -62,6 +62,8 @@ export interface Evidence {
   assumptions?: string[];
   untested?: string[];
   prTitle?: string;
+  /** Ids of other Sentry errors this change fixes. */
+  alsoFixes?: string[];
 }
 
 /** Something ready to leave Tota. Only you, or a setting you chose, sends it. */
@@ -112,6 +114,8 @@ export interface DeskConfig {
   perDay: number;
   /** Which project a Linear team (`ENG`), a Jira project (`jira:ENG`), a Sentry project (`sentry:shop`) or `slack` belongs to. */
   projects: Record<string, string>;
+  /** Your instructions for each kind of work. */
+  notes?: Partial<Record<keyof WorkLevels, string>>;
   slackUser: string;
 }
 
@@ -319,6 +323,8 @@ export interface ProjectConfig {
   lookAfter?: boolean;
   /** Unset: as everywhere. */
   levels?: WorkLevels | null;
+  /** With its own levels: instructions on top of the general ones. */
+  notes?: Partial<Record<keyof WorkLevels, string>>;
   /** `provider/model`, or empty for the general one. */
   model?: string;
   /** What a new Code task may do. Empty: edit. */
