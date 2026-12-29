@@ -97,7 +97,7 @@ const runs: Run[] = [
     proposals: [{ id: 'p1', kind: 'slack_reply', target: '#support', title: '', state: 'ready', url: '', body: 'Thanks Sam, found it. The email adds up the items before the coupon is taken off, so it shows the full price. The amount we charged is right.\n\nThe fix is small. I will have it out today.' }] }),
   run({ id: 'err', title: 'Summarize this repository', mode: 'ask', status: 'error', costUsd: 0, steps: 0 }),
   run({ id: 'go', title: 'Move the image pipeline to sharp', status: 'running', worktree: '/w', updatedAt: now }),
-  run({ id: 'pr', title: 'Retry failed webhooks with backoff', outcome: 'pr', worktree: '/w', filesChanged: 2, additions: 88, deletions: 12,
+  run({ id: 'pr', title: 'Retry failed webhooks with backoff', outcome: 'pr', care: true, watch: { at: now - 6e4, text: 'Waits for reviewers to resolve 2 comments.', trouble: false }, worktree: '/w', filesChanged: 2, additions: 88, deletions: 12,
     pr: { url: 'https://github.com/you/storefront/pull/212', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
   run({ id: 'rv', routineId: 'r', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' }, reviewedSha: HEAD, report,
     proposals: [{ id: 'p2', kind: 'pr_review', target: 'PR #209', title: '', state: 'ready', url: '', body: reviewText }] }),

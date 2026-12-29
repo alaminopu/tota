@@ -1,12 +1,13 @@
 //! Looking after an open pull request until it is merged: the task behind it takes up what reviewers write, pushes
-//! what it changes, answers each comment and resolves the ones that are settled. Failing checks go the way they go on
+//! what it changes and answers each comment. Whether that settles it is for the reviewer to say, so Tota never
+//! resolves one. Failing checks go the way they go on
 //! Autopilot, see `Engine::follow_pr`.
 
 use crate::engine::{Engine, unmarked, untrusted_block};
 use crate::git;
 use crate::integrations::{self, Talk};
 use crate::proposals::reply;
-use crate::store::{Ask, Run, Status};
+use crate::store::{Ask, Run, Status, Watch};
 use crate::util::{now_ms, truncate};
 use serde_json::Value;
 use std::path::Path;
@@ -23,6 +24,8 @@ const AT_ONCE: usize = 15;
 /// How often posting an answer is tried, one look apart.
 const MAX_TRIES: u32 = 5;
 const MAX_REPLY: usize = 3000;
+/// How long it waits after the task failed, each time in a row. A model can be out of reach for a while.
+const AGAIN_MS: [u64; 3] = [5 * 60_000, 30 * 60_000, 2 * 3_600_000];
 const HEAD: &str = "Reviewers commented on the pull request.";
 
 /// Whether this is a round about review comments, which ends with answers to them.
@@ -31,12 +34,26 @@ pub fn may(r: &Run) -> bool {
 }
 
 /// What a look at the comments came to.
-#[derive(PartialEq)]
 pub enum Now {
     /// Nobody waits for an answer.
     Quiet,
-    /// Someone does, and the task is on it or soon will be.
-    Busy,
+    /// Someone does or may, and why nothing else should happen now.
+    Busy(Watch),
+}
+
+pub fn fine(text: impl Into<String>) -> Watch {
+    Watch { text: text.into(), at: now_ms(), trouble: false }
+}
+pub fn trouble(text: impl Into<String>) -> Watch {
+    Watch { trouble: true, ..fine(text) }
+}
+
+/// Why the task's copy could not take over new commits.
+pub enum Miss {
+    /// Try again at the next look.
+    Later(String),
+    /// Only the user can tell what should happen.
+    Stop(String),
 }
 
 /// The user turns it on or off for one pull request.
@@ -48,7 +65,8 @@ pub async fn set(e: &Arc<Engine>, id: &str, on: bool) -> Result<(), String> {
     e.audit(if on { "look_after" } else { "look_after_off" }, r.pr.as_ref().map_or("", |p| &p.url), Some(id));
     e.update(id, |r| {
         r.care = on;
-        r.care_tries = 0;
+        (r.care_tries, r.care_fails, r.care_after) = (0, 0, 0);
+        r.watch = None;
         if !on && !r.caring {
             r.asked.clear();
         }
@@ -79,35 +97,45 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
         return Now::Quiet;
     }
     // Not knowing is no reason to go on as if there were none.
-    if e.paused() || r.caring || r.active() || r.status != Status::Done || e.held(id) {
-        return Now::Busy;
+    if e.paused() {
+        return Now::Busy(trouble("Everything is paused."));
+    }
+    if r.caring || r.active() || e.held(id) {
+        return Now::Busy(fine("Working on it."));
+    }
+    if r.status != Status::Done {
+        return Now::Busy(trouble(if r.status == Status::Review { "Its last change waits for you." } else { "The task stopped before it was done. Write to it to go on." }));
     }
     if !r.asked.is_empty() {
         deliver(e, id).await;
-        return Now::Busy;
+        return Now::Busy(fine("Posting its answers."));
+    }
+    if r.care_after > now_ms() {
+        return Now::Busy(trouble(format!("The task failed. It tries again in {} min.", (r.care_after - now_ms()).div_ceil(60_000))));
     }
     let repo = Path::new(&r.workspace);
-    let Ok(talks) = integrations::talks(e, &pr.url, repo).await else { return Now::Busy };
-    let new: Vec<Talk> = talks.into_iter().filter(|t| !r.care_seen.contains(&t.last)).collect();
+    let talks = match integrations::talks(e, &pr.url, &r.care_seen, repo).await {
+        Ok(talks) => talks,
+        Err(why) => return Now::Busy(trouble(format!("The comments could not be read: {why}"))),
+    };
+    let new: Vec<Talk> = talks.into_iter().filter(|t| !t.answered && !r.care_seen.contains(&t.last)).collect();
     if new.is_empty() {
         return Now::Quiet;
     }
     if new.iter().any(|t| now_ms().saturating_sub(t.at) < WAIT_MS) {
-        return Now::Busy;
+        return Now::Busy(fine("There are new comments. It starts once nobody has written for two minutes."));
     }
     if r.care_rounds >= MAX_ROUNDS {
-        e.hand_back(id, &format!("It answered reviewers {MAX_ROUNDS} times, and there are new comments."));
-        return Now::Busy;
+        return Now::Busy(e.hand_back(id, &format!("It answered reviewers {MAX_ROUNDS} times, and there are new comments.")));
     }
-    if let Err(why) = catch_up(e, id).await {
-        e.hand_back(id, &why);
-        return Now::Busy;
+    if let Err(miss) = catch_up(e, id).await {
+        return Now::Busy(missed(e, id, miss));
     }
     // Over today's limit it goes on tomorrow.
-    if e.check_task(id).is_err() {
-        return Now::Busy;
+    if let Err(why) = e.check_task(id) {
+        return Now::Busy(trouble(format!("There are new comments. {why}")));
     }
-    let asked: Vec<Ask> = new.iter().take(AT_ONCE).enumerate().map(|(i, t)| Ask { n: format!("c{}", i + 1), thread: t.id.clone(), last: t.last.clone(), whole: t.whole, answer: None }).collect();
+    let asked: Vec<Ask> = new.iter().take(AT_ONCE).enumerate().map(|(i, t)| Ask { n: format!("c{}", i + 1), thread: t.id.clone(), last: t.last.clone(), whole: t.whole, reply: None }).collect();
     let text = crate::desk::with_notes(&e.config(), &r.workspace, "ownPrs", prompt(&asked, &new));
     let n = asked.len();
     e.go_on(id, &format!("Looking at {n} review comment{} on the pull request.", if n == 1 { "" } else { "s" }), |r| {
@@ -124,7 +152,19 @@ pub async fn look(e: &Arc<Engine>, id: &str) -> Now {
         r.unsent.push(text);
         true
     });
-    Now::Busy
+    Now::Busy(fine("Working on the review comments."))
+}
+
+pub fn missed(e: &Engine, id: &str, miss: Miss) -> Watch {
+    match miss {
+        Miss::Later(why) => trouble(format!("The newest commits could not be fetched: {why}")),
+        Miss::Stop(why) => e.hand_back(id, &why),
+    }
+}
+
+/// How many comments still wait for their reviewer to resolve them.
+pub async fn unresolved(e: &Engine, r: &Run, url: &str) -> Result<usize, String> {
+    Ok(integrations::talks(e, url, &r.care_seen, Path::new(&r.workspace)).await?.iter().filter(|t| !t.whole).count())
 }
 
 fn prompt(asked: &[Ask], talks: &[Talk]) -> String {
@@ -138,7 +178,7 @@ fn prompt(asked: &[Ask], talks: &[Talk]) -> String {
 4. Run the checks that matter.
 5. Call {TOOL} with an answer for every comment, by its id.
 
-Tota pushes what you change to the pull request as one commit, so the title in submit_evidence should say what was addressed. Then it posts your answers in the user's name. Don't push or post anything yourself.
+Tota pushes what you change to the pull request as one commit, so the title in submit_evidence should say what was addressed. Then it posts your answers in the user's name. The reviewer decides whether that settles a comment, so none is resolved. Don't push, post or resolve anything yourself.
 
 {}",
         untrusted_block("the review comments", &all.join("\n\n"))
@@ -162,22 +202,22 @@ fn keep(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
         if !r.asked.iter().any(|q| q.n == n) {
             return Err(format!("There is no comment {n}. The ids are {}.", r.asked.iter().map(|q| q.n.as_str()).collect::<Vec<_>>().join(", ")));
         }
-        if text.is_empty() || text.chars().count() > MAX_REPLY {
-            return Err(format!("The reply to {n} has to be between 1 and {MAX_REPLY} characters."));
+        if !a["reply"].is_string() || text.chars().count() > MAX_REPLY {
+            return Err(format!("The reply to {n} has to be a text of at most {MAX_REPLY} characters."));
         }
         if crate::proposals::secret(e, text) {
             return Err(format!("The reply to {n} looks like it contains a password or key. Take it out."));
         }
-        given.push((n.to_string(), (text.to_string(), a["settled"] == true)));
+        given.push((n.to_string(), text.to_string()));
     }
     if given.is_empty() {
         return Err("Give an answer for at least one comment.".into());
     }
     let left = e.update(id, |r| {
         for (n, a) in given {
-            r.asked.iter_mut().filter(|q| q.n == n).for_each(|q| q.answer = Some(a.clone()));
+            r.asked.iter_mut().filter(|q| q.n == n).for_each(|q| q.reply = Some(a.clone()));
         }
-        r.asked.iter().filter(|q| q.answer.is_none()).map(|q| q.n.clone()).collect::<Vec<_>>()
+        r.asked.iter().filter(|q| q.reply.is_none()).map(|q| q.n.clone()).collect::<Vec<_>>()
     });
     Ok(match left.unwrap_or_default().as_slice() {
         [] => "Kept. They are posted once your changes are pushed.".into(),
@@ -192,6 +232,17 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
         return;
     }
     if r.care && !r.auto_held && r.status == Status::Error {
+        if let Some(wait) = AGAIN_MS.get(r.care_fails as usize).filter(|_| r.caring) {
+            // It starts over from what it has, once the time is up.
+            e.update(id, |r| {
+                forget(r);
+                (r.care_fails, r.care_after) = (r.care_fails + 1, now_ms() + wait);
+                (r.auto_rounds, r.auto_sha, r.status) = (r.auto_rounds.saturating_sub(1), None, Status::Done);
+                r.watch = Some(trouble(format!("The task failed. It tries again in {} min.", wait / 60_000)));
+            });
+            e.say(id, "info", format!("Tota tries again in {} min.", wait / 60_000));
+            return;
+        }
         e.hand_back(id, "The task failed.");
     }
     if r.status != Status::Done {
@@ -203,10 +254,14 @@ pub async fn finish(e: &Arc<Engine>, id: &str) {
         });
         return;
     }
+    // It works again, whoever asked.
+    if r.care_fails > 0 || r.care_after > 0 {
+        e.update(id, |r| (r.care_fails, r.care_after) = (0, 0));
+    }
     if !r.caring {
         return;
     }
-    if may(&r) && r.asked.iter().all(|a| a.answer.is_none()) {
+    if may(&r) && r.asked.iter().all(|a| a.reply.is_none()) {
         e.hand_back(id, "It left the review comments without an answer.");
     }
     deliver(e, id).await;
@@ -232,7 +287,7 @@ async fn deliver(e: &Engine, id: &str) {
     let (left, why) = failed.unwrap_or_default();
     e.update(id, |now| {
         // What it left out is asked again.
-        now.care_seen.retain(|s| !r.asked.iter().any(|a| a.answer.is_none() && a.last == *s));
+        now.care_seen.retain(|s| !r.asked.iter().any(|a| a.reply.is_none() && a.last == *s));
         now.caring = false;
         now.care_tries = tries;
         now.asked = left;
@@ -246,22 +301,23 @@ async fn deliver(e: &Engine, id: &str) {
 
 /// The answers that could not be posted, and why.
 async fn post(e: &Engine, id: &str, r: &Run) -> Option<(Vec<Ask>, String)> {
-    let answers: Vec<&Ask> = r.asked.iter().filter(|a| a.answer.is_some()).collect();
+    let answers: Vec<&Ask> = r.asked.iter().filter(|a| a.reply.as_ref().is_some_and(|t| !t.is_empty())).collect();
     let (Some(pr), false) = (&r.pr, answers.is_empty()) else { return None };
     let repo = Path::new(&r.workspace);
     // Someone may have settled or added something meanwhile.
-    let now = match integrations::talks(e, &pr.url, repo).await {
+    let now = match integrations::talks(e, &pr.url, &r.care_seen, repo).await {
         Ok(now) => now,
         Err(why) => return Some((answers.into_iter().cloned().collect(), why)),
     };
-    let (mut said, mut done, mut left, mut reason) = (0, 0, vec![], String::new());
+    let (mut said, mut left, mut reason) = (0, vec![], String::new());
     for a in answers {
-        let (Some((text, settled)), Some(t)) = (&a.answer, now.iter().find(|t| t.id == a.thread)) else { continue };
-        let settle = *settled && !a.whole && t.last == a.last;
-        match integrations::answer(e, &pr.url, t, text, settle, repo).await {
-            Ok(resolved) => {
+        let (Some(text), Some(t)) = (&a.reply, now.iter().find(|t| t.id == a.thread && !t.answered)) else { continue };
+        match integrations::answer(e, &pr.url, t, text, repo).await {
+            Ok(link) => {
                 said += 1;
-                done += usize::from(resolved);
+                if let Some(link) = link {
+                    e.update(id, |r| r.care_seen.push(link));
+                }
             }
             Err(why) => {
                 left.push(a.clone());
@@ -271,8 +327,7 @@ async fn post(e: &Engine, id: &str, r: &Run) -> Option<(Vec<Ask>, String)> {
     }
     if said > 0 {
         e.audit("answer_comments", &pr.url, Some(id));
-        let resolved = if done > 0 { format!(" and resolved {done}") } else { String::new() };
-        e.say(id, "info", format!("Answered {said} review comment{}{resolved}.", if said == 1 { "" } else { "s" }));
+        e.say(id, "info", format!("Answered {said} review comment{}.", if said == 1 { "" } else { "s" }));
     }
     (!left.is_empty()).then_some((left, reason))
 }
@@ -301,18 +356,23 @@ pub fn picks_up(r: &mut Run) -> bool {
 
 /// Someone added commits, such as with "Update branch" on GitHub: go on from there. Only when the task's copy has
 /// nothing that is not on the pull request yet, and nothing was taken away from it.
-pub async fn catch_up(e: &Engine, id: &str) -> Result<(), String> {
-    let r = e.get_run(id)?;
+pub async fn catch_up(e: &Engine, id: &str) -> Result<(), Miss> {
+    let r = e.get_run(id).map_err(Miss::Later)?;
     let (Some(pr), Some(wt), Some(mine)) = (&r.pr, &r.worktree, r.published_sha.as_ref().or(r.onto.as_ref().map(|o| &o.sha))) else { return Ok(()) };
     let (repo, wt) = (Path::new(&r.workspace), Path::new(wt));
     let Some(head) = integrations::pr_head(e, &pr.url, repo).await.filter(|h| h != mine) else { return Ok(()) };
     let branch = r.onto.as_ref().map(|o| o.branch.clone()).or(r.branch.clone()).unwrap_or_default();
-    let _hold = e.reserve(id)?;
-    let own = r.branch.clone().unwrap_or_default();
-    if !git::fetch_onto(repo, wt, &branch, &own, mine, &head).await? {
+    let _hold = e.reserve(id).map_err(Miss::Later)?;
+    // Another look was faster, and the copy has them already.
+    if e.get_run(id).map_err(Miss::Later)?.published_sha != r.published_sha {
         return Ok(());
     }
-    let tree = git::tree_of(repo, &head).await?;
+    git::fetch_branch(repo, &branch).await.map_err(Miss::Later)?;
+    let own = r.branch.clone().unwrap_or_default();
+    if !git::move_onto(repo, wt, &own, mine, &head).await.map_err(Miss::Stop)? {
+        return Ok(());
+    }
+    let tree = git::tree_of(repo, &head).await.map_err(Miss::Stop)?;
     e.update(id, |r| {
         r.published_sha = Some(head.clone());
         // What it changes from here on is counted from there.

@@ -326,9 +326,8 @@ fn waiting(m: &Value, me: &str) -> Comments {
     let mut parts = vec![];
     for d in nodes(&m["discussions"]).iter().filter(|d| d["resolvable"] == true && d["resolved"] != true) {
         let notes: Vec<Value> = nodes(&d["notes"]).into_iter().filter(|n| n["system"] != true && (known(n) || mine(n))).collect();
-        let Some(last) = notes.last().filter(|n| !mine(n)) else { continue };
-        out.at = text(&last["createdAt"]).max(std::mem::take(&mut out.at));
-        out.ids.push(text(&last["id"]));
+        let Some(last) = notes.last().filter(|_| !notes.iter().all(mine)) else { continue };
+        let answered = mine(last);
         let at = &notes[0]["position"];
         let place = match (at["filePath"].as_str(), at["newLine"].as_u64(), at["oldLine"].as_u64()) {
             (Some(p), Some(l), _) => format!("{p}:{l}"),
@@ -338,10 +337,14 @@ fn waiting(m: &Value, me: &str) -> Comments {
         };
         let talk: Vec<String> = notes.iter().map(|n| format!("{}: {}", text(&n["author"]["username"]), truncate(text(&n["body"]).trim(), 3000))).collect();
         let said = talk.join("\n\n");
-        parts.push(format!("## {place}\n{said}"));
+        if !answered {
+            out.at = text(&last["createdAt"]).max(std::mem::take(&mut out.at));
+            out.ids.push(text(&last["id"]));
+            parts.push(format!("## {place}\n{said}"));
+        }
         // `gid://gitlab/Discussion/<id>`, of which the rest of its interface knows the end.
         let id = text(&d["id"]).rsplit('/').next().unwrap_or_default().to_string();
-        out.talks.push(Talk { id, last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, whole: false });
+        out.talks.push(Talk { id, last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, answered, ..Default::default() });
     }
     out.open = parts.len() as u32;
     out.text = parts.join("\n\n");
@@ -534,12 +537,8 @@ impl Request {
         Ok(waiting(&v["mergeRequest"], &self.repo.login.user).talks)
     }
 
-    pub async fn answer(&self, t: &Talk, reply: &str, settle: bool) -> Result<bool, String> {
-        self.ask(Method::POST, &format!("/discussions/{}/notes", t.id), Some(json!({ "body": reply }))).await?;
-        if settle {
-            self.ask(Method::PUT, &format!("/discussions/{}", t.id), Some(json!({ "resolved": true }))).await?;
-        }
-        Ok(settle)
+    pub async fn answer(&self, t: &Talk, reply: &str) -> Result<(), String> {
+        self.ask(Method::POST, &format!("/discussions/{}/notes", t.id), Some(json!({ "body": reply }))).await.map(|_| ())
     }
 
     pub async fn post(&self, req: &ReviewPost) -> Result<String, String> {

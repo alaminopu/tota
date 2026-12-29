@@ -165,11 +165,11 @@ async fn merge_requests_work_like_pull_requests() {
 
     // What reviewers wait for, and answering them.
     let mine = "https://gitlab.com/acme/web/shop/-/merge_requests/9";
-    let talks = integrations::talks(e, mine, cwd).await.unwrap();
+    let talks = integrations::talks(e, mine, &[], cwd).await.unwrap();
     assert_eq!(talks.iter().map(|t| (t.id.as_str(), t.last.as_str(), t.place.as_str(), t.text.as_str())).collect::<Vec<_>>(), [("d1", "n1", "a.txt:2", "lena: Rename it")]);
-    assert!(integrations::answer(e, mine, &talks[0], "Renamed", true, cwd).await.unwrap());
+    integrations::answer(e, mine, &talks[0], "Renamed", cwd).await.unwrap();
     let calls = std::mem::take(&mut FAKE.lock().unwrap().as_mut().unwrap().calls);
-    assert_eq!(calls, [("POST merge_requests/9/discussions/d1/notes".to_string(), json!({ "body": "Renamed" })), ("PUT merge_requests/9/discussions/d1".to_string(), json!({ "resolved": true }))]);
+    assert_eq!(calls, [("POST merge_requests/9/discussions/d1/notes".to_string(), json!({ "body": "Renamed" }))]);
 
     // Reading it: every page of files, and one file.
     let v = pr::view(e, url, cwd).await.unwrap();

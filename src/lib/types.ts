@@ -235,6 +235,8 @@ export interface Run {
   autoHeld?: boolean;
   /** Tota looks after its pull request: failing checks and review comments. */
   care?: boolean;
+  /** What Tota's last look at the pull request came to. */
+  watch?: { at: number; text: string; trouble: boolean } | null;
   /** The task it was started from. */
   parent?: string | null;
   /** Tasks that wait for its result. */

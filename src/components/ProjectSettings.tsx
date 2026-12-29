@@ -124,7 +124,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             <Toggle on={!!own.runReviews && c.sandbox} disabled={!c.sandbox} label="Run the code when reviewing" onChange={(runReviews) => void set({ runReviews })} />
           </Setting>
         )}
-        <Setting icon={HeartHandshake} tone="sage" title="Look after pull requests" more="For the pull requests Tota opens here from now on. It checks them every two minutes, fixes failing checks, takes up review comments, pushes, replies in your name and resolves what is settled. You can also turn it on or off for one pull request in its task.">
+        <Setting icon={HeartHandshake} tone="sage" title="Look after pull requests" more="For the pull requests Tota opens here from now on. It checks them every two minutes, fixes failing checks, takes up review comments, pushes and replies in your name. Reviewers resolve their own comments. You can also turn it on or off for one pull request in its task.">
           <Toggle on={!!own.lookAfter} label="Look after pull requests" onChange={(lookAfter) => void set({ lookAfter })} />
         </Setting>
         <Setting icon={GitMerge} tone="violet" title="Let Autopilot merge" more="Merges the pull requests Autopilot opened, once their checks pass and any required review is approved. Off, it leaves merging to you.">
