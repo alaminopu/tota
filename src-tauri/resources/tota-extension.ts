@@ -84,46 +84,65 @@ const RISKY: [RegExp, string][] = [
 ];
 
 /** gh as a shell command, also after another one. */
-const SHELL_GH = /(^|[;&|(`\n]\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
+const SHELL_GH = /((?:^|[;&|(`\n])\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
 
-/** Whether a shell command runs gh, not counting text it only writes down. Read like a shell does, quotes within quotes too. */
+/** Whether a shell command runs gh, not counting text it only writes down. It is read the way a shell reads it. */
 function runsGh(command: string): boolean {
 	const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
-	/** What runs by itself: scripts for another shell, and what is in $( ) or backticks within double quotes. */
-	const inner: string[] = [];
-	/** A comment goes on to the end of its line, whatever quotes it has. After an escaped space it is part of a word. */
-	const comment = (i: number) => text[i] === "#" && (i === 0 || /(^|(?<!\\)(?:\\\\)*[\s;&|()])$/.test(text.slice(0, i).replace(/\\\n/g, "")));
-	const lineEnd = (i: number) => (text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i));
-	/** Where the quote, or the $( ), that starts before `i` ends. */
-	const end = (i: number, close: string, note?: string[]): number => {
-		for (; i < text.length && text[i] !== close; i++) {
-			if (close === "'") continue;
-			if (text[i] === "\\") i++;
-			else if (text[i] === "`" || text.startsWith("$(", i)) {
-				const from = text[i] === "`" ? i + 1 : i + 2;
-				i = end(from, text[i] === "`" ? "`" : ")");
-				note?.push(text.slice(from, i));
-			} else if (close === '"' || close === "`") continue;
-			else if (text[i] === "'" || text[i] === '"') i = end(i + 1, text[i]);
-			else if (text[i] === "(") i = end(i + 1, ")");
-			else if (comment(i)) i = lineEnd(i);
+	let at = 0;
+	let found = false;
+	/** From `at` to `close`, or to the end: the commands there, without comments and what is in quotes. */
+	const commands = (close = ""): string => {
+		let code = "";
+		// Only where a word could start, # starts a comment.
+		let word = false;
+		while (at < text.length && text[at] !== close) {
+			const c = text[at++];
+			if (c === "\\") {
+				// A line that goes on in the next one is not even a space.
+				if (text[at] !== "\n") (word = true), (code += /\w/.test(text[at] ?? "") ? text[at] : "_");
+				at++;
+			} else if (c === "#" && !word) {
+				while (at < text.length && text[at] !== "\n") at++;
+			} else if (c === "'" || c === '"') {
+				const from = at;
+				const script = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+$/.test(code);
+				quoted(c, !script);
+				// A script given to another shell runs too.
+				if (script) found ||= runsGh(text.slice(from, at - 1));
+				word = true;
+				// A plain word is the same with and without quotes.
+				const plain = text.slice(from, at - 1);
+				code += /^[\w./-]*$/.test(plain) ? plain : "''";
+			} else if (c === "`" || c === "(") {
+				const joined = c === "`" || /\$$/.test(code);
+				code += `${c}${commands(c === "`" ? "`" : ")")}${c === "`" ? ";" : ")"}`;
+				at++;
+				word = joined;
+			} else {
+				word = !/[\s;&|<>()]/.test(c);
+				code += c;
+			}
 		}
-		return i;
+		return code;
 	};
-	let code = "";
-	for (let i = 0; i < text.length; i++) {
-		const c = text[i];
-		if (c === "\\") i++;
-		else if (comment(i)) i = lineEnd(i) - 1;
-		else if (c === "'" || c === '"') {
-			const from = i + 1;
-			const found: string[] = [];
-			i = end(from, c, found);
-			inner.push(...(/\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+$/.test(code) ? [text.slice(from, i)] : found));
-			code += "''";
-		} else code += c;
-	}
-	return SHELL_GH.test(code) || inner.some(runsGh);
+	/** Past the end of a quote. In double quotes, what is in $( ) or backticks runs. */
+	const quoted = (close: string, look: boolean) => {
+		while (at < text.length && text[at] !== close) {
+			const c = text[at++];
+			if (close === "'") continue;
+			if (c === "\\") at++;
+			else if (c === "`" || (c === "$" && text[at] === "(")) {
+				if (c === "$") at++;
+				const code = commands(c === "`" ? "`" : ")");
+				at++;
+				if (look) found ||= SHELL_GH.test(code);
+			}
+		}
+		at++;
+	};
+	const code = commands();
+	return found || SHELL_GH.test(code);
 }
 
 const GH_READS: Record<string, string[]> = {
