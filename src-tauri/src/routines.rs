@@ -5,7 +5,7 @@ use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::integrations as api;
 use crate::store::{Channels, Firing, Routine, Run, Source};
 use crate::util::{is_today, now_ms};
-use chrono::{DateTime, Local, NaiveTime};
+use chrono::{DateTime, Datelike, Local, NaiveTime};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -158,6 +158,10 @@ fn mark(engine: &Engine, id: &str, keys: Option<Vec<String>>, fired: bool) -> Re
 
 fn schedule_due(r: &Routine, now: DateTime<Local>) -> bool {
     let since = r.last_fired_at.unwrap_or(r.created_at) as i64;
+    let days = &r.trigger.days;
+    if !days.is_empty() && !days.contains(&(now.weekday().number_from_monday() as u8)) {
+        return false;
+    }
     if r.trigger.every_minutes > 0 {
         let gap = i64::from(r.trigger.every_minutes.max(5)) * 60_000;
         return now.timestamp_millis() - since >= gap;
@@ -332,6 +336,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     match t.kind.as_str() {
         "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
+        "schedule" if t.days.iter().any(|d| !(1..=7).contains(d)) => Err("Choose days from Monday to Sunday.".into()),
         "slack" | "linear" | "jira" | "sentry" | "github" | "schedule" => Ok(()),
         _ => Err("Choose a trigger.".into()),
     }
@@ -369,6 +374,26 @@ mod tests {
         r.last_fired_at = Some(at(9, 1).timestamp_millis() as u64);
         assert!(!due(&r, at(12, 0)));
         assert!(due(&r, at(9, 30) + chrono::Duration::days(1)));
+    }
+
+    #[test]
+    fn runs_only_on_the_chosen_days() {
+        // The 12th is a Friday.
+        let at = |d, h| Local.with_ymd_and_hms(2026, 6, d, h, 0, 0).unwrap();
+        let mut r = Routine {
+            created_at: at(12, 10).timestamp_millis() as u64,
+            trigger: Trigger { kind: "schedule".into(), daily_at: "09:00".into(), days: vec![1, 2, 3, 4, 5], ..Default::default() },
+            ..Default::default()
+        };
+        assert!(!schedule_due(&r, at(13, 10)) && !schedule_due(&r, at(14, 10)));
+        assert!(schedule_due(&r, at(15, 10)));
+        r.trigger.every_minutes = 30;
+        assert!(!schedule_due(&r, at(13, 10)) && schedule_due(&r, at(15, 0)));
+        assert!(validate(&r).is_err(), "it has no instructions yet");
+        (r.title, r.instruction, r.mode) = ("T".into(), "I".into(), "ask".into());
+        assert!(validate(&r).is_ok());
+        r.trigger.days = vec![8];
+        assert!(validate(&r).is_err());
     }
 
     #[test]

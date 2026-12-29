@@ -333,12 +333,43 @@ fn show_settings(c: &Config, workspace: &str) -> String {
 
 // ---- routines ---------------------------------------------------------------
 
+const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// Such as "Weekdays" or "Mon, Wed".
+fn on_days(days: &[u8]) -> String {
+    match days {
+        [] | [1, 2, 3, 4, 5, 6, 7] => "Every day".into(),
+        [1, 2, 3, 4, 5] => "Weekdays".into(),
+        _ => days.iter().filter_map(|d| DAYS.get(usize::from(*d).wrapping_sub(1)).copied()).collect::<Vec<_>>().join(", "),
+    }
+}
+
+fn read_days(v: &str) -> Result<Vec<u8>, String> {
+    let v = v.trim().to_lowercase();
+    match v.as_str() {
+        "" | "every day" | "daily" | "all" => return Ok(vec![]),
+        "weekdays" => return Ok(vec![1, 2, 3, 4, 5]),
+        "weekends" => return Ok(vec![6, 7]),
+        _ => {}
+    }
+    let mut days = v
+        .split([',', ' '])
+        .filter(|w| !w.is_empty() && *w != "and")
+        .map(|w| DAYS.iter().position(|d| w.len() >= 3 && w.starts_with(&d.to_lowercase())).map(|i| i as u8 + 1))
+        .collect::<Option<Vec<u8>>>()
+        .ok_or("Write days like Mon, Wed or weekdays.")?;
+    days.sort_unstable();
+    days.dedup();
+    Ok(days)
+}
+
 fn starts(r: &Routine) -> String {
     let t = &r.trigger;
     let labelled = |s: &str| if t.label.is_empty() { format!("New {s} issue") } else { format!("{s} issue labelled {}", t.label) };
     match t.kind.as_str() {
-        "schedule" if t.every_minutes > 0 => format!("Every {} minutes", t.every_minutes),
-        "schedule" => format!("Every day at {}", t.daily_at),
+        "schedule" if t.every_minutes > 0 && t.days.is_empty() => format!("Every {} minutes", t.every_minutes),
+        "schedule" if t.every_minutes > 0 => format!("{}, every {} minutes", on_days(&t.days), t.every_minutes),
+        "schedule" => format!("{} at {}", on_days(&t.days), t.daily_at),
         "slack" if t.keyword.is_empty() => format!("Message in {}", t.channel),
         "slack" => format!("Message in {} with \"{}\"", t.channel, t.keyword),
         "linear" => labelled("Linear"),
@@ -397,6 +428,7 @@ fn routine(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
     if let Some(v) = args["every_minutes"].as_u64() {
         t.every_minutes = u32::try_from(v).ok().filter(|v| *v >= 5).ok_or("every_minutes is at least 5.")?;
     }
+    if let Some(v) = s("days") { t.days = read_days(&v)? }
     if t.kind.is_empty() && (t.every_minutes > 0 || !t.daily_at.is_empty()) { t.kind = "schedule".into() }
     if let Some(v) = s("channel") { t.channel = v }
     if let Some(v) = s("keyword") { t.keyword = v }

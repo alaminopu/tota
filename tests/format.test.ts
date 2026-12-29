@@ -26,3 +26,12 @@ test('what needs the user is the same here and in the menu bar', () => {
     expect([c.run, needsYou(r) ? statusText(r) : null]).toEqual([c.run, c.needs]);
   }
 });
+
+test('addresses read as what they lead to', async () => {
+  const { linkName } = await import('../src/lib/format');
+  expect(linkName('https://github.com/you/storefront/pull/212')).toBe('PR #212 in storefront');
+  expect(linkName('https://gitlab.com/a/b/app/-/merge_requests/7')).toBe('MR !7 in app');
+  expect(linkName('https://linear.app/acme/issue/ENG-1')).toBe('linear.app');
+  expect(linkName('Opened https://x.y/pull/1')).toBeNull();
+  expect(linkName('#support')).toBeNull();
+});

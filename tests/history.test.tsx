@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import RoutineHistory from '../src/components/RoutineHistory';
-import { nextRun, pastOf, whenNext } from '../src/lib/history';
+import { nextRun, onDays, pastOf, whenNext } from '../src/lib/history';
 import type { Routine, Run } from '../src/lib/types';
 import type { Tota } from '../src/lib/useTota';
 
@@ -50,4 +50,16 @@ test('a schedule says when it runs next, the way Rust decides it', () => {
   expect(whenNext(at(10, 31), at(10))).not.toContain('tomorrow');
   expect(nextRun(routine({ enabled: false }), at(8))).toBeNull();
   expect(nextRun(routine({ trigger: { ...routine().trigger, kind: 'slack' } }), at(8))).toBeNull();
+});
+
+test('a schedule can leave out days', () => {
+  // The 1st of January 2027 is a Friday.
+  const at = (d: number, h: number) => new Date(2027, 0, d, h).getTime();
+  const on = (days: number[], more = {}) => routine({ createdAt: at(1, 10), trigger: { ...routine().trigger, days, ...more } });
+  expect(nextRun(on([1, 2, 3, 4, 5]), at(1, 11))).toBe(at(4, 9));
+  expect(nextRun(on([5]), at(1, 11))).toBe(at(8, 9));
+  expect(nextRun(on([7]), at(3, 8))).toBe(at(3, 9));
+  expect(nextRun(on([]), at(1, 11))).toBe(at(2, 9));
+  expect(nextRun(on([1], { everyMinutes: 60 }), at(1, 12))).toBe(at(4, 0));
+  expect([onDays(), onDays([5, 4, 3, 2, 1]), onDays([3, 1]), onDays([1, 2, 3, 4, 5, 6, 7])]).toEqual(['Every day', 'Weekdays', 'Mon, Wed', 'Every day']);
 });

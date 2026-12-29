@@ -379,6 +379,8 @@ pub struct Trigger {
     pub label: String,
     pub every_minutes: u32,
     pub daily_at: String,
+    /// For a schedule: the days it runs, 1 for Monday to 7 for Sunday. None: every day.
+    pub days: Vec<u8>,
 }
 
 /// One time a routine started a task, or tried to.

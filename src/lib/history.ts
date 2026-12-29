@@ -36,19 +36,37 @@ export function pastOf(routine: Routine, runs: Run[]): Past[] {
   return [...past, ...[...mine.values()].map(ofRun)].sort((a, b) => b.at - a.at);
 }
 
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/** Such as "Weekdays" or "Mon, Wed". The same words as in Rust. */
+export function onDays(days: number[] = []) {
+  if (!days.length || days.length === 7) return 'Every day';
+  const sorted = [...days].sort();
+  return sorted.join() === '1,2,3,4,5' ? 'Weekdays' : sorted.map((d) => DAYS[d - 1]).join(', ');
+}
+
 /** When a schedule starts next. Nothing for the others, which wait for something to happen. */
 export function nextRun(r: Routine, now = Date.now()): number | null {
   if (!r.enabled || r.trigger.kind !== 'schedule') return null;
   const since = r.lastFiredAt || r.createdAt;
-  if (r.trigger.everyMinutes > 0) return Math.max(now, since + Math.max(5, r.trigger.everyMinutes) * 60_000);
+  const days = r.trigger.days ?? [];
+  const runsOn = (d: Date) => !days.length || days.includes(d.getDay() || 7);
+  if (r.trigger.everyMinutes > 0) {
+    const at = new Date(Math.max(now, since + Math.max(5, r.trigger.everyMinutes) * 60_000));
+    // Due on a day off, so it starts with the next day it runs.
+    for (let i = 0; i < 7 && !runsOn(at); i++) at.setHours(24, 0, 0, 0);
+    return at.getTime();
+  }
   const [h, m] = r.trigger.dailyAt.split(':').map(Number);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
   const at = new Date(now);
   at.setHours(h, m, 0, 0);
   // Today's is still to come, or was missed and starts at the next look.
-  if (since < at.getTime()) return Math.max(now, at.getTime());
-  at.setDate(at.getDate() + 1);
-  at.setHours(h, m, 0, 0);
+  if (runsOn(at) && since < at.getTime()) return Math.max(now, at.getTime());
+  for (let i = 0; i < 7; i++) {
+    at.setDate(at.getDate() + 1);
+    at.setHours(h, m, 0, 0);
+    if (runsOn(at)) break;
+  }
   return at.getTime();
 }
 

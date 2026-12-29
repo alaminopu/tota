@@ -95,3 +95,11 @@ export function shortNames(paths: string[]): Map<string, string> {
     }),
   );
 }
+
+/** An address in a few words, such as "PR #212 in storefront". Nothing when it is not one. */
+export function linkName(url: string): string | null {
+  const m = /^https:\/\/[^/\s]+\/(\S+?)(?:\/-)?\/(pull|merge_requests|issues)\/(\d+)\S*$/.exec(url);
+  if (m) return `${{ pull: 'PR #', merge_requests: 'MR !', issues: 'Issue #' }[m[2]]}${m[3]} in ${m[1].split('/').pop()}`;
+  const host = /^https:\/\/([^/\s]+)\S*$/.exec(url)?.[1];
+  return host ?? null;
+}

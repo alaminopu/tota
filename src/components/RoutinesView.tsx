@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Bell, CalendarClock, Clock, Folder, Pause, Pencil, Play, Plus, RefreshCw, Repeat, Trash2 } from 'lucide-react';
+import { AlertTriangle, Bell, CalendarCheck, CalendarClock, Clock, Folder, Pause, Pencil, Play, Plus, RefreshCw, Repeat, Trash2 } from 'lucide-react';
 import type { Mode, Routine, Trigger } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { needs, type Known, type Service } from '../lib/connect';
 import { baseName, modeName, agoShort, fullTime } from '../lib/format';
-import { nextRun, whenNext } from '../lib/history';
+import { nextRun, onDays, whenNext } from '../lib/history';
+import { PLAN_TITLE, planFor } from '../lib/plan';
 import Logo from './Logo';
 import Picker from './Picker';
 import RoutineHistory from './RoutineHistory';
@@ -20,8 +21,12 @@ const blank = (workspace: string): Routine => ({
   mode: 'ask',
   instruction: '',
   createdAt: 0,
-  trigger: { kind: 'schedule', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '09:00' },
+  trigger: { kind: 'schedule', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '09:00', days: [] },
 });
+
+const WEEKDAYS = [1, 2, 3, 4, 5];
+/** Only such a routine can start other work, so only there it is a question. */
+const plans = (r: Routine) => !!r.startsWork || r.title === PLAN_TITLE || /\byour_day\b|\bplan (my|the|your) day\b/i.test(`${r.title} ${r.instruction}`);
 
 const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string; trigger: Partial<Trigger> }[] = [
   {
@@ -49,10 +54,35 @@ const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string;
     name: 'Morning code check',
     title: 'Morning code check',
     mode: 'ask',
-    trigger: { kind: 'schedule', dailyAt: '09:00' },
+    trigger: { kind: 'schedule', dailyAt: '09:00', days: WEEKDAYS },
     instruction: 'Look at commits from the last day and point out anything risky, unfinished or untested.',
   },
+  {
+    name: 'Plan my day',
+    title: PLAN_TITLE,
+    mode: 'ask',
+    trigger: { kind: 'schedule', dailyAt: '08:30', days: WEEKDAYS },
+    instruction: planFor(false).prompt,
+  },
+  {
+    name: 'Weekly summary',
+    title: 'Weekly summary',
+    mode: 'ask',
+    trigger: { kind: 'schedule', dailyAt: '16:00', days: [5] },
+    instruction: 'Sum up what changed in this project in the last seven days, for someone who was away: what was finished, what is still open, and what needs attention.',
+  },
 ];
+
+/** The routine as the template has it, in the project already chosen. */
+const fill = (r: Routine, { title, mode, instruction, trigger }: (typeof TEMPLATES)[number]): Routine => ({ ...blank(r.workspace), title, mode, instruction, trigger: { ...blank('').trigger, ...trigger } });
+
+const Templates = ({ onPick }: { onPick: (t: (typeof TEMPLATES)[number]) => void }) =>
+  TEMPLATES.map((t) => (
+    <button key={t.name} type="button" className="btn" onClick={() => onPick(t)}>
+      {t.title === PLAN_TITLE ? <CalendarCheck size={15} className="ink-blue" /> : <Source kind={t.trigger.kind ?? 'schedule'} size={18} />}
+      {t.name}
+    </button>
+  ));
 
 function Source({ kind, size = 30 }: { kind: Trigger['kind']; size?: number }) {
   if (kind !== 'schedule') return <Logo id={kind} name={kind} size={size} />;
@@ -82,7 +112,7 @@ function describe(t: Trigger): string {
     case 'github':
       return 'When a pull request opens';
     default:
-      return t.everyMinutes > 0 ? `Every ${t.everyMinutes} minutes` : `Every day at ${t.dailyAt}`;
+      return t.everyMinutes > 0 ? `${t.days?.length ? `${onDays(t.days)}, every` : 'Every'} ${t.everyMinutes} minutes` : `${onDays(t.days)} at ${t.dailyAt}`;
   }
 }
 
@@ -138,19 +168,7 @@ export default function RoutinesView({ tota, project, onOpen, onShowToday, onCon
         <Empty icon={<Repeat size={20} className="nav-routines" />} title="No routines yet">
           <p>Start from one of these, or write your own.</p>
           <div className="btns center">
-            {TEMPLATES.map((t) => (
-              <button
-                key={t.name}
-                className="btn"
-                onClick={() => {
-                  const b = blank(ws);
-                  setEditing({ ...b, ...t, trigger: { ...b.trigger, ...t.trigger } });
-                }}
-              >
-                <Source kind={t.trigger.kind ?? 'schedule'} size={18} />
-                {t.name}
-              </button>
-            ))}
+            <Templates onPick={(t) => setEditing(fill(blank(ws), t))} />
           </div>
         </Empty>
       )}
@@ -226,6 +244,14 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
         onSave(now());
       }}
     >
+      {!initial.id && (
+        <div className="form-field">
+          Template
+          <div className="btns wrap">
+            <Templates onPick={(t) => { setR((r) => fill(r, t)); setRepeat(false); }} />
+          </div>
+        </div>
+      )}
       <label>
         Name
         <input className="field" value={r.title} onChange={(e) => setR({ ...r, title: e.target.value })} required autoFocus />
@@ -295,6 +321,33 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
             <input className="field" placeholder="auto-fix" value={t.label} onChange={(e) => trig({ label: e.target.value })} />
           </label>
         )}
+        {t.kind === 'schedule' && (
+          <div className="form-field">
+            Days
+            <div className="days" role="group" aria-label="Days">
+              {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((name, i) => {
+                const on = !t.days?.length || t.days.includes(i + 1);
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={name}
+                    title={name}
+                    onClick={() => {
+                      const all = t.days?.length ? t.days : [1, 2, 3, 4, 5, 6, 7];
+                      const days = on ? all.filter((d) => d !== i + 1) : [...all, i + 1].sort();
+                      // None at all would mean every day, so the last one stays.
+                      if (days.length) trig({ days: days.length === 7 ? [] : days });
+                    }}
+                  >
+                    {name[0]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <label>
           Task type
           <select className="field" value={r.mode} onChange={(e) => setR({ ...r, mode: e.target.value as Mode })}>
@@ -314,10 +367,10 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
           Autopilot: open the pull request and fix failing checks without asking
         </label>
       )}
-      {r.mode === 'ask' && t.kind === 'schedule' && (
-        <label className="check" title="For a routine that plans your day">
+      {r.mode === 'ask' && t.kind === 'schedule' && plans(r) && (
+        <label className="check">
           <input type="checkbox" checked={!!r.startsWork} onChange={(e) => setR({ ...r, startsWork: e.target.checked })} />
-          If it plans your day, also start up to 5 things without asking
+          Also start up to 5 things without asking
         </label>
       )}
       <Need kind={t.kind} known={known} onConnect={(s) => onConnect(s, now())} />

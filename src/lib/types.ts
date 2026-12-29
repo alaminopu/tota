@@ -381,6 +381,8 @@ export interface Trigger {
   label: string;
   everyMinutes: number;
   dailyAt: string;
+  /** For a schedule: 1 for Monday to 7 for Sunday. None is every day. */
+  days?: number[];
 }
 
 /** One time a routine started a task, or tried to. */
