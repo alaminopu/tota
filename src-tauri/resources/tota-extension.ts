@@ -86,6 +86,15 @@ const RISKY: [RegExp, string][] = [
 /** gh as a shell command, also after another one. */
 const SHELL_GH = /(^|[;&|(`\n]\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
 
+/** Whether a shell command runs gh, not counting text it only writes down. */
+function runsGh(command: string): boolean {
+	const code = command
+		.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3")
+		.replace(/'[^']*'/g, "''")
+		.replace(/"[^"$`]*"/g, '""');
+	return SHELL_GH.test(code);
+}
+
 const GH_READS: Record<string, string[]> = {
 	pr: ["list", "view", "diff", "checks", "status"],
 	issue: ["list", "view", "status"],
@@ -110,10 +119,19 @@ const GH_WRITES: Record<string, string[]> = {
  */
 function ghPlan(args: string[], own: string): { deny?: string; write?: boolean; other?: boolean } {
 	const [group, verb] = args;
+	const write = !!GH_WRITES[group]?.includes(verb);
+	// What someone writes can begin with a dash, such as a list. No command here has a switch by these names.
+	const texts = write ? ["--body", "-b", "--title", "-t", "--comment", "--description"] : [];
+	const all = args;
+	args = [];
+	for (let i = 0; i < all.length; i++) {
+		args.push(all[i]);
+		if (texts.includes(all[i])) i++;
+	}
 	const rest = args.slice(2);
 	const flags = args.filter((a) => a.startsWith("-"));
 	const has = (long: string, short?: string) => flags.some((f) => f === long || f.startsWith(`${long}=`) || (!!short && (f === short || f.startsWith(`${short}=`))));
-	const mine = (repo: string) => !!own && repo.replace(/^https:\/\/github\.com\//i, "").replace(/^\/+|\/+$/g, "").toLowerCase() === own.toLowerCase();
+	const mine = (repo: string) => !!own && repo.replace(/^(https:\/\/)?github\.com\//i, "").replace(/^\/+|\/+$/g, "").toLowerCase() === own.toLowerCase();
 	if (!group || group.startsWith("-") || flags.some((f) => /^-[^-]./.test(f) && f[2] !== "=")) return { deny: "Start with the command, such as pr list, and give each short option as an argument of its own." };
 	// jq can print the environment, where a token may be.
 	if (has("--jq", "-q") && args.some((a) => /\benv\b|\$\s*ENV|\$__/i.test(a))) return { deny: "The environment can't be read with jq." };
@@ -125,7 +143,6 @@ function ghPlan(args: string[], own: string): { deny?: string; write?: boolean; 
 		const repo = /^\/?repos\/([^/?]+\/[^/?]+)(?=[/?]|$)/i.exec(at[0])?.[1];
 		return { other: !repo || !(repo === "{owner}/{repo}" || mine(repo)) };
 	}
-	const write = !!GH_WRITES[group]?.includes(verb);
 	if (!write && !GH_READS[group]?.includes(verb)) {
 		if (group === "pr" && verb === "create") return { deny: "Call open_pull_request instead." };
 		return { deny: `gh ${group} ${verb ?? ""}`.trim() + " is not possible here. The user does that themself. " + `You can use ${[...Object.entries(GH_READS), ...Object.entries(GH_WRITES)].map(([g, v]) => `${g} ${v.join("|")}`).join(", ")}, and api to read.` };
@@ -135,7 +152,7 @@ function ghPlan(args: string[], own: string): { deny?: string; write?: boolean; 
 	if (write && (has("--body-file", "-F") || has("--editor", "-e") || has("--field") || has("--recover") || has("--template", "-T"))) return { deny: "Give the text itself with --body." };
 	const named = rest.flatMap((a, i) => (a === "-R" || a === "--repo" ? [rest[i + 1] ?? ""] : /^(-R|--repo)=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : []));
 	const links = rest.filter((a) => /^https?:\/\//i.test(a) || /^[\w.-]+\/[\w.-]+#\d+$/.test(a)).map((a) => /^https?:\/\/github\.com\/([^/]+\/[^/]+)/i.exec(a)?.[1] ?? a.split("#")[0]);
-	const place = group === "repo" ? rest.filter((a) => /^[\w.-]+\/[\w.-]+$/.test(a)) : [];
+	const place = group === "repo" ? rest.filter((a) => a.includes("/")) : [];
 	return { write, other: [...named, ...links, ...place].some((r) => !mine(r)) || group === "search" || rest.some((a) => /\b(repo|org|user|owner):/i.test(a)) };
 }
 
@@ -254,11 +271,13 @@ export default function (pi: any) {
 		}
 
 		if (toolName === "github") {
+			if (policy.gitlab) return { block: true, reason: "This project is on GitLab. Use pr_read for merge requests." };
 			const args = Array.isArray(input.args) ? input.args.map(String) : [];
 			if (args[0] === "gh") args.shift();
 			const plan = ghPlan(args, await ownRepo());
 			if (plan.deny) return { block: true, reason: plan.deny };
 			if (!plan.write && !plan.other) return undefined;
+			if (plan.write && !planApproved) return { block: true, reason: "The user wants to approve a plan first. Call submit_plan." };
 			if (policy.tryout) return { block: true, reason: "Not allowed while nobody is watching. Find another way, or leave it out and say so." };
 			const command = ["gh", ...args.map((a) => (/^[\w@%+=:,./#-]+$/.test(a) ? a : shellQuote(a)))].join(" ");
 			// What it writes is only ever allowed as it is.
@@ -323,7 +342,7 @@ export default function (pi: any) {
 			shellUsed = true;
 			const command = String(input.command ?? "");
 			// It would only say that nobody is signed in.
-			if (policy.sandbox && !policy.gitlab && !policy.tryout && SHELL_GH.test(command)) return { block: true, reason: "gh has no sign-in inside the sandbox. Use the github tool, which has it: the same arguments, without gh. To open a pull request, call open_pull_request." };
+			if (policy.sandbox && !policy.gitlab && !policy.tryout && runsGh(command)) return { block: true, reason: "gh has no sign-in inside the sandbox. Use the github tool, which has it: the same arguments, without gh. To open a pull request, call open_pull_request." };
 			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
