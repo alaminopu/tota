@@ -91,8 +91,8 @@ function runsGh(command: string): boolean {
 	const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
 	/** What runs by itself: scripts for another shell, and what is in $( ) or backticks within double quotes. */
 	const inner: string[] = [];
-	/** A comment goes on to the end of its line, whatever quotes it has. */
-	const comment = (i: number) => text[i] === "#" && (i === 0 || /[\s;&|(]/.test(text[i - 1]));
+	/** A comment goes on to the end of its line, whatever quotes it has. After an escaped space it is part of a word. */
+	const comment = (i: number) => text[i] === "#" && (i === 0 || /(^|(?<!\\)(?:\\\\)*[\s;&|()])$/.test(text.slice(0, i).replace(/\\\n/g, "")));
 	const lineEnd = (i: number) => (text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i));
 	/** Where the quote, or the $( ), that starts before `i` ends. */
 	const end = (i: number, close: string, note?: string[]): number => {
@@ -133,7 +133,7 @@ const GH_READS: Record<string, string[]> = {
 	workflow: ["list", "view"],
 	release: ["list", "view"],
 	label: ["list"],
-	repo: ["view"],
+	repo: ["view", "list"],
 	search: ["issues", "prs", "code", "commits", "repos"],
 };
 /** What changes something: the options that take a value, then the switches. Any other option is refused, so none can read a file, open an editor or hide another. */
@@ -209,7 +209,7 @@ function ghPlan(args: string[], own: string): { deny?: string; write?: boolean; 
 	const named = rest.flatMap((a, i) => (a === "-R" || a === "--repo" ? [rest[i + 1] ?? ""] : /^(-R|--repo)=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : []));
 	const takes = ["--branch", "-b", "--json", "--jq", "-q", "--template", "-t"];
 	const place = group === "repo" ? rest.filter((a, i) => !a.startsWith("-") && a.includes("/") && !takes.includes(rest[i - 1])) : [];
-	return { other: [...named, ...place].some((r) => !mine(r)) || rest.some(elsewhere) || group === "search" || rest.some((a) => /\b(repo|org|user|owner):/i.test(a)) };
+	return { other: [...named, ...place].some((r) => !mine(r)) || rest.some(elsewhere) || group === "search" || (group === "repo" && verb === "list") || rest.some((a) => /\b(repo|org|user|owner):/i.test(a)) };
 }
 
 /** Trying out an app that runs on this computer. Anything that could lead elsewhere counts as elsewhere. */
