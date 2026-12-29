@@ -41,7 +41,7 @@ const gh = (line: string) => {
 test('gh reads this repository at once, asks before anything else, and never gives away the sign-in', () => {
   for (const c of [
     'pr list --json number,title', 'pr view 12 --comments', 'pr diff 12', 'pr checks 12', 'issue list --label bug -L 50', 'issue view https://github.com/acme/app/issues/3',
-    'run view 99 --log-failed', 'run list -w ci.yml', 'repo view', 'repo view acme/app', 'repo view github.com/acme/app', 'pr list -R Acme/App', 'pr list --repo=acme/app',
+    'run view 99 --log-failed', 'run list -w ci.yml', 'repo view', 'repo view acme/app', 'repo view --branch=feature/x', 'repo view -b feature/x', 'repo view github.com/acme/app', 'pr list -R Acme/App', 'pr list --repo=acme/app',
     'api repos/{owner}/{repo}/pulls/12/comments --paginate', 'api /repos/acme/app/issues?state=all -q .[].title', 'pr list -q .[].title --json title',
   ]) expect([c, gh(c)]).toEqual([c, 'yes']);
   for (const c of [
@@ -65,11 +65,18 @@ test('what someone writes can begin with a dash, but options stay options', () =
   expect(plan('issue', 'create', '--title', '-1 is wrong', '-b', '--web')).toEqual({ write: true, other: false });
   expect(plan('pr', 'comment', '12', '--body', 'x', '-F', '/etc/passwd').deny).toBeTruthy();
   expect(plan('pr', 'comment', '--body', '--body', '-F', '/etc/passwd').deny).toBeTruthy();
+  // An option can't hide behind another that takes the next word.
+  expect(plan('pr', 'edit', '12', '--milestone', '--body', '-F', '/etc/passwd').deny).toBeTruthy();
+  expect(plan('issue', 'create', '--title', 'a', '--body', 'b', '--template', 'x').deny).toBeTruthy();
+  expect(plan('pr', 'comment', '12', '--body').deny).toBeTruthy();
+  expect(plan('pr', 'comment', '12', '--', '-F', 'x').deny).toBeTruthy();
+  expect(plan('pr', 'view', '--', '-w').deny).toBeTruthy();
+  expect(plan('issue', 'comment', '3', '-R', 'acme/secret', '-b', 'x')).toEqual({ write: true, other: true });
   // When reading, these are something else.
   expect(plan('pr', 'view', '-t', '--web').deny).toBeTruthy();
 });
 
 test('gh in the shell is told apart from words that look like it', () => {
-  for (const c of ['gh pr list', 'cd app && gh run view 1', 'GH_PAGER=cat gh issue list', 'x=$(gh pr view 1)', '/opt/homebrew/bin/gh pr list', 'ls\ngh pr list', 'echo "$(gh pr view 1)"', "cat <<EOF > a\nx\nEOF\ngh pr list"]) expect([c, runsGh(c)]).toEqual([c, true]);
-  for (const c of ['grep -rn "gh pr" docs', 'echo high', 'which gh', 'cat gh.log', 'git log --grep gh', "cat <<'EOF' > README.md\nRun:\ngh pr list\nEOF", 'cat > a <<END\ngh pr list\nEND', "printf '%s' 'a; gh pr list'", 'git commit -m "docs\ngh pr list"']) expect([c, runsGh(c)]).toEqual([c, false]);
+  for (const c of ['gh pr list', 'cd app && gh run view 1', 'GH_PAGER=cat gh issue list', 'x=$(gh pr view 1)', '/opt/homebrew/bin/gh pr list', 'ls\ngh pr list', 'echo "$(gh pr view 1)"', 'sh -c "cd app; gh pr list"', "bash -lc 'gh pr list'", 'zsh -l -c "cd a && gh run list"', "cat <<EOF > a\nx\nEOF\ngh pr list"]) expect([c, runsGh(c)]).toEqual([c, true]);
+  for (const c of ['grep -rn "gh pr" docs', 'echo high', 'which gh', 'cat gh.log', 'bash -c "echo gh"', 'git log --grep gh', "cat <<'EOF' > README.md\nRun:\ngh pr list\nEOF", 'cat > a <<END\ngh pr list\nEND', "printf '%s' 'a; gh pr list'", 'git commit -m "docs\ngh pr list"']) expect([c, runsGh(c)]).toEqual([c, false]);
 });

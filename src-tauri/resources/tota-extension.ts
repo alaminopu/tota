@@ -88,6 +88,9 @@ const SHELL_GH = /(^|[;&|(`\n]\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+
 
 /** Whether a shell command runs gh, not counting text it only writes down. */
 function runsGh(command: string): boolean {
+	// A script given to another shell runs too.
+	const inner = [...command.matchAll(/\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+(?:'([^']*)'|"((?:[^"\\]|\\[\s\S])*)")/g)].map((m) => m[1] ?? m[2]);
+	if (inner.some(runsGh)) return true;
 	const code = command
 		.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3")
 		.replace(/'[^']*'/g, "''")
@@ -105,12 +108,25 @@ const GH_READS: Record<string, string[]> = {
 	repo: ["view"],
 	search: ["issues", "prs", "code", "commits", "repos"],
 };
-const GH_WRITES: Record<string, string[]> = {
-	pr: ["comment", "edit", "ready", "close", "reopen"],
-	issue: ["create", "comment", "edit", "close", "reopen"],
-	run: ["rerun", "cancel"],
-	workflow: ["run"],
-	label: ["create", "edit"],
+/** What changes something: the options that take a value, then the switches. Any other option is refused, so none can read a file, open an editor or hide another. */
+const GH_WRITES: Record<string, Record<string, [string, string?]>> = {
+	pr: {
+		comment: ["--body -b", "--edit-last"],
+		edit: ["--body -b --title -t --base -B --add-label --remove-label --add-reviewer --remove-reviewer --add-assignee --remove-assignee --milestone -m", "--remove-milestone"],
+		ready: ["", "--undo"],
+		close: ["--comment -c", "--delete-branch -d"],
+		reopen: ["--comment -c"],
+	},
+	issue: {
+		create: ["--title -t --body -b --label -l --assignee -a --milestone -m"],
+		comment: ["--body -b", "--edit-last"],
+		edit: ["--body -b --title -t --add-label --remove-label --add-assignee --remove-assignee --milestone -m", "--remove-milestone"],
+		close: ["--comment -c --reason -r"],
+		reopen: ["--comment -c"],
+	},
+	run: { rerun: ["--job -j", "--failed --debug -d"], cancel: ["", "--force"] },
+	workflow: { run: ["--ref -r --raw-field -f"] },
+	label: { create: ["--description -d --color -c", "--force -f"], edit: ["--description -d --color -c --name -n"] },
 };
 
 /**
@@ -119,41 +135,53 @@ const GH_WRITES: Record<string, string[]> = {
  */
 function ghPlan(args: string[], own: string): { deny?: string; write?: boolean; other?: boolean } {
 	const [group, verb] = args;
-	const write = !!GH_WRITES[group]?.includes(verb);
-	// What someone writes can begin with a dash, such as a list. No command here has a switch by these names.
-	const texts = write ? ["--body", "-b", "--title", "-t", "--comment", "--description"] : [];
-	const all = args;
-	args = [];
-	for (let i = 0; i < all.length; i++) {
-		args.push(all[i]);
-		if (texts.includes(all[i])) i++;
+	const known = GH_WRITES[group]?.[verb];
+	const mine = (repo: string) => !!own && repo.replace(/^(https:\/\/)?github\.com\//i, "").replace(/^\/+|\/+$/g, "").toLowerCase() === own.toLowerCase();
+	const elsewhere = (a: string) => (/^https?:\/\//i.test(a) ? !mine(/^https?:\/\/github\.com\/([^/]+\/[^/]+)/i.exec(a)?.[1] ?? a) : /^[\w.-]+\/[\w.-]+#\d+$/.test(a) && !mine(a.split("#")[0]));
+	if (known) {
+		const [values, switches] = known.map((k) => (k ?? "").split(" ").filter(Boolean));
+		values.push("--repo", "-R");
+		let other = false;
+		for (let i = 2; i < args.length; i++) {
+			const a = args[i];
+			if (!a.startsWith("-")) {
+				other ||= elsewhere(a);
+				continue;
+			}
+			const at = a.indexOf("=");
+			const name = at > 0 ? a.slice(0, at) : a;
+			if (switches?.includes(name)) continue;
+			if (!values.includes(name)) return { deny: `${name} is not possible with gh ${group} ${verb}. Give each option as an argument of its own, texts themselves instead of files, and only use: ${[...values, ...(switches ?? [])].join(", ")}.` };
+			const value = at > 0 ? a.slice(at + 1) : args[++i];
+			if (value === undefined) return { deny: `${name} needs a value.` };
+			if (name === "--repo" || name === "-R") other ||= !mine(value);
+		}
+		return { write: true, other };
 	}
 	const rest = args.slice(2);
 	const flags = args.filter((a) => a.startsWith("-"));
 	const has = (long: string, short?: string) => flags.some((f) => f === long || f.startsWith(`${long}=`) || (!!short && (f === short || f.startsWith(`${short}=`))));
-	const mine = (repo: string) => !!own && repo.replace(/^(https:\/\/)?github\.com\//i, "").replace(/^\/+|\/+$/g, "").toLowerCase() === own.toLowerCase();
-	if (!group || group.startsWith("-") || flags.some((f) => /^-[^-]./.test(f) && f[2] !== "=")) return { deny: "Start with the command, such as pr list, and give each short option as an argument of its own." };
+	if (!group || group.startsWith("-") || flags.some((f) => f === "--" || (/^-[^-]./.test(f) && f[2] !== "="))) return { deny: "Start with the command, such as pr list, and give each short option as an argument of its own." };
 	// jq can print the environment, where a token may be.
 	if (has("--jq", "-q") && args.some((a) => /\benv\b|\$\s*ENV|\$__/i.test(a))) return { deny: "The environment can't be read with jq." };
 	if (group === "api") {
-		const known = ["--paginate", "--slurp", "--jq", "-q", "--include", "-i"];
-		if (flags.some((f) => !known.includes(f.split("=")[0]))) return { deny: "Only GET requests are possible, with --paginate, --slurp, --jq and --include. To change something, use a command such as issue comment." };
+		const reads = ["--paginate", "--slurp", "--jq", "-q", "--include", "-i"];
+		if (flags.some((f) => !reads.includes(f.split("=")[0]))) return { deny: "Only GET requests are possible, with --paginate, --slurp, --jq and --include. To change something, use a command such as issue comment." };
 		const at = args.slice(1).filter((a, i, all) => !a.startsWith("-") && !["--jq", "-q"].includes(all[i - 1]));
 		if (at.length !== 1 || /^[a-z]+:/i.test(at[0]) || /(^|\/)\.\.?(\/|$)|%2e|\\/i.test(at[0]) || /^\/?graphql\b/i.test(at[0])) return { deny: "Give one path, such as repos/{owner}/{repo}/issues/12/comments." };
 		const repo = /^\/?repos\/([^/?]+\/[^/?]+)(?=[/?]|$)/i.exec(at[0])?.[1];
 		return { other: !repo || !(repo === "{owner}/{repo}" || mine(repo)) };
 	}
-	if (!write && !GH_READS[group]?.includes(verb)) {
+	if (!GH_READS[group]?.includes(verb)) {
 		if (group === "pr" && verb === "create") return { deny: "Call open_pull_request instead." };
-		return { deny: `gh ${group} ${verb ?? ""}`.trim() + " is not possible here. The user does that themself. " + `You can use ${[...Object.entries(GH_READS), ...Object.entries(GH_WRITES)].map(([g, v]) => `${g} ${v.join("|")}`).join(", ")}, and api to read.` };
+		return { deny: `gh ${group} ${verb ?? ""}`.trim() + " is not possible here. The user does that themself. " + `You can use ${[...Object.entries(GH_READS), ...Object.entries(GH_WRITES).map(([g, v]) => [g, Object.keys(v)] as [string, string[]])].map(([g, v]) => `${g} ${v.join("|")}`).join(", ")}, and api to read.` };
 	}
 	// These open a browser or an editor, wait for someone, or read a file from outside the project.
 	if (has("--web") || (has("-w") && !(group === "run" && verb === "list")) || has("--watch")) return { deny: "Nobody can see a browser here, and waiting is not possible. Leave out --web and --watch." };
-	if (write && (has("--body-file", "-F") || has("--editor", "-e") || has("--field") || has("--recover") || has("--template", "-T"))) return { deny: "Give the text itself with --body." };
 	const named = rest.flatMap((a, i) => (a === "-R" || a === "--repo" ? [rest[i + 1] ?? ""] : /^(-R|--repo)=/.test(a) ? [a.slice(a.indexOf("=") + 1)] : []));
-	const links = rest.filter((a) => /^https?:\/\//i.test(a) || /^[\w.-]+\/[\w.-]+#\d+$/.test(a)).map((a) => /^https?:\/\/github\.com\/([^/]+\/[^/]+)/i.exec(a)?.[1] ?? a.split("#")[0]);
-	const place = group === "repo" ? rest.filter((a) => a.includes("/")) : [];
-	return { write, other: [...named, ...links, ...place].some((r) => !mine(r)) || group === "search" || rest.some((a) => /\b(repo|org|user|owner):/i.test(a)) };
+	const takes = ["--branch", "-b", "--json", "--jq", "-q", "--template", "-t"];
+	const place = group === "repo" ? rest.filter((a, i) => !a.startsWith("-") && a.includes("/") && !takes.includes(rest[i - 1])) : [];
+	return { other: [...named, ...place].some((r) => !mine(r)) || rest.some(elsewhere) || group === "search" || rest.some((a) => /\b(repo|org|user|owner):/i.test(a)) };
 }
 
 /** Trying out an app that runs on this computer. Anything that could lead elsewhere counts as elsewhere. */
