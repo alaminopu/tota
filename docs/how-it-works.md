@@ -49,7 +49,7 @@ If the change shows on a page, the task looks at it in a browser and fixes what 
 
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
-**Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post.
+**Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post. Each one shows its last runs as dots: green worked, amber needs you, red failed. Click them for the list, where a click opens the task. What kept it from starting is in there too, and a run stays listed when you delete its task.
 
 ## Your day
 

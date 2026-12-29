@@ -370,6 +370,22 @@ pub struct Trigger {
     pub daily_at: String,
 }
 
+/// One time a routine started a task, or tried to.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Firing {
+    pub at: u64,
+    pub title: String,
+    /// The task, if one was started.
+    pub run_id: Option<String>,
+    /// How that task ended, kept when the user deletes it.
+    pub ended: Option<Status>,
+    /// Why none was started.
+    pub error: Option<String>,
+    /// How often in a row that happened.
+    pub times: u32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Routine {
@@ -388,6 +404,8 @@ pub struct Routine {
     pub last_fired_at: Option<u64>,
     pub last_checked_at: Option<u64>,
     pub last_error: Option<String>,
+    /// What it started and what went wrong, oldest first.
+    pub history: Vec<Firing>,
     /// Events already handled. `None` until the first check, which records
     /// what exists so that history does not start a flood of runs.
     pub seen: Option<Vec<String>>,

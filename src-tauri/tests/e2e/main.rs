@@ -1317,6 +1317,10 @@ async fn routines_respect_limits_and_retry_failed_starts() {
     routines::tick(&t.engine).await;
     assert!(t.engine.list_runs().is_empty(), "the daily limit covers schedules");
     assert!(t.engine.routines()[0].last_error.as_ref().unwrap().contains("limit of 0"));
+    // It says so once, however often it tried.
+    routines::tick(&t.engine).await;
+    let past = t.engine.routines()[0].history.clone();
+    assert!(past.len() == 1 && past[0].times == 2 && past[0].run_id.is_none() && past[0].error.as_ref().unwrap().contains("limit of 0"), "{past:?}");
 
     // Over the spending limit nothing starts, and nothing is used up.
     std::fs::write(t.engine.paths.home.join("spend.json"), json!({ tota_lib::util::today(): 5.0 }).to_string()).unwrap();
@@ -1330,6 +1334,37 @@ async fn routines_respect_limits_and_retry_failed_starts() {
     e.save_config(c).unwrap();
     routines::tick(&e).await;
     assert_eq!(e.list_runs().len(), 1);
+    // The history holds what went wrong and what was started, outlives a change to the routine, and a deleted task.
+    let run = e.list_runs()[0].id.clone();
+    for _ in 0..600 {
+        if !e.get_run(&run).unwrap().active() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let status = e.get_run(&run).unwrap().status;
+    let changed = Routine { title: "Other".into(), trigger: Trigger { kind: "schedule".into(), every_minutes: 60, ..Default::default() }, ..e.routines()[0].clone() };
+    e.update_routines(|all| drop(routines::put(all, Routine { history: vec![], ..changed }))).unwrap();
+    e.delete(&run).await.unwrap();
+    let past = e.routines()[0].history.clone();
+    assert_eq!(past.iter().map(|f| f.error.is_some()).collect::<Vec<_>>(), [true, true, false], "{past:?}");
+    assert_eq!((past[2].run_id.as_ref(), past[2].title.as_str(), past[2].ended), (Some(&run), "S", Some(status)));
+    // One from before there was a history is not lost either.
+    e.update_routines(|all| (all[0].last_fired_at, all[0].created_at, all[0].trigger.every_minutes) = (None, 0, 5)).unwrap();
+    routines::tick(&e).await;
+    let run = e.list_runs()[0].id.clone();
+    e.update_routines(|all| all[0].history.retain(|f| f.run_id.as_ref() != Some(&run))).unwrap();
+    for _ in 0..600 {
+        if !e.get_run(&run).unwrap().active() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    e.delete(&run).await.unwrap();
+    let past = e.routines()[0].history.clone();
+    assert!(past.len() == 4 && past[3].run_id.as_ref() == Some(&run) && past[3].ended.is_some(), "{past:?}");
+    let kept: Vec<Routine> = serde_json::from_str(&std::fs::read_to_string(e.paths.routines()).unwrap()).unwrap();
+    assert_eq!(kept[0].history, past);
 }
 
 #[tokio::test(flavor = "multi_thread")]
