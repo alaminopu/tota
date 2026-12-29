@@ -392,23 +392,25 @@ fn run_for<'a>(runs: &'a [Run], f: &Found) -> Option<&'a Run> {
     runs.iter().find(|r| r.desk_key.as_ref() == Some(&f.item.key) || opened(r, f) || also_fixes(r, f) || r.source.as_ref().is_some_and(|s| same_source(s, &r.workspace, &f.item)))
 }
 
-/// A task about another error found that this one has the same cause.
+/// A task about another error found that this one has the same cause. That counts while its change is made, waits for
+/// the user or is on its way. One that came to nothing leaves the error to be looked at.
 fn also_fixes(r: &Run, f: &Found) -> bool {
+    let counts = r.active() || r.status == Status::Review || (r.status == Status::Done && r.pr.as_ref().map_or(r.outcome.as_deref().is_some_and(|o| o != "discarded"), |p| p.state != "CLOSED"));
     let named = || r.evidence.as_ref().is_some_and(|e| e["alsoFixes"].as_array().is_some_and(|a| a.iter().any(|l| *l == f.item.source.label.as_str())));
-    f.item.kind == "error" && r.source.as_ref().is_some_and(|s| s.kind == "sentry") && named()
+    counts && f.item.kind == "error" && r.source.as_ref().is_some_and(|s| s.kind == "sentry") && named()
 }
 
 /// Errors often share a cause. One after the other, the next task sees what the one before it fixed.
+/// A plan can wait for the user for days, and nothing is fixed before, so that holds nothing up.
 fn queues(f: &Found, runs: &[Run], place: &str) -> bool {
-    f.item.kind == "error" && runs.iter().any(|r| matches!(r.status, Status::Queued | Status::Running) && r.workspace == place && r.source.as_ref().is_some_and(|s| s.kind == "sentry"))
+    f.item.kind == "error" && runs.iter().any(|r| r.active() && !r.gates.iter().any(|g| g.kind == "plan") && r.workspace == place && r.source.as_ref().is_some_and(|s| s.kind == "sentry"))
 }
 
-/// Of what the agent says it fixed too, only errors that are there.
-pub fn keep_known(e: &Engine, evidence: &mut Value) {
+/// Of what the agent says it fixed too, only errors it was told about. The desk may have moved on since.
+pub fn keep_known(r: &Run, evidence: &mut Value) {
     if let Some(named) = evidence["alsoFixes"].as_array() {
-        let s = e.desk.saved.lock().unwrap();
-        let known: Vec<Value> = named.iter().filter(|l| s.found.iter().any(|f| f.item.kind == "error" && *l == f.item.source.label.as_str())).cloned().collect();
-        drop(s);
+        let shown = |l: &str| !l.is_empty() && r.messages.iter().any(|m| m.role == "user" && m.text.contains(&format!("- error {l}: ")));
+        let known: Vec<Value> = named.iter().filter(|l| l.as_str().is_some_and(shown)).cloned().collect();
         evidence["alsoFixes"] = json!(known);
     }
 }
@@ -1190,11 +1192,21 @@ mod tests {
         };
         let two = error(2);
         assert!(queues(&two, &[on("running", json!({}))], "/b") && !queues(&two, &[on("running", json!({}))], "/other"));
-        // A plan can wait for the user for days. That holds nothing up.
-        assert!(!queues(&two, &[on("waiting", json!({})), on("review", json!({}))], "/b"));
+        let gate = |kind: &str| json!({ "gates": [{ "id": "g", "kind": kind, "payload": {}, "at": 1 }] });
+        assert!(queues(&two, &[on("waiting", gate("command"))], "/b"));
+        assert!(!queues(&two, &[on("waiting", gate("plan")), on("review", json!({}))], "/b"));
         assert!(!queues(&found("review", "pass", "b"), &[on("running", json!({}))], "/b"));
         assert!(is_due(&two, &[on("review", json!({}))], None));
         assert!(!is_due(&two, &[on("review", json!({ "evidence": { "alsoFixes": ["SHOP-2"] } }))], None));
+        // What came of it decides whether that still holds.
+        let after = |status: &str, more: Value| {
+            let mut v = json!({ "evidence": { "alsoFixes": ["SHOP-2"] } });
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            is_due(&two, &[on(status, v)], None)
+        };
+        let pr = |state: &str| json!({ "outcome": "pr", "pr": PullRequest { state: state.into(), ..Default::default() } });
+        assert!(!after("running", json!({})) && !after("done", pr("OPEN")) && !after("done", pr("MERGED")) && !after("done", json!({ "outcome": "applied" })));
+        assert!(after("done", pr("CLOSED")) && after("done", json!({ "outcome": "discarded" })) && after("error", json!({})) && after("stopped", json!({})) && after("done", json!({})));
         assert!(is_due(&error(3), &[on("review", json!({ "evidence": { "alsoFixes": ["SHOP-2"] } }))], None));
     }
 

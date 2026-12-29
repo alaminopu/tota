@@ -111,7 +111,9 @@ async fn sentry_errors_become_work_that_never_merges_itself() {
     // A change that fixes both leaves nothing to do for the other. Errors it made up don't count.
     let source = r.source.clone();
     let evidence = json!({ "summary": "Fixed", "verification": "Ran it", "prTitle": "Fix both", "alsoFixes": ["PUMP-STATION-2", "NOPE-1"] });
-    let both = t.start_with(&tools(&[("submit_evidence", evidence)]), "code", |q| q.source = source).await;
+    // The list it was given is what counts, even if the desk has changed since.
+    let calls = tools(&[("write", json!({ "path": "fix.txt", "content": "- error PUMP-STATION-2: the cause" })), ("submit_evidence", evidence)]);
+    let both = t.start_with(&calls, "code", |q| q.source = source).await;
     let done = t.done(&both).await;
     assert_eq!(done.evidence.unwrap()["alsoFixes"], json!(["PUMP-STATION-2"]));
     let item = desk::current(e).items.into_iter().find(|i| i.source.id == "42").unwrap();

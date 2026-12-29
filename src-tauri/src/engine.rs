@@ -2355,8 +2355,8 @@ impl Worker<'_> {
                     ..Default::default()
                 };
                 let mut evidence = (tool == "submit_evidence").then(|| v["args"].clone());
-                if let Some(ev) = &mut evidence {
-                    crate::desk::keep_known(e, ev);
+                if let (Some(ev), Ok(r)) = (&mut evidence, e.get_run(self.id)) {
+                    crate::desk::keep_known(&r, ev);
                 }
                 e.update(self.id, |r| {
                     r.steps += 1;
