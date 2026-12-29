@@ -1383,7 +1383,7 @@ async fn routines_respect_limits_and_retry_failed_starts() {
     // The history holds what went wrong and what was started, outlives a change to the routine, and a deleted task.
     let run = e.list_runs()[0].id.clone();
     for _ in 0..600 {
-        if !e.get_run(&run).unwrap().active() {
+        if !e.get_run(&run).unwrap().active() && !e.held(&run) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1401,7 +1401,7 @@ async fn routines_respect_limits_and_retry_failed_starts() {
     let run = e.list_runs()[0].id.clone();
     e.update_routines(|all| all[0].history.retain(|f| f.run_id.as_ref() != Some(&run))).unwrap();
     for _ in 0..600 {
-        if !e.get_run(&run).unwrap().active() {
+        if !e.get_run(&run).unwrap().active() && !e.held(&run) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
