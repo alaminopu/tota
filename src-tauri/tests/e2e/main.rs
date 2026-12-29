@@ -1404,6 +1404,40 @@ async fn routines_respect_limits_and_retry_failed_starts() {
     assert_eq!(kept[0].history, past);
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn github_is_read_at_once_and_changed_only_when_agreed() {
+    let Some(t) = setup("github-tool") else { return };
+    sh(&t.repo, "git remote add origin https://github.com/acme/app.git && mkdir ../gh.d");
+    std::fs::write(t.repo.join("../gh.d/issue-list"), "3 It crashes").unwrap();
+    let gh = |line: &str| ("github", json!({ "args": line.split(' ').collect::<Vec<_>>() }));
+    let calls = proposals::tools(&[gh("issue list"), gh("auth token"), gh("issue comment 3 --body Hi"), ("bash", json!({ "command": "gh issue list" }))]);
+    let id = t.start(&calls, "code").await;
+    let g = t.until(&id, "the question", |r| r.gates.iter().any(|g| g.kind == "command")).await.gates[0].clone();
+    assert!(g.payload["command"] == "gh issue comment 3 --body Hi" && g.payload["reason"].as_str().unwrap().contains("in your name"), "{g:?}");
+    let log = || std::fs::read_to_string(t.repo.join("../gh.log")).unwrap_or_default();
+    assert!(log().contains("issue list") && !log().contains("issue comment"));
+    t.gate(&id, "command", json!({ "approved": true })).await;
+    let r = t.done(&id).await;
+    let out: Vec<(Option<bool>, &str)> = tool(&r, "github").iter().map(|m| (m.ok, m.output.as_deref().unwrap_or(""))).collect();
+    assert!(out[0].0 == Some(true) && out[0].1.contains("It crashes"), "{out:?}");
+    assert!(out[1].0 == Some(false) && out[1].1.contains("not possible here"), "{out:?}");
+    assert!(log().contains("issue comment 3 --body Hi") && !log().contains("auth"));
+    if cfg!(target_os = "macos") {
+        assert!(tool(&r, "bash")[0].output.as_ref().unwrap().contains("Use the github tool"));
+    }
+
+    // On Autopilot nobody can agree, so nothing is changed. Someone who only asks can look too.
+    let id = t.start_with(&proposals::tools(&[gh("issue comment 4 --body Hi"), gh("issue list")]), "ask", |q| q.no_ask = true).await;
+    let r = t.until(&id, "an answer or a question", |r| !r.active() || !r.gates.is_empty()).await;
+    assert!(!r.gates.is_empty() && !log().contains("issue comment 4"), "{r:#?}");
+    t.gate(&id, "command", json!({ "approved": false })).await;
+    assert!(tool(&t.done(&id).await, "github")[1].output.as_ref().unwrap().contains("It crashes"));
+    let id = t.start_with(&proposals::tools(&[gh("issue comment 5 --body Hi")]), "code", |q| q.autopilot = true).await;
+    let r = t.done(&id).await;
+    assert!(tool(&r, "github")[0].output.as_ref().unwrap().contains("nobody is watching") && !log().contains("issue comment 5"), "{r:#?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_git_link_cannot_run_commands() {
     let Some(t) = setup("escape") else { return };

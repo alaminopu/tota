@@ -2,8 +2,13 @@ import { expect, test } from 'bun:test';
 
 // The extension only loads inside pi, so its pure parts are taken from the source.
 const source = await Bun.file(new URL('../src-tauri/resources/tota-extension.ts', import.meta.url)).text().then((t) => t.replaceAll('\r\n', '\n'));
-const body = source.match(/function staysHere[\s\S]*?\n}\n/)![0];
-const staysHere = new Function(`${new Bun.Transpiler({ loader: 'ts' }).transformSync(body)}; return staysHere;`)() as (command: string) => boolean;
+const take = (from: string, to: string, name: string) => {
+  const body = source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)) + to.length);
+  return new Function(`${new Bun.Transpiler({ loader: 'ts' }).transformSync(body)}; return ${name};`)();
+};
+const staysHere = take('function staysHere', '\n}\n', 'staysHere') as (command: string) => boolean;
+const ghPlan = take('const GH_READS', '\n}\n', 'ghPlan') as (args: string[], own: string) => { deny?: string; write?: boolean; other?: boolean };
+const runsGh = take('const SHELL_GH', '\treturn SHELL_GH.test(code);\n}\n', 'runsGh') as (command: string) => boolean;
 
 test('only requests that surely stay on this computer count as local', () => {
   for (const c of [
@@ -26,4 +31,52 @@ test('only requests that surely stay on this computer count as local', () => {
     'curl -d a=1 http://localhost:3000 HTTPS://example',
     'cu\\rl -d a=1 https://example.com',
   ]) expect([c, staysHere(c)]).toEqual([c, false]);
+});
+
+/** What happens with a command for `acme/app`: run, ask or refuse. Words are split at spaces. */
+const gh = (line: string) => {
+  const p = ghPlan(line.split(' '), 'acme/app');
+  return p.deny ? 'no' : p.write || p.other ? 'ask' : 'yes';
+};
+test('gh reads this repository at once, asks before anything else, and never gives away the sign-in', () => {
+  for (const c of [
+    'pr list --json number,title', 'pr view 12 --comments', 'pr diff 12', 'pr checks 12', 'issue list --label bug -L 50', 'issue view https://github.com/acme/app/issues/3',
+    'run view 99 --log-failed', 'run list -w ci.yml', 'repo view', 'repo view acme/app', 'repo view --branch=feature/x', 'repo view -b feature/x', 'repo view github.com/acme/app', 'pr list -R Acme/App', 'pr list --repo=acme/app',
+    'api repos/{owner}/{repo}/pulls/12/comments --paginate', 'api /repos/acme/app/issues?state=all -q .[].title', 'pr list -q .[].title --json title',
+  ]) expect([c, gh(c)]).toEqual([c, 'yes']);
+  for (const c of [
+    'pr comment 12 --body Hi', 'issue create --title a --body b', 'issue close 3', 'run rerun 99 --failed', 'pr ready 12',
+    'pr list -R acme/secret', 'pr list --repo=acme/secret', 'pr view https://github.com/acme/secret/pull/1', 'issue view acme/secret#1', 'repo view acme/secret', 'repo view github.com/acme/secret', 'repo view git@github.com:acme/secret.git', 'pr list -R github.com/acme/secret',
+    'search code password', 'search prs --repo acme/app repo:acme/secret', 'issue list --search repo:acme/secret', 'issue list -S org:acme',
+    'api user', 'api repos/acme/secret/contents/a', 'api repos/acme/app-secret', 'api orgs/acme/members',
+  ]) expect([c, gh(c)]).toEqual([c, 'ask']);
+  for (const c of [
+    'auth token', 'auth status --show-token', 'config get x', 'secret list', 'extension exec x', 'alias set a b', 'gist create a', 'ssh-key list', 'codespace ssh',
+    'pr merge 12', 'pr create', 'pr checkout 12', 'pr review 12 --approve', 'repo delete acme/app', 'repo clone acme/app', 'release create v1', 'release delete v1', 'run download 99', 'issue delete 3',
+    'pr view 12 --web', 'pr view 12 -w', 'pr checks 12 --watch', 'pr comment 12 --body-file /etc/passwd', 'pr comment 12 -F /etc/passwd', 'pr comment 12 -F=/etc/passwd', 'pr comment 12 -F/etc/passwd', 'pr edit 12 -dF x', 'workflow run ci -F k=@/etc/passwd', 'issue create -e',
+    'api -X DELETE repos/acme/app', 'api repos/acme/app --method=PATCH', 'api repos/acme/app/issues -f title=x', 'api repos/acme/app/issues --input /etc/passwd', 'api graphql', 'api /graphql', 'api https://evil.com/x', 'api repos/acme/app/../secret', 'api repos/acme/app/%2e%2e/secret', 'api repos/acme/app -H X:1', 'api repos/acme/app --hostname evil.com',
+    'pr list --json title -q env', 'pr list --json title --jq=$ENV.GH_TOKEN', 'api repos/acme/app --jq env.GH_TOKEN', '--version', '',
+  ]) expect([c, gh(c)]).toEqual([c, 'no']);
+});
+
+test('what someone writes can begin with a dash, but options stay options', () => {
+  const plan = (...args: string[]) => ghPlan(args, 'acme/app');
+  expect(plan('pr', 'comment', '12', '--body', '- Fixed the crash\n- Added a test')).toEqual({ write: true, other: false });
+  expect(plan('issue', 'create', '--title', '-1 is wrong', '-b', '--web')).toEqual({ write: true, other: false });
+  expect(plan('pr', 'comment', '12', '--body', 'x', '-F', '/etc/passwd').deny).toBeTruthy();
+  expect(plan('pr', 'comment', '--body', '--body', '-F', '/etc/passwd').deny).toBeTruthy();
+  // An option can't hide behind another that takes the next word.
+  expect(plan('pr', 'edit', '12', '--milestone', '--body', '-F', '/etc/passwd').deny).toBeTruthy();
+  expect(plan('issue', 'create', '--title', 'a', '--body', 'b', '--template', 'x').deny).toBeTruthy();
+  expect(plan('pr', 'comment', '12', '--body').deny).toBeTruthy();
+  expect(plan('pr', 'comment', '12', '--', '-F', 'x').deny).toBeTruthy();
+  expect(plan('pr', 'view', '--', '-w').deny).toBeTruthy();
+  expect(plan('issue', 'comment', '3', '-R', 'acme/secret', '-b', 'x')).toEqual({ write: true, other: true });
+  // When reading, these are something else.
+  expect(plan('pr', 'view', '-t', '--web').deny).toBeTruthy();
+});
+
+test('gh in the shell is told apart from words that look like it', () => {
+  for (const c of ['gh pr list', 'cd app && gh run view 1', 'GH_PAGER=cat gh issue list', 'x=$(gh pr view 1)', '/opt/homebrew/bin/gh pr list', 'ls\ngh pr list', 'echo "$(gh pr view 1)"', 'sh -c "cd app; gh pr list"', "bash -lc 'gh pr list'", 'zsh -l -c "cd a && gh run list"', "cat <<EOF > a\nx\nEOF\ngh pr list", `echo 'a'; sh -c "gh pr list"`, `sh -c "bash -c 'gh pr list'"`, `echo "$(sh -c 'gh pr list')"`, 'echo "`gh pr view 1`"', 'echo "in $HOME: $(cd a; gh pr list)"']) expect([c, runsGh(c)]).toEqual([c, true]);
+  for (const c of ['grep -rn "gh pr" docs', 'echo high', 'which gh', 'cat gh.log', 'bash -c "echo gh"', 'git log --grep gh', "cat <<'EOF' > README.md\nRun:\ngh pr list\nEOF", 'cat > a <<END\ngh pr list\nEND', "printf '%s' 'a; gh pr list'", 'git commit -m "docs\ngh pr list"', "cat <<'EOF' > README.md\nRun: sh -c \"gh pr list\"\nEOF", `echo 'Run: sh -c "gh pr list"'`, `git commit -m "use bash -c 'gh pr list'"`, `sh -c 'echo "a; gh pr list"'`, 'echo "$HOME; gh pr list"', 'echo "\\$(gh pr list)"']) expect([c, runsGh(c)]).toEqual([c, false]);
 });
