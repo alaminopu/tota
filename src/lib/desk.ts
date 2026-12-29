@@ -106,8 +106,8 @@ export function aroundNow(events: CalEvent[], now: number) {
 
 const count = (n: number, one: string, many = `${one}s`) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
-export type BriefKind = 'review' | 'reply' | 'change' | 'ask' | 'working' | 'todo' | 'meeting';
-export type BriefPart = { kind: BriefKind; n: number; name: string };
+export type BriefKind = 'needs' | 'working' | 'todo';
+export type BriefPart = { kind: BriefKind; n: number; word: string; name: string };
 
 const tally = (needs: Run[]) => ({
   reviews: needs.filter((r) => r.report && readyProposals(r).length).length,
@@ -116,17 +116,19 @@ const tally = (needs: Run[]) => ({
   asks: needs.filter((r) => r.status === 'waiting').length,
 });
 
-/** The same as `brief`, as numbers to show with an icon each. */
-export function glance(needs: Run[], working: number, todo: number, meetings: number): BriefPart[] {
+/** The same as `brief`, short enough to read at a glance. `name` says it in full. */
+export function glance(needs: Run[], working: number, todo: number): BriefPart[] {
   const { reviews, replies, changes, asks } = tally(needs);
+  const what = [
+    asks && `${count(asks, 'task')} waiting for an answer`,
+    reviews && `${count(reviews, 'review')} ready to post`,
+    replies && `${count(replies, 'reply', 'replies')} ready to send`,
+    changes && `${count(changes, 'change')} ready to look at`,
+  ].filter(Boolean);
   const all: BriefPart[] = [
-    { kind: 'ask', n: asks, name: `${count(asks, 'task')} waiting for an answer` },
-    { kind: 'review', n: reviews, name: `${count(reviews, 'review')} ready to post` },
-    { kind: 'reply', n: replies, name: `${count(replies, 'reply', 'replies')} ready to send` },
-    { kind: 'change', n: changes, name: `${count(changes, 'change')} ready to look at` },
-    { kind: 'working', n: working, name: `${count(working, 'task')} in progress` },
-    { kind: 'todo', n: todo, name: `${count(todo, 'thing')} to do` },
-    { kind: 'meeting', n: meetings, name: `${count(meetings, 'meeting')} left today` },
+    { kind: 'needs', n: needs.length, word: needs.length === 1 ? 'needs you' : 'need you', name: what.join(', ') || `${count(needs.length, 'task')} to look at` },
+    { kind: 'working', n: working, word: 'working', name: `${count(working, 'task')} in progress` },
+    { kind: 'todo', n: todo, word: 'to do', name: `${count(todo, 'thing')} to do` },
   ];
   return all.filter((p) => p.n > 0);
 }

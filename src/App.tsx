@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, CircleStop, Folder, FolderOpen, FolderPlus, Plus, Repeat, Settings, Sun, X } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { api } from './lib/api';
-import { baseName, isActive, needsYou } from './lib/format';
+import { baseName, isActive, needsYou, statusText } from './lib/format';
+import { sortNeeds } from './lib/desk';
 import { nested } from './lib/tasks';
 import type { Run } from './lib/types';
 import { useTota } from './lib/useTota';
 import Composer, { useDrafts } from './components/Composer';
-import { hueOf } from './components/marks';
+import { hueOf, markOf } from './components/marks';
 import type { InboxSource } from './components/IntegrationsView';
 import ProjectView, { type ProjectTab } from './components/ProjectView';
 import PullRequest, { type PrPageOf } from './components/PullRequest';
@@ -144,8 +145,9 @@ export default function App() {
   if (!config) return <div className="splash" data-tauri-drag-region />;
 
   const run = runs.find((r) => r.id === runId) ?? null;
-  const needs = runs.filter(needsYou).length;
+  const needs = sortNeeds(runs.filter(needsYou));
   const active = runs.filter((r) => isActive(r.status));
+  const working = active.filter((r) => !needsYou(r));
   const projects = config.recentWorkspaces;
   const inProject = view === 'project' ? project : null;
   // An open task or pull request shows which project it is in.
@@ -163,6 +165,12 @@ export default function App() {
     </button>
   );
 
+  const stopAll = (
+    <button className="stop-all" title="Stop every running task and pause routines until you resume" onClick={() => void tota.setPaused(true)}>
+      <CircleStop size={13} />
+      Stop all
+    </button>
+  );
   // A dialog covers and silences the rest of the page, so while one is open the message goes inside it.
   const toast = (
     <div className={`toast ${tota.toast ? 'show' : ''} ${said.current?.bad ? 'bad' : ''}`} role="status">
@@ -181,7 +189,7 @@ export default function App() {
           <kbd>{tota.boot?.platform === 'macos' ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
         <nav ref={pages}>
-          {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs)}
+          {nav('today', 'Today', <Sun size={16} className="nav-today" />, needs.length)}
           {nav('routines', 'Routines', <Repeat size={16} className="nav-routines" />)}
         </nav>
         <div className="side-projects">
@@ -193,13 +201,13 @@ export default function App() {
           </div>
           {projects.map((p) => {
             const here = active.filter((r) => r.workspace === p);
-            const waiting = runs.filter((r) => r.workspace === p && needsYou(r)).length;
+            const waiting = needs.filter((r) => r.workspace === p).length;
             return (
               <div key={p} className="project">
                 <button className="side-run" aria-current={current === p ? 'page' : undefined} title={p} onClick={() => void openProject(p)}>
                   <Folder size={14} className={`ink-${hueOf(p)}`} />
                   <span>{baseName(p)}</span>
-                  {waiting > 0 ? <span key={waiting} className="nav-count">{waiting}</span> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
+                  {waiting > 0 ? <span className="dot amber" role="img" aria-label={`${waiting} waiting for you`} title={`${waiting} waiting for you`} /> : here.length > 0 && <span className="spinner" title={`${here.length} in progress`} />}
                 </button>
                 {here.length === 0 && (
                   <button
@@ -221,21 +229,14 @@ export default function App() {
             </button>
           )}
         </div>
-        {active.length > 0 && (
+        {needs.length + working.length > 0 && (
           <div className="side-runs">
-            <div className="side-label">
-              In progress
-              <button className="stop-all" title="Stop every running task and pause routines until you resume" onClick={() => void tota.setPaused(true)}>
-                <CircleStop size={13} />
-                Stop all
-              </button>
-            </div>
-            {nested(active).slice(0, 8).map(({ run: r, depth }) => (
-              <button key={r.id} className={`side-run ${depth ? 'sub' : ''}`} aria-current={runId === r.id ? 'page' : undefined} onClick={() => setRunId(r.id)}>
-                {r.status === 'waiting' ? <span className="dot amber" /> : <span className="spinner" />}
-                <span title={`${r.title} (${baseName(r.workspace)})`}>{r.title}</span>
-              </button>
-            ))}
+            <SideRuns title="Waiting for you" runs={needs.map((r) => ({ run: r, depth: 0 }))} at={runId} onOpen={setRunId} onMore={() => go('today')}>
+              {working.length === 0 && active.length > 0 && stopAll}
+            </SideRuns>
+            <SideRuns title="Working" runs={nested(working)} at={runId} onOpen={setRunId} onMore={() => go('today')}>
+              {stopAll}
+            </SideRuns>
           </div>
         )}
         <div className="side-foot">
@@ -321,6 +322,37 @@ export default function App() {
       )}
       {!asking && toast}
     </div>
+  );
+}
+
+const SHOWN = 5;
+
+/** A few tasks in the sidebar. The rest is on Today. */
+function SideRuns({ title, runs, at, onOpen, onMore, children }: { title: string; runs: { run: Run; depth: number }[]; at: string | null; onOpen: (id: string) => void; onMore: () => void; children: React.ReactNode }) {
+  if (!runs.length) return null;
+  // One more line says as much as "1 more".
+  const shown = runs.length > SHOWN + 1 ? runs.slice(0, SHOWN) : runs;
+  return (
+    <>
+      <div className="side-label">
+        {title}
+        {children}
+      </div>
+      {shown.map(({ run: r, depth }) => {
+        const { icon: Icon, tone } = markOf(r);
+        return (
+          <button key={r.id} className={`side-run ${depth ? 'sub' : ''}`} aria-current={at === r.id ? 'page' : undefined} onClick={() => onOpen(r.id)}>
+            {Icon ? <Icon size={14} className={`ink-${tone || 'plain'}`} aria-label={statusText(r)} /> : <span className="spinner" />}
+            <span title={`${r.title} (${baseName(r.workspace)})`}>{r.title}</span>
+          </button>
+        );
+      })}
+      {runs.length > shown.length && (
+        <button className="side-run more" onClick={onMore}>
+          <span>{runs.length - shown.length} more</span>
+        </button>
+      )}
+    </>
   );
 }
 

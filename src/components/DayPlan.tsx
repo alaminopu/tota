@@ -4,11 +4,13 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { planFor, planning, stepsOf, type Step } from '../lib/plan';
 import { clock } from '../lib/desk';
+import { needsYou } from '../lib/format';
 import { DeskRow } from './DeskList';
 import NeedBody, { hasMore } from './NeedBody';
 import { Act, Bits, Head, ProjectBit } from './marks';
 import Picker from './Picker';
 import type { PrPageOf } from './PullRequest';
+import { usePicked } from './Review';
 import { ModeIcon, Reveal, StatusTag } from './ui';
 
 /** Asks for a plan. It opens nothing: the plan shows up on Today by itself. */
@@ -56,7 +58,7 @@ function PlanChoice({ tota }: { tota: Tota }) {
 }
 
 /** The day in the order an agent put it, ticked off as things get done. */
-export default function DayPlan({ tota, onOpen, onPr, onAgain }: { tota: Tota; onOpen: (id: string) => void; onPr: (pr: PrPageOf) => void; /** On Today, where it can be made again or taken away. */ onAgain?: boolean }) {
+export default function DayPlan({ tota, onOpen, onPr, onAgain, keys, reviewing }: { tota: Tota; onOpen: (id: string) => void; onPr: (pr: PrPageOf) => void; /** On Today, where it can be made again or taken away. */ onAgain?: boolean; keys?: React.ReactNode; /** While going through what waits, the keys have the place to themselves. */ reviewing?: boolean }) {
   const { run, busy, can, make } = usePlanning(tota);
   const plan = tota.desk?.plan;
   if (!plan) return null;
@@ -72,9 +74,10 @@ export default function DayPlan({ tota, onOpen, onPr, onAgain }: { tota: Tota; o
         </span>
         {onAgain && (
           <span className="btns">
-            {can && !busy && <PlanChoice tota={tota} />}
-            {can && <Act icon={RefreshCw} spin={busy} name={busy ? 'Planning your day…' : `Plan again. This one is from ${clock(plan.at)}`} onClick={() => (run ? onOpen(run.id) : void make())} />}
-            <Act icon={X} name="Take the plan away" onClick={() => void tota.attempt(() => api.clearPlan())} />
+            {keys}
+            {can && !busy && !reviewing && <PlanChoice tota={tota} />}
+            {can && !reviewing && <Act icon={RefreshCw} spin={busy} name={busy ? 'Planning your day…' : `Plan again. This one is from ${clock(plan.at)}`} onClick={() => (run ? onOpen(run.id) : void make())} />}
+            {!reviewing && <Act icon={X} name="Take the plan away" onClick={() => void tota.attempt(() => api.clearPlan())} />}
           </span>
         )}
       </div>
@@ -91,7 +94,9 @@ export default function DayPlan({ tota, onOpen, onPr, onAgain }: { tota: Tota; o
 }
 
 function StepRow({ s, n, here, tota, onOpen, onPr }: { s: Step; here?: boolean; n: number; tota: Tota; onOpen: (id: string) => void; onPr: (pr: PrPageOf) => void }) {
-  const [open, setOpen] = useState(false);
+  const [chosen, setOpen] = useState(false);
+  const picked = usePicked(s.run?.id ?? '');
+  const open = chosen || picked;
   const lead = <span className="step-n" aria-hidden>{s.done ? <Check size={12} /> : n}</span>;
   if (s.done)
     return (
@@ -106,7 +111,7 @@ function StepRow({ s, n, here, tota, onOpen, onPr }: { s: Step; here?: boolean; 
   // In the task that made the plan, a click leads there. On Today it can be dealt with right here.
   const folds = here && hasMore(run);
   return (
-    <>
+    <div className={picked ? 'picked' : ''} data-need={here && needsYou(run) ? run.id : undefined} aria-current={picked || undefined}>
       <div className="desk-row">
         {lead}
         <ModeIcon mode={run.mode} />
@@ -129,6 +134,6 @@ function StepRow({ s, n, here, tota, onOpen, onPr }: { s: Step; here?: boolean; 
           <NeedBody run={run} tota={tota} onOpen={onOpen} />
         </Reveal>
       )}
-    </>
+    </div>
   );
 }

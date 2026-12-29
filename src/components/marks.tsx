@@ -92,7 +92,7 @@ const SEND_MARKS: Record<string, Mark> = {
   pr_review: { icon: SearchCheck, tone: 'sage', short: 'Review' },
 };
 
-function markOf(r: Run): Mark {
+export function markOf(r: Run): Mark {
   if (r.status === 'queued') return { icon: Hourglass, tone: 'blue' };
   if (r.status === 'running') return { icon: null, tone: 'blue' };
   if (r.status === 'waiting') return GATE_MARKS[r.gates[0]?.kind] ?? { icon: MessageSquareDot, tone: 'amber', short: 'Answer' };
@@ -148,13 +148,9 @@ export function ItemMark({ item: i }: { item: DeskItem }) {
 // ---- the day at a glance -------------------------------------------------------------
 
 const BRIEF: Record<BriefKind, { icon: LucideIcon; tone: Tone }> = {
-  review: { icon: SearchCheck, tone: 'sage' },
-  reply: { icon: MessageSquareReply, tone: 'violet' },
-  change: { icon: FileDiff, tone: 'blue' },
-  ask: { icon: MessageSquareDot, tone: 'amber' },
+  needs: { icon: Bell, tone: 'amber' },
   working: { icon: Rocket, tone: 'blue' },
-  todo: { icon: CircleDot, tone: 'amber' },
-  meeting: { icon: Users, tone: 'coral' },
+  todo: { icon: CircleDot, tone: '' },
 };
 /** What waits, as numbers. A screen reader hears each of them with its name. `text` is for a day with nothing. */
 export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
@@ -171,7 +167,7 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
         return (
           <span key={p.kind} className={`tag mark ${tone}`} title={p.name}>
             <Icon size={14} aria-hidden />
-            <span>{p.n}</span>
+            <span>{p.n} {p.word}</span>
           </span>
         );
       })}

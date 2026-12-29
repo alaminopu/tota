@@ -19,6 +19,8 @@
 
 **Menu bar:** the bird in the menu bar shows how many tasks need you, and a dot while Tota works. Its menu lists both, and a click opens the task. Close the window and Tota goes on there; **Quit Tota** stops it, and asks first if a task is in progress. On Windows and Linux the icon sits in the system tray. Some Linux desktops have none: start Tota again to bring the window back.
 
+**Going through what waits:** press J on Today or in a project to pick the first thing that needs you. A says yes, D says no, J and K go on and back, O opens the task and Escape stops. No key answers anything before you picked something.
+
 **From any app:** press ⌃⌥T (Ctrl+Alt+T on Windows, Ctrl+Alt+N on Linux) to describe a task in a small box over what you are doing. It starts, and the box goes away. Press the keys again or Escape to put it away yourself. Both can be turned off in **Settings → Appearance**.
 
 If the changes differ from the ones you reviewed, applying and publishing are refused until you look again. A pull request gets one commit holding exactly what you reviewed, not the agent's own commits. Push hooks run as usual; commit hooks don't. If the task started from your uncommitted edits, the pull request includes them, and Tota shows you the full change first.

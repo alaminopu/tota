@@ -44,12 +44,12 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   );
   const buttons = (yes: string, no: string, extra?: React.ReactNode) => (
     <div className="gate-actions">
-      <button className="btn no" disabled={busy} onClick={() => void answer({ approved: false, feedback })}>
+      <button className="btn no" data-answer="no" disabled={busy} onClick={() => void answer({ approved: false, feedback })}>
         <X size={14} />
         {no}
       </button>
       {extra}
-      <button className="btn yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+      <button className="btn yes" data-answer="yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
         <Check size={14} />
         {yes}
       </button>
@@ -73,6 +73,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
           )}
           <button
             className="btn"
+            data-answer="no"
             disabled={busy || !feedback}
             title={feedback ? undefined : 'Write what should change first'}
             onClick={() => {
@@ -86,7 +87,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
             <Pencil size={13} />
             Request changes
           </button>
-          <button className="btn yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+          <button className="btn yes" data-answer="yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
             <Check size={14} />
             Approve and start
           </button>
@@ -101,8 +102,8 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
       <Shell icon={<CircleHelp size={16} />} title={String(p.question ?? 'Question')}>
         {options.length > 0 && (
           <div className="gate-options">
-            {options.map((o) => (
-              <button key={o} className="btn" disabled={busy} onClick={() => void answer({ answer: o })}>
+            {options.map((o, i) => (
+              <button key={o} className="btn" data-answer={i + 1} disabled={busy} onClick={() => void answer({ answer: o })}>
                 {o}
               </button>
             ))}
@@ -254,12 +255,12 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
     return (
       <Shell icon={<CircleHelp size={16} />} title={title}>
         <div className="gate-options">
-          {(p.options ?? []).map((o: string) => (
-            <button key={o} className="btn" disabled={busy} onClick={() => void answer({ value: o })}>
+          {(p.options ?? []).map((o: string, i: number) => (
+            <button key={o} className="btn" data-answer={i + 1} disabled={busy} onClick={() => void answer({ value: o })}>
               {o}
             </button>
           ))}
-          <button className="btn" disabled={busy} onClick={() => void answer({ cancelled: true })}>
+          <button className="btn" data-answer="no" disabled={busy} onClick={() => void answer({ cancelled: true })}>
             Cancel
           </button>
         </div>
@@ -270,10 +271,10 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
     return (
       <Shell icon={<CircleHelp size={16} />} title={title} sub={String(p.message ?? '')}>
         <div className="gate-actions">
-          <button className="btn" disabled={busy} onClick={() => void answer({ confirmed: false })}>
+          <button className="btn" data-answer="no" disabled={busy} onClick={() => void answer({ confirmed: false })}>
             No
           </button>
-          <button className="btn primary" disabled={busy} onClick={() => void answer({ confirmed: true })}>
+          <button className="btn primary" data-answer="yes" disabled={busy} onClick={() => void answer({ confirmed: true })}>
             Yes
           </button>
         </div>
@@ -284,7 +285,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
     <Shell icon={<CircleHelp size={16} />} title={title}>
       {noteField(String(p.placeholder ?? ''))}
       <div className="gate-actions">
-        <button className="btn" disabled={busy} onClick={() => void answer({ cancelled: true })}>
+        <button className="btn" data-answer="no" disabled={busy} onClick={() => void answer({ cancelled: true })}>
           Cancel
         </button>
         <button className="btn primary" disabled={busy} onClick={() => void answer({ value: note })}>
@@ -328,11 +329,11 @@ function PrGate({ run, p, busy, answer }: { run: Run; p: Gate['payload']; busy: 
             Draft
           </label>
         )}
-        <button className="btn no" disabled={busy} onClick={() => void answer({ approved: false, feedback: note.trim() || undefined })}>
+        <button className="btn no" data-answer="no" disabled={busy} onClick={() => void answer({ approved: false, feedback: note.trim() || undefined })}>
           <X size={14} />
           Not yet
         </button>
-        <button className="btn yes" disabled={busy || !title.trim()} onClick={() => void answer({ approved: true, title: title.trim(), draft })}>
+        <button className="btn yes" data-answer="yes" disabled={busy || !title.trim()} onClick={() => void answer({ approved: true, title: title.trim(), draft })}>
           <Check size={14} />
           {busy ? 'Pushing…' : p.update ? 'Push update' : `Open${draft ? ' draft' : ''}`}
         </button>
