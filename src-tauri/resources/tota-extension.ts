@@ -107,13 +107,14 @@ function runsGh(command: string): boolean {
 			} else if (c === "'" || c === '"') {
 				const from = at;
 				const script = /\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\s+$/.test(code);
-				quoted(c, !script);
+				// In $'...' a backslash keeps a quote from ending it.
+				quoted(c, !script, c === "'" && /\$$/.test(code));
 				// A script given to another shell runs too.
 				if (script) found ||= runsGh(text.slice(from, at - 1));
 				word = true;
-				// A plain word is the same with and without quotes.
+				// A plain word is the same with and without quotes, except the ones that are part of the language.
 				const plain = text.slice(from, at - 1);
-				code += /^[\w./-]*$/.test(plain) ? plain : "''";
+				code += /^(?!(?:then|do|else)$)[\w./-]*$/.test(plain) ? plain : "''";
 			} else if (c === "`" || c === "(") {
 				const joined = c === "`" || /\$$/.test(code);
 				code += `${c}${commands(c === "`" ? "`" : ")")}${c === "`" ? ";" : ")"}`;
@@ -127,11 +128,12 @@ function runsGh(command: string): boolean {
 		return code;
 	};
 	/** Past the end of a quote. In double quotes, what is in $( ) or backticks runs. */
-	const quoted = (close: string, look: boolean) => {
+	const quoted = (close: string, look: boolean, escapes: boolean) => {
 		while (at < text.length && text[at] !== close) {
 			const c = text[at++];
-			if (close === "'") continue;
+			if (close === "'" && !escapes) continue;
 			if (c === "\\") at++;
+			else if (escapes) continue;
 			else if (c === "`" || (c === "$" && text[at] === "(")) {
 				if (c === "$") at++;
 				const code = commands(c === "`" ? "`" : ")");
