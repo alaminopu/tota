@@ -25,6 +25,8 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
   const show = (r: Run, change: Partial<Run> = {}) => {
     Object.assign(r, change, { updatedAt: Date.now() });
     if (boot.runs.includes(r)) void emit('tota:run', structuredClone(r));
+    // Whatever a task does next, the queue may go on.
+    if (change.status) queueMicrotask(() => queueNews());
   };
   const say = (r: Run, m: Omit<Message, 'id' | 'at'> & { id?: string }) => {
     const message = { id: newId(), at: Date.now(), ...m };
@@ -134,10 +136,10 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     show(r);
     const go = play ?? (edits ? code : read);
     if (req.queue) {
-      waiting.set(r.id, () => void go(r).finally(queueNews));
+      waiting.set(r.id, () => void go(r));
       show(r, { status: 'queued', line: Math.max(0, ...boot.runs.map((x) => x.line ?? 0)) + 1 });
       queueNews();
-    } else void go(r).finally(queueNews);
+    } else void go(r);
     return structuredClone(r);
   };
 
