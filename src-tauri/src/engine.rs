@@ -128,6 +128,7 @@ pub struct Engine {
     /// Conversations that were answered from here since.
     pub(crate) slack_answered: Mutex<std::collections::HashSet<String>>,
     pub(crate) slack_seen: tokio::sync::Mutex<crate::slack::Seen>,
+    pub(crate) slack_below: tokio::sync::Mutex<crate::slack::Below>,
     pub(crate) terms: crate::term::Terms,
     pub(crate) desk: crate::desk::State,
     pub calendar: crate::day::Calendar,
@@ -212,6 +213,7 @@ impl Engine {
             slack_names: Default::default(),
             slack_answered: Default::default(),
             slack_seen: Default::default(),
+            slack_below: Default::default(),
             terms: Default::default(),
             desk: crate::desk::State::load(&paths),
             calendar: Default::default(),

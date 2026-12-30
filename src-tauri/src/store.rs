@@ -374,7 +374,11 @@ pub struct MemoryRule {
 pub struct Trigger {
     /// slack | linear | jira | sentry | github (pull requests, GitLab's too) | schedule
     pub kind: String,
+    /// For Slack, which messages: `mentions` of the user, `direct` messages to them, or empty for those in `channel`.
+    pub messages: String,
     pub channel: String,
+    /// For a Slack channel: messages from apps count too, such as alerts.
+    pub bots: bool,
     pub keyword: String,
     pub label: String,
     pub every_minutes: u32,

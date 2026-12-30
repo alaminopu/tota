@@ -67,8 +67,14 @@ pub struct SlackMessage {
     pub latest: String,
     /// Where an answer goes. Empty: into the conversation itself.
     pub thread: String,
-    /// mention | direct | thread. Empty when read for a routine.
+    /// mention | direct | thread. Empty when read from a channel for a routine.
     pub why: String,
+    /// The newest message in it that names the user.
+    #[serde(skip)]
+    pub named: String,
+    /// What was said in the thread before it.
+    #[serde(skip)]
+    pub before: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -295,10 +301,18 @@ pub(crate) fn text(v: &Value) -> String {
 
 pub async fn slack_channels(e: &Engine) -> Result<Vec<Channel>, String> {
     let ep = slack(e).ok_or("Slack is not connected.")?;
+    match channels_of(&ep, "public_channel,private_channel").await {
+        // An app that was set up without private channels still shows the others.
+        Err(why) if why.contains("permission") => channels_of(&ep, "public_channel").await,
+        all => all,
+    }
+}
+
+async fn channels_of(ep: &Endpoint, types: &str) -> Result<Vec<Channel>, String> {
     let mut out = vec![];
     let mut cursor = String::new();
     for _ in 0..5 {
-        let mut q = vec![("limit", "200"), ("exclude_archived", "true"), ("types", "public_channel")];
+        let mut q = vec![("limit", "200"), ("exclude_archived", "true"), ("types", types)];
         if !cursor.is_empty() {
             q.push(("cursor", &cursor));
         }
@@ -320,10 +334,6 @@ pub fn parse_channels(raw: &str) -> Vec<String> {
         .map(|s| s.trim().trim_start_matches('#').to_lowercase())
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-pub async fn slack_messages(e: &Engine, from: &Channels) -> Result<Vec<SlackMessage>, String> {
-    slack_history(e, from, "15").await
 }
 
 /// Slack counts in seconds with a fraction.
@@ -372,34 +382,6 @@ pub(crate) async fn slack_raw(e: &Engine, from: &Channels, limit: &str) -> Resul
     Ok(out)
 }
 
-async fn slack_history(e: &Engine, from: &Channels, limit: &str) -> Result<Vec<SlackMessage>, String> {
-    let ep = slack(e).ok_or("Slack is not connected.")?;
-    let mut out = vec![];
-    for (c, messages) in slack_raw(e, from, limit).await? {
-        for m in &messages {
-            let body = text(&m["text"]);
-            if body.trim().is_empty() || matches!(m["subtype"].as_str(), Some("channel_join" | "channel_leave")) {
-                continue;
-            }
-            let user = match m["user"].as_str() {
-                Some(u) => user_name(e, &ep, u).await,
-                None => text(&m["username"]),
-            };
-            out.push(SlackMessage {
-                channel_id: c.id.clone(),
-                channel: c.name.clone(),
-                ts: text(&m["ts"]),
-                user,
-                text: readable(e, &body),
-                is_bot: m["bot_id"].is_string(),
-                ..Default::default()
-            });
-        }
-    }
-    out.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(out)
-}
-
 fn person_name(user: &Value) -> Option<String> {
     [&user["profile"]["display_name"], &user["real_name"], &user["name"]].iter().map(|x| text(x)).find(|s| !s.is_empty())
 }
@@ -410,10 +392,24 @@ pub(crate) async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
     }
     let name = match ep.slack_get("users.info", &[("user", id)]).await {
         Ok(v) => person_name(&v["user"]).unwrap_or_else(|| id.into()),
-        Err(_) => id.into(),
+        // Slack knows nobody like that, and won't later either.
+        Err(e) if e.contains("user_not_found") || e.contains("user_not_visible") => id.into(),
+        // Not kept, so that it is asked for again once Slack is back.
+        Err(_) => return id.into(),
     };
     e.slack_names.lock().unwrap().insert(id.into(), name.clone());
     name
+}
+
+/// Like `readable`, with the names of people Tota has not met yet.
+pub(crate) async fn plain(e: &Engine, ep: &Endpoint, raw: &str) -> String {
+    for part in raw.split("<@").skip(1) {
+        let id = part.split(['>', '|']).next().unwrap_or("");
+        if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            user_name(e, ep, id).await;
+        }
+    }
+    readable(e, raw)
 }
 
 /// Turn Slack markup (`<@U1>`, `<url|label>`, `&amp;`) into plain text.
@@ -428,10 +424,13 @@ pub(crate) fn readable(e: &Engine, raw: &str) -> String {
         if let Some(id) = target.strip_prefix('@') {
             let names = e.slack_names.lock().unwrap();
             out.push('@');
-            out.push_str(names.get(id).map(String::as_str).unwrap_or(if label.is_empty() { id } else { label }));
+            out.push_str(names.get(id).map(String::as_str).filter(|n| *n != id || label.is_empty()).unwrap_or(if label.is_empty() { id } else { label }));
         } else if target.starts_with('#') {
             out.push('#');
             out.push_str(label);
+        } else if let Some(all) = target.strip_prefix('!') {
+            // Everyone here, or a group: `<!here>`, `<!subteam^S1|@web>`.
+            out.push_str(&if label.is_empty() { format!("@{all}") } else { label.to_string() });
         } else if label.is_empty() || label == target {
             out.push_str(target);
         } else {
