@@ -17,6 +17,8 @@
 
 **Threads:** a task can hand work to others. Ask for it ("check in the api project which sizes it accepts") and the agent starts a thread there, or messages one that exists. You see what it wants to send before it goes, unless the task doesn't ask. The result comes back by itself and the task goes on with it, so nothing sits waiting. A task and its sub-threads show as a tree beside the conversation, with how each is doing. Click one to open it there. **New sub-thread** starts one yourself, in any of your projects. What a sub-thread changes stays in its own copy until you decide on it there.
 
+**Asking Tota to manage itself:** in a task you started, ask for it in your own words: "add the shop folder as a project", "queue these five fixes in api", "archive everything that is done", "connect Notion", "check the builds every morning". What starts work, gives more access or can't be taken back is shown first, word for word, and waits for your OK. The rest happens at once. Either way a card in the conversation says what changed, with **Undo** where that is possible, and **Sign in** when a new connection wants to know who you are.
+
 **Menu bar:** the bird in the menu bar shows how many tasks need you, and a dot while Tota works. Its menu lists both, and a click opens the task. Close the window and Tota goes on there; **Quit Tota** stops it, and asks first if a task is in progress. On Windows and Linux the icon sits in the system tray. Some Linux desktops have none: start Tota again to bring the window back.
 
 **Going through what waits:** press J on Today or in a project to pick the first thing that needs you. A says yes, D says no, J and K go on and back, O opens the task and Escape stops. No key answers anything before you picked something.

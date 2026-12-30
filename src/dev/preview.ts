@@ -152,6 +152,10 @@ if (new URLSearchParams(location.search).has('own')) {
   const at = (id: string) => boot.runs.find((r) => r.id === id)!;
   at('cmd').gates = [gate('settings', '', '', [row('Code tasks start with', 'Edit', 'Autopilot', 'storefront'), row('Let Autopilot merge', 'Off', 'On', 'storefront'), row('Dollars per day', '$25', '$40')])];
   at('plan').gates = [gate('routine', 'add', 'Fix failed builds', [row('Starts', '', 'Every day at 09:00'), row('Does', '', 'Code, on Autopilot'), row('Project', '', 'storefront')], 'Look at the builds on **main** since yesterday. If one failed, find out why and fix it.')];
+  at('tool').status = 'waiting';
+  at('tool').gates = [gate('task', 'add', 'storefront', [row('Round prices', '', 'Code'), row('Which sizes sell', '', 'Only reads')], '**Round prices**\n\nRound every price to two decimals in `src/cart/total.ts`, and add tests.\n\n---\n\n**Which sizes sell**\n\nFind out which image sizes the shop asks for most.')];
+  at('err').status = 'waiting';
+  at('err').gates = [gate('task', 'delete', '', [row('Fix rounding in cart totals', '', 'Deleted, with its changes', 'storefront'), row('What does the api accept?', '', 'Deleted', 'api')])];
   const change = (id: string, c: object) => ({ ...msg(id, 'change' as 'info', ''), change: { area: 'settings', op: '', title: '', rows: [], text: '', was: '', undone: false, ...c } }) as Message;
   at('go').status = 'done';
   transcript.go = [
@@ -160,6 +164,11 @@ if (new URLSearchParams(location.search).has('own')) {
     change('3', { area: 'rule', op: 'add', rows: [row('Applies to', '', 'storefront')], text: 'Never edit a migration that is already merged. Add a new one instead.' }),
     change('4', { area: 'routine', op: 'edit', title: 'Morning code check', rows: [row('Routine', 'On', 'Off')], undone: true }),
     msg('5', 'assistant', 'All three are done. Undo is next to each of them.'),
+    msg('6', 'user', 'Add the api folder, connect Linear, and archive what is done.'),
+    change('7', { area: 'project', op: 'add', title: 'api', rows: [row('Folder', '', '/Users/you/projects/api'), row('Setup', '', 'A task finds out how it runs')] }),
+    change('8', { area: 'connection', op: 'add', title: 'Linear', rows: [row('Address', '', 'https://mcp.linear.app/mcp'), row('Used by', '', 'Every task')] }),
+    change('9', { area: 'task', op: 'archive', rows: [row('Resize pictures', '', 'Archived', 'storefront')] }),
+    change('10', { area: 'task', op: 'start_now', fixed: true, rows: [row('Round prices', '', 'Starts now', 'storefront')] }),
   ];
 }
 if (new URLSearchParams(location.search).has('threads')) {

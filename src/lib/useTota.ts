@@ -109,7 +109,19 @@ export function useTota({ small = false } = {}) {
         setRuns((all) => all.filter((r) => r.id !== payload.id)),
       ),
       // The agent changed a setting, because the user asked it to.
-      listen<Config>('tota:config', ({ payload }) => setConfig(payload)),
+      listen<Config>('tota:config', ({ payload }) => {
+        const was = latest.current?.recentWorkspaces ?? [];
+        setConfig(payload);
+        // The open project was taken off the list, or the first one was added.
+        const gone = was.includes(wsPath.current) && !payload.recentWorkspaces.includes(wsPath.current);
+        if (gone || (!wsPath.current && payload.activeWorkspace)) {
+          wsPath.current = payload.activeWorkspace;
+          setInbox(null);
+          if (!wsPath.current) setWorkspace(null);
+          void refreshWorkspace();
+          if (!small && wsPath.current) void refreshInbox();
+        }
+      }),
       listen<boolean>('tota:paused', ({ payload }) => setPausedState(payload)),
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
       listen<Desk>('tota:desk', ({ payload }) => setDesk(payload)),

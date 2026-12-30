@@ -508,6 +508,8 @@ async fn a_merge_that_is_cut_off_is_taken_up_again() {
     let mut r: Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
     c.t.engine.kill_all();
     c.t.done(&c.id).await;
+    // This one is still here, unlike one that was closed. What it saves last must not come after what follows.
+    c.t.until(&c.id, "the last word", |r| r.watch.as_ref().is_some_and(|w| w.text.contains("tries again"))).await;
     r["status"] = json!("running");
     std::fs::write(&saved, r.to_string()).unwrap();
     let engine = Engine::new(c.t.engine.paths.home.clone(), Arc::new(|_, _| {}));

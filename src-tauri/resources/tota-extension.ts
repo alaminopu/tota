@@ -734,6 +734,32 @@ A good page starts with the answer in one or two sentences, then the one diagram
 			rule: some(words, "For add and edit"),
 			project: some(words, "For add: the project's name, or 'all'. Default: this one"),
 		}));
+		own("tota_projects", "Tota's projects", "The projects on Tota's list. 'add' puts a folder on it, 'remove' takes one off and leaves its files alone, 'set_up' starts a task that finds out how to install, check and run it.", Type.Object({
+			op: one(["list", "add", "remove", "set_up"]),
+			path: some(words, "For add: the whole path of the folder. Look it up instead of guessing"),
+			project: some(words, "For remove and set_up: the project's name"),
+		}));
+		own("tota_tasks", "Tota's tasks", "The user's tasks in all projects. 'add' puts new ones in a project's queue, where they run one after the other. 'order' puts these first in the queue, in this order. 'unqueue' takes them out for good. 'try_again' goes on with failed ones. 'archive' hides finished ones and 'bring_back' shows them again. 'delete' is for good, with their changes.", Type.Object({
+			op: one(["list", "add", "order", "start_now", "unqueue", "stop", "try_again", "archive", "bring_back", "delete"]),
+			project: some(words, "The project's name. Default: every project for list, this one for add"),
+			archived: some(yes, "For list: the archived ones instead"),
+			ids: Type.Optional(Type.Array(Type.String(), { description: "The tasks, as list gives them" })),
+			tasks: Type.Optional(
+				Type.Array(
+					Type.Object({
+						title: some(words, "A few words"),
+						prompt: words("What it should do. It knows nothing of this conversation, nor of the changes that the tasks before it make"),
+						mode: Type.Optional(one(["code", "ask"], "ask only reads. Default: code")),
+					}),
+					{ description: "For add: the new ones, the first one first" },
+				),
+			),
+		}));
+		own("tota_connections", "Tota's connections", "The services that tasks get tools from. 'add' takes a name that list gives, or a name and the https address of another MCP server. Signing in and keys are up to the user: never ask for a key here.", Type.Object({
+			op: one(["list", "add", "on", "off", "remove"]),
+			name: some(words, "Its name"),
+			url: some(words, "For add, if list doesn't have it"),
+		}));
 	}
 
 	if (policy.review) {
