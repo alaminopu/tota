@@ -11,6 +11,7 @@ pub mod integrations;
 mod job;
 pub mod jira;
 pub mod line;
+pub mod manage;
 pub mod mcp;
 pub mod pi_config;
 pub mod pr;
@@ -93,7 +94,7 @@ fn open_in_window(app: AppHandle, id: String) {
 
 #[tauri::command]
 async fn undo_change(e: Eng<'_>, id: String, message: String) -> Res<()> {
-    own::undo(&e, &id, &message)
+    own::undo(&e, &id, &message).await
 }
 
 #[tauri::command]

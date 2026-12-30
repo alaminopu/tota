@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CalendarCheck, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X, Trash2 } from 'lucide-react';
 import type { Change, DeskItem, Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -8,7 +8,7 @@ import { plansDay, STARTS } from '../lib/plan';
 import { KINDS } from '../lib/desk';
 import { canEdit, plural } from '../lib/format';
 import { languageOf } from '../lib/highlight';
-import { AREAS, ChangeRows } from './ChangeCard';
+import { AREAS, askFor as asks, ChangeRows } from './ChangeCard';
 import { Code } from './Code';
 import Logo from './Logo';
 import { Bit, Bits, Going, Lines, ProjectBit } from './marks';
@@ -43,15 +43,15 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
       {kinds.some((k) => /^(cmd|look):/.test(k)) ? 'Allow for this task' : 'Allow all like this'}
     </button>
   );
-  const buttons = (yes: string, no: string, extra?: React.ReactNode) => (
+  const buttons = (yes: string, no: string, extra?: React.ReactNode, danger = false) => (
     <div className="gate-actions">
       <button className="btn no" data-answer="no" disabled={busy} onClick={() => void answer({ approved: false, feedback })}>
         <X size={14} />
         {no}
       </button>
       {extra}
-      <button className="btn yes" data-answer="yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
-        <Check size={14} />
+      <button className={`btn ${danger ? 'danger' : 'yes'}`} data-answer="yes" disabled={busy} onClick={() => void answer({ approved: true, feedback })}>
+        {danger ? <Trash2 size={14} /> : <Check size={14} />}
         {yes}
       </button>
     </div>
@@ -244,12 +244,12 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'setting') {
     const c = p as Change;
     const { icon: Icon, tone } = AREAS[c.area] ?? AREAS.settings;
-    const ask = { settings: 'Change this?', routine: c.op === 'remove' ? 'Remove this routine?' : c.op === 'add' ? 'Add this routine?' : 'Change this routine?', rule: c.op === 'remove' ? 'Forget this rule?' : c.op === 'add' ? 'Remember this for later tasks?' : 'Change this rule?' }[c.area];
+    const { ask, yes, danger } = asks(c);
     return (
       <Shell tone={tone || undefined} icon={<Icon size={16} />} title={ask} sub={c.title || undefined}>
         <ChangeRows c={c} />
         {noteField('If you decline, say why (optional)')}
-        {buttons(c.op === 'remove' ? 'Remove' : c.op === 'add' ? 'Add' : 'Change', 'Decline')}
+        {buttons(yes, 'Decline', undefined, danger)}
       </Shell>
     );
   }

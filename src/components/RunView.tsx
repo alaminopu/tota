@@ -507,12 +507,12 @@ const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run:
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', github: 'GitHub:', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', open_pull_request: 'Opened pull request',
+  git_read: 'Read git', pr_read: 'Read pull request', github: 'GitHub:', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opened pull request',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', open_pull_request: 'Opening pull request',
+  git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opening pull request',
 };
 
 function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {

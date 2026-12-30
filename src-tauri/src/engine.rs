@@ -1547,6 +1547,16 @@ impl Engine {
                                 });
                                 calls.insert(key, task.abort_handle());
                             }
+                            Flow::Own(call, does, args) => {
+                                let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
+                                // Not cut off with the call: what has begun is finished, and noted in the conversation.
+                                let work = tokio::spawn(async move { if does { own::act(&me, &id, &args).await } else { own::check(&me, &id, &args).await } });
+                                let task = tokio::spawn(async move {
+                                    let answer = work.await.unwrap_or_else(|_| json!({ "ok": false, "text": "Tota could not do this." }));
+                                    let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer.to_string() }));
+                                });
+                                calls.insert(key, task.abort_handle());
+                            }
                             Flow::Day(call, args) => {
                                 let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
                                 let task = tokio::spawn(async move {
@@ -2484,6 +2494,8 @@ enum Flow {
     ReadMr(String, Value),
     /// It starts a thread or messages one.
     Thread(String, Value),
+    /// It asks to change Tota itself, or does what was agreed.
+    Own(String, bool, Value),
     /// It reads, orders or hands out the user's day.
     Day(String, Value),
     /// A pull request the agent would open, or null for the one that was just approved.
@@ -2659,16 +2671,15 @@ impl Worker<'_> {
             Some(p) if p["kind"] == "pr_open" => return Flow::Pr(id, Value::Null),
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
             Some(p) if p["kind"] == "day_do" => return Flow::Day(id, p["args"].clone()),
+            Some(p) if p["kind"] == "own_ask" || p["kind"] == "own_do" => return Flow::Own(id, p["kind"] == "own_do", p["args"].clone()),
             Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "own_ask", "own_do", "day_ask", "care_do"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "day_ask", "care_do"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
                     Some("thread_ask") => threads::check(e, self.id, &p["args"]),
                     Some("day_ask") => crate::plan::check(e, self.id, &p["args"]),
                     Some("care_do") => crate::care::answer(e, self.id, &p["args"]),
-                    Some("own_ask") => own::check(e, self.id, &p["args"]),
-                    Some("own_do") => own::act(e, self.id, &p["args"]),
                     Some("thread_look") => threads::look(e, self.id, &p["args"]),
                     Some("howto") => proposals::reply(crate::howto::learn(e, self.id, &p["args"])),
                     _ => proposals::propose(e, self.id, &self.offers, &p["args"]),
@@ -2915,6 +2926,13 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "tota_settings" if args["op"] == "set" => args["changes"].as_array().into_iter().flatten().map(|c| format!("{}: {}", c["name"].as_str().unwrap_or(""), c["value"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n"),
         "tota_settings" => "Settings".into(),
         "tota_routines" => if s("title").is_empty() { "Routines".into() } else { s("title") },
+        "tota_projects" => if s("path").is_empty() { if s("project").is_empty() { "Projects".into() } else { s("project") } } else { s("path") },
+        "tota_tasks" => match args["op"].as_str().unwrap_or("") {
+            "add" => args["tasks"].as_array().into_iter().flatten().map(|t| t["title"].as_str().filter(|t| !t.is_empty()).or(t["prompt"].as_str()).unwrap_or("").lines().next().unwrap_or("").to_string()).collect::<Vec<_>>().join("\n"),
+            "order" => "The queue".into(),
+            _ => "Tasks".into(),
+        },
+        "tota_connections" => if s("name").is_empty() { "Connections".into() } else { s("name") },
         "tota_rules" => if s("rule").is_empty() { "Rules".into() } else { s("rule") },
         "your_day" => match args["op"].as_str().unwrap_or("") {
             "plan" => "A plan for today".into(),

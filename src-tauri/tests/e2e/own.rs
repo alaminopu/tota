@@ -33,16 +33,16 @@ async fn the_agent_changes_settings_when_asked() {
     assert!(cfg().daily_cap_usd == 5.0 && !cfg().workspaces.contains_key(&here), "nothing changes before that");
     // Without the user's word it is refused, whoever says it was given.
     let args = &g.payload["args"];
-    assert_eq!(own::act(&t.engine, &id, args)["ok"], json!(false));
+    assert_eq!(own::act(&t.engine, &id, args).await["ok"], json!(false));
     t.gate(&id, "setting", json!({ "approved": true })).await;
     let r = t.done(&id).await;
     assert!(cfg().workspaces[&here].access == "auto" && cfg().daily_cap_usd == 0.0, "{r:#?}");
-    assert_eq!(own::act(&t.engine, &id, args)["text"], json!("It is already set like that."));
+    assert_eq!(own::act(&t.engine, &id, args).await["text"], json!("It is already set like that."));
 
     // Undone as one, once, and never over something newer.
     let m = changes(&r)[0].id.clone();
-    own::undo(&t.engine, &id, &m).unwrap();
-    own::undo(&t.engine, &id, &m).unwrap();
+    own::undo(&t.engine, &id, &m).await.unwrap();
+    own::undo(&t.engine, &id, &m).await.unwrap();
     assert!(cfg().workspaces[&here].access.is_empty() && cfg().daily_cap_usd == 5.0);
     assert!(changes(&t.engine.get_run(&id).unwrap())[0].change.as_ref().unwrap().undone);
 
@@ -80,7 +80,7 @@ async fn a_project_gets_its_own_levels_and_undo_does_not_undo_the_user() {
     fresh.workspaces.get_mut(&here).unwrap().levels = None;
     assert!(t.engine.offer_config(fresh).unwrap().0);
     // The user has changed it since.
-    assert!(own::undo(&t.engine, &id, &changes(&r)[0].id).unwrap_err().contains("changed again"));
+    assert!(own::undo(&t.engine, &id, &changes(&r)[0].id).await.unwrap_err().contains("changed again"));
     assert_eq!(level(&t.engine.config()), Value::Null);
 }
 
@@ -109,10 +109,10 @@ async fn the_agent_looks_after_routines_and_rules() {
     t.gate(&id, "setting", json!({ "approved": false })).await;
     let r = t.done(&id).await;
     // The one that made it can't be undone past the change since. The change can.
-    assert!(own::undo(&t.engine, &made.id, &changes(&made)[0].id).is_err());
-    own::undo(&t.engine, &id, &changes(&r)[0].id).unwrap();
+    assert!(own::undo(&t.engine, &made.id, &changes(&made)[0].id).await.is_err());
+    own::undo(&t.engine, &id, &changes(&r)[0].id).await.unwrap();
     assert!(t.engine.routines()[0].enabled);
-    own::undo(&t.engine, &made.id, &changes(&made)[0].id).unwrap();
+    own::undo(&t.engine, &made.id, &changes(&made)[0].id).await.unwrap();
     assert!(t.engine.routines().is_empty());
 
     // Wrong ones never reach the user. One that can't start yet says so.
@@ -135,10 +135,10 @@ async fn the_agent_looks_after_routines_and_rules() {
     let r2 = t.done(&id2).await;
     assert!(t.engine.config().memory.is_empty(), "{r2:#?}");
     for m in changes(&r2).iter().rev() {
-        own::undo(&t.engine, &id2, &m.id).unwrap();
+        own::undo(&t.engine, &id2, &m.id).await.unwrap();
     }
     assert_eq!(t.engine.config().memory[0].rule, "Never edit old migrations");
-    own::undo(&t.engine, &id, &changes(&r)[0].id).unwrap();
+    own::undo(&t.engine, &id, &changes(&r)[0].id).await.unwrap();
     assert!(t.engine.config().memory.is_empty());
 }
 
@@ -161,7 +161,7 @@ async fn only_a_task_the_user_talks_to_changes_tota() {
     for id in &all {
         let r = t.engine.get_run(id).unwrap();
         assert!(changes(&r).is_empty() && !own::may(&t.engine, &r), "{r:#?}");
-        assert_eq!(own::check(&t.engine, id, &json!({ "tool": "tota_settings", "op": "get" }))["ok"], json!(false));
+        assert_eq!(own::check(&t.engine, id, &json!({ "tool": "tota_settings", "op": "get" })).await["ok"], json!(false));
     }
     // Deleting that one makes it no more the user's own.
     t.engine.delete(&all[2]).await.unwrap();
@@ -193,8 +193,8 @@ async fn settings_for_all_projects_name_no_project() {
     let Some(t) = setup("own-all") else { return };
     let id = t.start("hi", "ask").await;
     t.done(&id).await;
-    let get = |project: Value| own::check(&t.engine, &id, &json!({ "tool": "tota_settings", "op": "get", "project": project })).to_string();
-    let (all, this) = (get(json!("all")), get(Value::Null));
+    let get = async |project: Value| own::check(&t.engine, &id, &json!({ "tool": "tota_settings", "op": "get", "project": project })).await.to_string();
+    let (all, this) = (get(json!("all")).await, get(Value::Null).await);
     assert!(all.contains("tasks_at_once") && !all.contains("For the project"), "{all}");
     assert!(this.contains("For the project app"), "{this}");
 }

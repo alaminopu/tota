@@ -14,6 +14,7 @@ mod pages;
 mod proposals;
 mod sentry;
 mod line;
+mod manage;
 mod slack;
 mod term;
 mod threads;

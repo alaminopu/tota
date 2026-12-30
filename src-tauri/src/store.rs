@@ -534,18 +534,20 @@ pub struct Watch {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Change {
-    /// settings | routine | rule
+    /// settings | routine | rule | project | task | connection
     pub area: String,
-    /// add | edit | remove. Empty for settings.
+    /// add | edit | remove, or what was done with a project or tasks. Empty for settings.
     pub op: String,
-    /// The routine's name.
+    /// The name of the routine, project or connection.
     pub title: String,
     pub rows: Vec<ChangeRow>,
-    /// The rule, or a routine's instructions.
+    /// The rule, or the instructions of a routine or of new tasks.
     pub text: String,
     /// The rule before.
     pub was: String,
     pub undone: bool,
+    /// It can't be taken back.
+    pub fixed: bool,
     pub edit: Edit,
 }
 
@@ -567,6 +569,27 @@ pub enum Edit {
     Settings(Vec<(String, serde_json::Value, serde_json::Value)>),
     Routine { before: Option<Box<Routine>>, after: Option<Box<Routine>> },
     Rule { before: Option<MemoryRule>, after: Option<MemoryRule> },
+    Project { before: Option<Listed>, after: Option<Listed> },
+    Archive { ids: Vec<String>, on: bool },
+    /// A queue, by the ids of its tasks.
+    Order { before: Vec<String>, after: Vec<String> },
+    Connection { before: Option<crate::mcp::Server>, after: Option<crate::mcp::Server> },
+    /// Something that can't be taken back.
+    Act { op: String, ids: Vec<String> },
+}
+
+/// A project on the list, and what goes with it when it is taken off.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Listed {
+    pub path: String,
+    pub at: usize,
+    /// It was the open one.
+    pub active: bool,
+    /// The teams, projects and channels that belong to it.
+    pub keys: Vec<String>,
+    /// Those that were on.
+    pub routines: Vec<String>,
 }
 
 impl Default for Edit {

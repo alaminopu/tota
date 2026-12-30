@@ -29,7 +29,7 @@ const CALL: Duration = Duration::from_secs(120);
 const SIGN_IN: Duration = Duration::from_secs(300);
 const MAX_RESULT: usize = 80_000;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Server {
     pub id: String,
@@ -103,6 +103,25 @@ impl Failure {
     }
 }
 
+/// Whether it could be a server at all.
+pub(crate) fn check(s: &Server) -> Result<(), String> {
+    if s.name.is_empty() {
+        return Err("Give the integration a name.".into());
+    }
+    if s.url.is_empty() == s.command.is_empty() {
+        return Err("Enter either a web address or a command.".into());
+    }
+    if !s.url.is_empty() {
+        let u = reqwest::Url::parse(&s.url).map_err(|_| "That is not a valid web address.")?;
+        if u.scheme() != "https" && !(u.scheme() == "http" && is_local(&u)) {
+            return Err("The address must start with https:// so your token stays private.".into());
+        }
+    } else if split_command(&s.command).map_or(true, |w| w.is_empty()) {
+        return Err("That command has an unclosed quote.".into());
+    }
+    Ok(())
+}
+
 impl Mcp {
     pub fn new(paths: &Paths, changed: Box<dyn Fn(Value) + Send + Sync>) -> Self {
         let (file, auth_file) = (paths.home.join("mcp.json"), paths.home.join("mcp-secrets.json"));
@@ -143,6 +162,10 @@ impl Mcp {
         (self.changed)(self.list());
     }
 
+    pub fn servers(&self) -> Vec<Server> {
+        self.servers.lock().unwrap().clone()
+    }
+
     fn enabled(&self) -> Vec<Server> {
         self.servers.lock().unwrap().iter().filter(|s| s.enabled).cloned().collect()
     }
@@ -160,20 +183,7 @@ impl Mcp {
         s.name = s.name.trim().into();
         s.url = s.url.trim().into();
         s.command = s.command.trim().into();
-        if s.name.is_empty() {
-            return Err("Give the integration a name.".into());
-        }
-        if s.url.is_empty() == s.command.is_empty() {
-            return Err("Enter either a web address or a command.".into());
-        }
-        if !s.url.is_empty() {
-            let u = reqwest::Url::parse(&s.url).map_err(|_| "That is not a valid web address.")?;
-            if u.scheme() != "https" && !(u.scheme() == "http" && is_local(&u)) {
-                return Err("The address must start with https:// so your token stays private.".into());
-            }
-        } else if split_command(&s.command).map_or(true, |w| w.is_empty()) {
-            return Err("That command has an unclosed quote.".into());
-        }
+        check(&s)?;
         {
             let mut all = self.servers.lock().unwrap();
             if all.iter().any(|x| x.id != s.id && x.name.eq_ignore_ascii_case(&s.name)) {

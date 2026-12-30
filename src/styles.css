@@ -1165,7 +1165,11 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 
 /* What the agent changed about Tota itself, or would like to. */
 .change-card { display: flex; flex-direction: column; gap: 10px; padding: 11px 13px 12px; border-radius: 12px; box-shadow: var(--lift); }
-.change-head { display: flex; align-items: center; gap: 9px; font-size: 13px; }
+.change-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; font-size: 13px; }
+.change-head strong { white-space: nowrap; }
+.gate-actions .btn.danger { border-color: transparent; background: #b8322a; color: #fff; }
+.gate-actions .btn.danger:hover:not(:disabled) { background: #a12a23; }
+.gate-doc .md hr { height: 1px; margin: 14px 0; border: 0; background: var(--line); }
 .change-head > :last-child { margin-left: auto; flex: none; }
 .change-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .change-rows { display: flex; flex-direction: column; margin: 0; font-size: 13px; }

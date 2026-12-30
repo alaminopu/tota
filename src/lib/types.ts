@@ -20,9 +20,9 @@ export interface Message {
 
 /** Something the agent changed about Tota itself, or would like to. */
 export interface Change {
-  area: 'settings' | 'routine' | 'rule';
+  area: 'settings' | 'routine' | 'rule' | 'project' | 'task' | 'connection';
   /** Empty for settings. */
-  op: '' | 'add' | 'edit' | 'remove';
+  op: '' | 'add' | 'edit' | 'remove' | 'set_up' | 'order' | 'start_now' | 'unqueue' | 'stop' | 'try_again' | 'archive' | 'bring_back' | 'delete';
   title: string;
   /** `at` is the project, when it is only for that. */
   rows: { at: string; name: string; from: string; to: string }[];
@@ -30,6 +30,8 @@ export interface Change {
   /** The rule before. */
   was: string;
   undone?: boolean;
+  /** It can't be taken back. */
+  fixed?: boolean;
 }
 
 export interface Source {
