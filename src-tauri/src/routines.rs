@@ -22,6 +22,8 @@ struct Event {
     fresh: bool,
 }
 
+/// How long after a routine is saved its first look counts as right away.
+const FIRST_MS: u64 = 5 * 60_000;
 /// People write a direct message in several short ones. They should not be a task each.
 const TYPING_MS: u64 = 45_000;
 
@@ -107,8 +109,10 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
     }
     let events = events(engine, r).await?;
     let Some(seen) = &r.seen else {
-        // First look: remember what is already there and wait for new things. What was said since the routine was saved is new.
-        let new = |e: &Event| r.created_at > 0 && e.at >= r.created_at;
+        // First look: remember what is already there and wait for new things. What was said since the routine was saved is new,
+        // unless the first look came late, such as after Slack was connected. Then it is old by now.
+        let soon = now_ms().saturating_sub(r.created_at) < FIRST_MS;
+        let new = |e: &Event| soon && e.at >= r.created_at;
         return mark(engine, &r.id, Some(events.into_iter().filter(|e| !new(e)).map(|e| e.key).collect()), false);
     };
     let seen: HashSet<&String> = seen.iter().collect();

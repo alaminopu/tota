@@ -392,6 +392,8 @@ pub(crate) async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
     }
     let name = match ep.slack_get("users.info", &[("user", id)]).await {
         Ok(v) => person_name(&v["user"]).unwrap_or_else(|| id.into()),
+        // Slack knows nobody like that, and won't later either.
+        Err(e) if e.contains("user_not_found") || e.contains("user_not_visible") => id.into(),
         // Not kept, so that it is asked for again once Slack is back.
         Err(_) => return id.into(),
     };
