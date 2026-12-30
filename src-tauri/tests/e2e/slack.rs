@@ -36,6 +36,9 @@ pub fn service(path: &str) -> Option<Value> {
         all.push(json!({ "id": "DBOT", "is_im": true, "user": "USLACKBOT" }));
         return Some(json!({ "ok": true, "channels": all }));
     }
+    if path.contains("users.info") && arg("user") == "U404" {
+        return Some(json!({ "ok": false, "error": "user_not_found" }));
+    }
     if path.contains("users.info") && arg("user") == "U8" {
         return Some(json!({ "ok": true, "user": { "id": "U8", "name": "sam", "real_name": "Sam" } }));
     }
@@ -232,6 +235,13 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     FAILS.store(false, Ordering::SeqCst);
     assert_eq!(four().await, [("thread".to_string(), "one more thing".to_string()), ("direct".to_string(), "and this?".to_string())]);
     TALK.lock().unwrap().retain(|k, _| !k.starts_with("D4"));
+
+    // Someone Slack doesn't know keeps the name that is in the message, also the second time.
+    put("D7", vec![m("U9", 60, "<@U404|sam> said so")]);
+    for _ in 0..2 {
+        assert!(read().await.0.iter().any(|x| x.2 == "@sam said so"));
+    }
+    TALK.lock().unwrap().remove("D7");
 
     // A very long thread is read in turns, and then only again for something new.
     let long = at(1007);
