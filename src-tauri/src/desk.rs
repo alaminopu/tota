@@ -1164,6 +1164,7 @@ If the failure comes from outside this change, such as a check that fails at ran
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use crate::store::PullRequest;
 
     fn found(kind: &str, checks: &str, head: &str) -> Found {
@@ -1296,5 +1297,14 @@ mod tests {
         let mut m: BTreeMap<String, u64> = (0..REMEMBER as u64 + 5).map(|i| (format!("k{i}"), i)).collect();
         forget_oldest(&mut m, |at| *at);
         assert_eq!((m.len(), m.values().min()), (REMEMBER, Some(&5)));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2_000, failure_persistence: None, ..Default::default() })]
+
+        #[test]
+        fn short_texts_are_short(text in "([a-z <!>-]|<!--|-->|\\PC){0,400}", max in 0usize..50) {
+            prop_assert!(cut(&text, max).chars().count() <= max + 1 && excerpt(&text).chars().count() <= 281);
+        }
     }
 }

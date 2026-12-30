@@ -17,6 +17,7 @@ mod line;
 mod manage;
 mod model;
 mod slack;
+mod talk;
 mod term;
 mod threads;
 #[cfg(target_os = "macos")]
