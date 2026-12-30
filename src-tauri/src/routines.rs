@@ -16,6 +16,8 @@ struct Event {
     title: String,
     context: String,
     source: Option<Source>,
+    /// When it was said, where that is known.
+    at: u64,
     /// Someone may still be typing the rest of it.
     fresh: bool,
 }
@@ -105,8 +107,9 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
     }
     let events = events(engine, r).await?;
     let Some(seen) = &r.seen else {
-        // First look: remember what is already there and wait for new things.
-        return mark(engine, &r.id, Some(events.into_iter().map(|e| e.key).collect()), false);
+        // First look: remember what is already there and wait for new things. What was said since the routine was saved is new.
+        let new = |e: &Event| r.created_at > 0 && e.at >= r.created_at;
+        return mark(engine, &r.id, Some(events.into_iter().filter(|e| !new(e)).map(|e| e.key).collect()), false);
     };
     let seen: HashSet<&String> = seen.iter().collect();
     for ev in events.into_iter().rev().filter(|e| !e.fresh && !seen.contains(&e.key)) {
@@ -190,6 +193,7 @@ fn has_word(r: &Routine, m: &api::SlackMessage) -> bool {
 fn from_slack(m: api::SlackMessage, site: Option<&str>, direct: bool) -> Event {
     // What others add below a mention is not another one.
     let key = format!("{}:{}", m.channel_id, if direct { &m.latest } else { &m.named });
+    let at = api::slack_time(if direct { &m.latest } else { &m.named });
     let fresh = direct && now_ms().saturating_sub(api::slack_time(&m.latest)) < TYPING_MS;
     let (user, text) = (m.user.clone(), m.text.clone());
     let item = crate::desk::from_message(m, site).item;
@@ -198,6 +202,7 @@ fn from_slack(m: api::SlackMessage, site: Option<&str>, direct: bool) -> Event {
         title: format!("{}: {}", item.source.label, item.title),
         context: untrusted_block(&format!("{user} in Slack ({})", item.source.label), &text),
         source: Some(item.source),
+        at,
         fresh,
     }
 }
@@ -224,6 +229,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                         key: format!("{}:{}", m.channel_id, m.ts),
                         title: format!("#{}: {}", m.channel, m.text.lines().next().unwrap_or("")),
                         context: untrusted_block(&format!("{} in {place}", m.user), &m.text) + &before,
+                        at: api::slack_time(&m.ts),
                         source: Some(Source { kind: "slack".into(), id: m.ts, label: format!("#{}", m.channel), channel: m.channel_id, ts: m.thread, ..Default::default() }),
                         fresh: false,
                     }
@@ -238,7 +244,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
             if direct && api::slack_as(&engine.secrets().slack_token) != "user" {
                 return Err("Direct messages need your own Slack token, not a bot’s.".into());
             }
-            let (all, note) = slack::everything(engine).await?;
+            let (all, note) = slack::everything(engine, direct).await?;
             if direct && !note.is_empty() && !all.iter().any(|m| m.is_direct()) {
                 return Err(note);
             }
@@ -264,6 +270,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                     title: format!("{} {}", i.identifier, i.title),
                     context: untrusted_block(&format!("{name} issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
                     source: Some(Source { kind: kind.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
+                    at: 0,
                     fresh: false,
                 })
                 .collect())
@@ -279,6 +286,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                     title: format!("{} {}", source.label, p.title),
                     context: untrusted_block(&format!("{} by {}", source.pull_name(), p.author), &p.title),
                     source: Some(source),
+                    at: 0,
                     fresh: false,
                 }
             })
@@ -340,8 +348,10 @@ pub async fn run_now(engine: &Arc<Engine>, id: &str) -> Result<Run, String> {
     if let Some(ev) = events(engine, &r).await?.into_iter().next() {
         return fire(engine, &r, Some(ev)).await;
     }
-    if r.trigger.messages == "mentions"
-        && let Some(m) = slack::last_mention(engine).await?.filter(|m| has_word(&r, m))
+    // Another kind of trigger can still have what was chosen for Slack before.
+    if r.trigger.kind == "slack"
+        && r.trigger.messages == "mentions"
+        && let Some(m) = slack::last_mention(engine, |m| has_word(&r, m)).await?
     {
         let site = api::slack_site(engine).await;
         return fire(engine, &r, Some(from_slack(m, site.as_deref(), false))).await;

@@ -78,21 +78,34 @@ fn later(a: &str, b: &str) -> bool {
 
 /// Everything the user wants listed, newest first, and what Tota could not look at.
 pub async fn for_user(e: &Engine) -> Result<(Vec<SlackMessage>, String), String> {
-    let (mut all, note) = everything(e).await?;
     let d = e.config().desk;
-    all.retain(|m| (d.slack_direct || !m.is_direct()) && (d.slack_threads || m.why != "thread"));
-    Ok((all, if d.slack_direct { note } else { String::new() }))
+    waiting(e, Kinds { direct: d.slack_direct, threads: d.slack_threads }).await
 }
 
-/// All that waits for the user, also what only a routine asks for.
-pub(crate) async fn everything(e: &Engine) -> Result<(Vec<SlackMessage>, String), String> {
-    let mut cfg = e.config();
+/// All that waits for the user, also what they don't want listed, for a routine.
+pub(crate) async fn everything(e: &Engine, direct: bool) -> Result<(Vec<SlackMessage>, String), String> {
+    waiting(e, Kinds { direct, threads: true }).await
+}
+
+/// Which messages to give, next to those that name the user in a channel.
+#[derive(Clone, Copy)]
+struct Kinds {
+    direct: bool,
+    threads: bool,
+}
+
+/// What is read is the same for everyone who asks, so that they don't make each other read it anew.
+async fn waiting(e: &Engine, show: Kinds) -> Result<(Vec<SlackMessage>, String), String> {
+    let cfg = e.config();
+    let mut read = Kinds { direct: cfg.desk.slack_direct, threads: cfg.desk.slack_threads };
     let mut every = false;
     for r in e.routines().iter().filter(|r| r.enabled && r.trigger.kind == "slack" && !r.trigger.messages.is_empty()) {
-        cfg.desk.slack_threads = true;
+        read.threads = true;
+        read.direct |= r.trigger.messages == "direct";
         every |= r.trigger.messages == "mentions";
-        cfg.desk.slack_direct |= r.trigger.messages == "direct";
     }
+    // One that is switched off can still be tried.
+    read = Kinds { direct: read.direct || show.direct, threads: read.threads || show.threads };
     let me = cfg.desk.slack_user.trim().to_string();
     // Until the user says who they are, nothing is theirs.
     if me.is_empty() {
@@ -132,7 +145,8 @@ pub(crate) async fn everything(e: &Engine) -> Result<(Vec<SlackMessage>, String)
     }
 
     // A bot only has conversations of its own.
-    let direct = cfg.desk.slack_direct && slack_as(&token) == "user";
+    let personal = slack_as(&token) == "user";
+    let direct = read.direct && personal;
     seen.note.clear();
     if direct {
         if let Err(why) = look_at_dms(&ep, &mut seen, &me, since).await {
@@ -144,13 +158,16 @@ pub(crate) async fn everything(e: &Engine) -> Result<(Vec<SlackMessage>, String)
         }
     }
     seen.failed.clear();
-    if !cfg.desk.slack_threads {
+    if !read.threads {
         seen.threads.clear();
     }
-    if cfg.desk.slack_threads {
+    if read.threads {
         // Not from a channel the user has since taken off the list.
         let here = |c: &Channel| if c.why.is_empty() { chosen.contains(&c.id) } else { direct };
         look_at_threads(&ep, &mut seen, &me, since, roots, every, here).await;
+    }
+    if show.threads {
+        let here = |c: &Channel| if c.why.is_empty() { chosen.contains(&c.id) } else { show.direct && personal };
         for (key, t) in seen.threads.iter().filter(|(_, t)| t.mine && here(&t.channel)) {
             let mut open = t.open.clone();
             // The message that began it, or one sent to the channel too, belongs to the thread. What was read
@@ -173,11 +190,11 @@ pub(crate) async fn everything(e: &Engine) -> Result<(Vec<SlackMessage>, String)
             }
         }
     }
-    for c in seen.dms.iter().filter(|_| direct) {
+    for c in seen.dms.iter().filter(|_| show.direct && personal) {
         let Some(d) = seen.direct.get(&c.id) else { continue };
         // One can be answered in a thread below it. A reply that was sent here too is on the thread's line.
         let open: Vec<&Value> = d.open.iter().filter(|m| {
-            let on_line = m["ts"] != root_of(m) && cfg.desk.slack_threads && seen.threads.get(&(c.id.clone(), root_of(m).to_string())).is_some_and(|t| t.mine);
+            let on_line = m["ts"] != root_of(m) && show.threads && seen.threads.get(&(c.id.clone(), root_of(m).to_string())).is_some_and(|t| t.mine);
             let answered = on_line || seen.answered(&c.id, m, &me);
             ts(m) >= since && !answered
         }).collect();
@@ -189,7 +206,7 @@ pub(crate) async fn everything(e: &Engine) -> Result<(Vec<SlackMessage>, String)
         all.push(SlackMessage { why: "mention".into(), ..said(e, &ep, c, &[m]).await });
     }
     all.sort_by(|a, b| slack_time(&b.latest).cmp(&slack_time(&a.latest)).then_with(|| b.ts.cmp(&a.ts)));
-    Ok((all, seen.note.clone()))
+    Ok((all, if show.direct { seen.note.clone() } else { String::new() }))
 }
 
 fn ts(m: &Value) -> u64 {
@@ -419,17 +436,28 @@ impl SlackMessage {
     }
 }
 
-/// The newest message of a channel that names the user, also when it is answered, to try a routine on.
-pub(crate) async fn last_mention(e: &Engine) -> Result<Option<SlackMessage>, String> {
+/// The newest message that names the user and fits, also when it is answered, to try a routine on. In the channels Tota
+/// reads, and in the threads there that someone wrote in during the last day.
+pub(crate) async fn last_mention(e: &Engine, fits: impl Fn(&SlackMessage) -> bool) -> Result<Option<SlackMessage>, String> {
     let ep = slack(e).ok_or("Slack is not connected.")?;
     let me = e.config().desk.slack_user.trim().to_string();
-    let all = slack_raw(e, &e.config().channels(), "100").await?;
-    let named = |m: &&Value| human(m) && m["user"] != me.as_str() && mentions(m["text"].as_str().unwrap_or(""), &me);
-    let last = all.iter().flat_map(|(c, messages)| messages.iter().filter(named).map(move |m| (c, m))).max_by_key(|(_, m)| ts(m));
-    Ok(match last {
-        Some((c, m)) => Some(SlackMessage { why: "mention".into(), ..said(e, &ep, c, &[m]).await }),
-        None => None,
-    })
+    let mut all: Vec<(Channel, Value, String)> = vec![];
+    for (c, messages) in slack_raw(e, &e.config().channels(), "100").await? {
+        for thread in below(e, &ep, &c, &messages, now_ms().saturating_sub(REPLIES_MS)).await {
+            let root = thread.first().map_or(String::new(), |m| root_of(m).into());
+            all.extend(thread.into_iter().skip(1).map(|m| (c.clone(), m, root.clone())));
+        }
+        all.extend(messages.into_iter().map(|m| (c.clone(), m.clone(), root_of(&m).into())));
+    }
+    all.retain(|(_, m, _)| human(m) && m["user"] != me.as_str() && mentions(m["text"].as_str().unwrap_or(""), &me));
+    all.sort_by_key(|(_, m, _)| std::cmp::Reverse(ts(m)));
+    for (c, m, thread) in all {
+        let one = SlackMessage { why: "mention".into(), thread, ..said(e, &ep, &c, &[&m]).await };
+        if fits(&one) {
+            return Ok(Some(one));
+        }
+    }
+    Ok(None)
 }
 
 /// Threads of the channels that routines watch, by channel and first message: the newest reply, and what was read.

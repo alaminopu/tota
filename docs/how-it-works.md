@@ -57,7 +57,7 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 **Run now** tries a routine on the newest thing that matches, new or not, and opens the task. When nothing matches, the task only reads: it checks whether your instructions can be followed in this project, and what is missing.
 
-A Slack routine starts from messages that mention you, direct messages to you, or what is said in one channel, private ones you are in included. With a word to look for, replies in a channel's threads count too. Alerts and other messages from apps count when you tick them. A direct message waits until the other person has stopped typing for a moment, and one you already answered starts nothing.
+A Slack routine starts from messages that mention you in the channels Tota reads (all you chose in **Integrations → Slack**, or up to 15 you are in), direct messages to you, or what is said in one channel, private ones you are in included. With a word to look for, replies in a channel's threads count too. Alerts and other messages from apps count when you tick them. A direct message waits until the other person has stopped typing for a moment, and one you already answered starts nothing.
 
 ## Your day
 

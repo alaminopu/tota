@@ -376,6 +376,9 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
           </select>
         </label>
       </div>
+      {t.kind === 'slack' && t.messages === 'mentions' && known.config && (
+        <p className="dim form-note">Looks in {known.config.slackChannels?.trim() || 'up to 15 channels you are in'}. You choose them in Integrations, Slack.</p>
+      )}
       {t.kind === 'slack' && !t.messages && (
         <label className="check">
           <input type="checkbox" checked={!!t.bots} onChange={(e) => trig({ bots: e.target.checked })} />
