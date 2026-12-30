@@ -12,7 +12,8 @@ static SCOPES: AtomicBool = AtomicBool::new(true);
 static FAILS: AtomicBool = AtomicBool::new(false);
 /// They share the conversations above.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static ASKED: AtomicUsize = AtomicUsize::new(0);
+/// The threads that were read. Other tests read some of them meanwhile.
+static ASKED: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 /// What Slack adds to the message a thread is under. It names the first few people only.
 fn as_root(root: &mut Value, t: &[Value]) {
@@ -42,7 +43,7 @@ pub fn service(path: &str) -> Option<Value> {
         return Some(json!({ "ok": false, "error": "internal_error" }));
     }
     if path.contains("conversations.replies") {
-        ASKED.fetch_add(1, Ordering::SeqCst);
+        ASKED.lock().unwrap().push(arg("ts"));
         // In parts, each with the first message on top.
         let after: f64 = arg("oldest").parse().unwrap_or(0.0);
         let mut all = talk.get(&format!("{channel}/{}", arg("ts"))).cloned().unwrap_or_default();
@@ -133,9 +134,13 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     assert_eq!((all[3].3.thread.as_str(), &all[3].3.ts, &all[3].3.latest, &all[0].3.thread), ("", &at(70), &at(60), &a));
 
     // Threads are read again only when something was said.
-    let asked = ASKED.load(Ordering::SeqCst);
-    read().await;
-    assert_eq!(ASKED.load(Ordering::SeqCst), asked);
+    let mut still = false;
+    for _ in 0..5 {
+        ASKED.lock().unwrap().clear();
+        read().await;
+        still |= ASKED.lock().unwrap().is_empty();
+    }
+    assert!(still);
 
     // Answered, they go. Named in a thread is a mention.
     TALK.lock().unwrap().get_mut("D1").unwrap().push(m("UME", 4, "on it"));
@@ -235,15 +240,14 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
         read().await;
     }
     let ends = |all: Vec<(String, String, String, tota_lib::integrations::SlackMessage)>, with: &str| all.iter().any(|x| x.3.thread == long && x.2.ends_with(with));
-    let count = || ASKED.swap(0, Ordering::SeqCst);
-    count();
+    // Only this test's user is in these, so nobody else reads them.
+    let count = |ts: &str| std::mem::take(&mut *ASKED.lock().unwrap()).iter().filter(|x| *x == ts).count();
+    count(&long);
     assert!(ends(read().await.0, "no 249."));
-    // Only the ones that are no longer among the channel's newest messages.
-    let idle = count();
-    assert!(idle <= 2, "{idle}");
+    assert_eq!(count(&long), 0);
     TALK.lock().unwrap().get_mut(&format!("C1/{long}")).unwrap().push(m("U9", 3, "news"));
     assert!(ends(read().await.0, "news"));
-    assert_eq!(count(), idle + 1);
+    assert_eq!(count(&long), 1);
     TALK.lock().unwrap().remove(&format!("C1/{long}"));
 
     // Two in the same thousandth of a second are two. A deleted one goes, and is not asked for again.
@@ -257,10 +261,9 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     assert_eq!(line().await, "one\ntwo");
     edit(&|t| drop(t.pop()));
     assert_eq!(line().await, "one");
-    count();
+    count(&i);
     line().await;
-    // The long thread is now one of those that left the channel.
-    assert_eq!(count(), idle + 1);
+    assert_eq!(count(&i), 0);
     TALK.lock().unwrap().remove(&format!("C1/{i}"));
 
     // Many the user is in go on at once, next to new ones in a busy channel. None of theirs has to wait.
