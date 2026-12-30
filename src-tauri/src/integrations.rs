@@ -424,7 +424,7 @@ pub(crate) fn readable(e: &Engine, raw: &str) -> String {
         if let Some(id) = target.strip_prefix('@') {
             let names = e.slack_names.lock().unwrap();
             out.push('@');
-            out.push_str(names.get(id).map(String::as_str).unwrap_or(if label.is_empty() { id } else { label }));
+            out.push_str(names.get(id).map(String::as_str).filter(|n| *n != id || label.is_empty()).unwrap_or(if label.is_empty() { id } else { label }));
         } else if target.starts_with('#') {
             out.push('#');
             out.push_str(label);
