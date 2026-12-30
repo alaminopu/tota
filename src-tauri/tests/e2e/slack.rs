@@ -430,8 +430,19 @@ async fn routines_start_from_every_kind_of_slack_message() {
     routines::tick(&t.engine).await;
     let got = t.started("direct");
     assert!(got.len() == 1 && got[0].0.contains("is the api down?") && got[0].1.ts.is_empty() && got[0].1.channel == "D7", "{got:?}");
-    // They are still not on Today, where the user turned them off.
-    assert!(inbox(&t.engine, &t.repo.display().to_string()).await.slack.items.iter().all(|m| m.why == "mention"));
+    // They are still not on Today, where the user turned them off. Neither is a mention in a thread, while a routine reads those.
+    let listed = || async { inbox(&t.engine, &t.repo.display().to_string()).await.slack.items };
+    let mentions = Routine { trigger: tota_lib::store::Trigger { kind: "slack".into(), messages: "mentions".into(), ..Default::default() }, id: "more".into(), ..t.engine.routines().remove(0) };
+    t.engine.update_routines(|all| all.push(mentions)).unwrap();
+    assert!(listed().await.iter().all(|m| m.why == "mention" && !m.text.contains("ping")), "{:?}", listed().await);
+
+    // What was said between saving a routine and its first look is new, however soon that was.
+    let fresh: Routine = serde_json::from_value(json!({ "id": "soon", "title": "soon", "enabled": true, "workspace": t.repo.display().to_string(), "mode": "ask", "instruction": "ECHO", "createdAt": (now - 75) * 1000, "trigger": { "kind": "slack", "messages": "direct" } })).unwrap();
+    t.engine.update_routines(|all| *all = vec![fresh]).unwrap();
+    routines::tick(&t.engine).await;
+    routines::tick(&t.engine).await;
+    let got = t.started("soon");
+    assert!(got.len() == 1 && got[0].0.contains("is the api down?"), "{got:?}");
 
     // A word in a channel, also in a thread, with what was said before it. Names count as they are shown.
     watching(&t, "word", json!({ "channel": "#eng", "keyword": "@sam" })).await;

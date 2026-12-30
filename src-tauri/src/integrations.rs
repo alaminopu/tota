@@ -392,7 +392,8 @@ pub(crate) async fn user_name(e: &Engine, ep: &Endpoint, id: &str) -> String {
     }
     let name = match ep.slack_get("users.info", &[("user", id)]).await {
         Ok(v) => person_name(&v["user"]).unwrap_or_else(|| id.into()),
-        Err(_) => id.into(),
+        // Not kept, so that it is asked for again once Slack is back.
+        Err(_) => return id.into(),
     };
     e.slack_names.lock().unwrap().insert(id.into(), name.clone());
     name
