@@ -4,6 +4,7 @@ export type Access = 'read' | 'plan' | 'edit' | 'free' | 'auto';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
 
 export interface Message {
+  step?: FlowStep;
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'change';
   text: string;
@@ -198,7 +199,16 @@ export interface Day {
   spentUsd: number;
 }
 
+export interface FlowStep {
+  id: 'plan' | 'reproduce' | 'code' | 'test' | 'review' | 'fix' | 'pr';
+  name: string;
+  state: 'done' | 'now' | 'todo' | 'failed';
+  note?: string;
+}
+
 export interface Run {
+  /** The steps it goes through, if it has a workflow. */
+  flow?: FlowStep[];
   /** Its place in the project's queue, lowest first, until its turn. */
   line?: number | null;
   /** What the first one in the queue waits for. */

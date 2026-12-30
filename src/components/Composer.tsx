@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, ListPlus, Pencil, Rocket } from 'lucide-react';
+import { ArrowUp, Bug, Sparkles, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, ListPlus, Pencil, Rocket } from 'lucide-react';
 import type { Access, Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -186,6 +186,7 @@ export default function Composer({
     drafts.setSending((s) => ({ ...s, [key]: false }));
   };
 
+  const [flow, setFlow] = useState<'feature' | 'bug' | 'none'>('feature');
   if (closed) return null;
   return (
     <div
@@ -238,6 +239,19 @@ export default function Composer({
                 ))}
               </div>
             </>
+          )}
+          {!run && !small && mode === 'code' && (
+            <Picker
+              label="Workflow"
+              className="access"
+              value={flow}
+              options={[
+                { value: 'feature', label: 'Feature', icon: <Sparkles size={14} />, note: 'Plan, code, test, review, fix, then a pull request' },
+                { value: 'bug', label: 'Bug fix', icon: <Bug size={14} />, note: 'First a test that shows the bug, then the fix' },
+                { value: 'none', label: 'No workflow', icon: <Pencil size={14} />, note: 'The agent decides how it works, as now' },
+              ]}
+              onChange={setFlow}
+            />
           )}
           {(canSwitch || edits) && (
             <Picker

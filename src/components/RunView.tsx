@@ -35,6 +35,7 @@ import ReportView from './Report';
 import Pages, { PageCard } from './Page';
 import { isPage, pagesOf } from '../lib/page';
 import { putAway } from './Today';
+import { FlowBar, FlowMark } from './Flow';
 import { FamilyTree, ThreadCard, threadOf } from './Family';
 import { awaited, family } from '../lib/tasks';
 import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
@@ -200,6 +201,8 @@ export default function RunView({
         </button>
         <Menu items={menu} />
       </header>
+
+      {run.flow && <FlowBar steps={run.flow} />}
 
       {(hasFolder || report || prUrl || pages.length > 0) && (
       <div className="tabs" role="tablist" ref={tabs}>
@@ -468,6 +471,7 @@ function Note({ text }: { text: string }) {
 }
 
 const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run: string; m: Message; onOpen: (id: string) => void; onSettings: () => void }) {
+  if (m.step) return <FlowMark m={m} />;
   if (m.role === 'user' && m.from) {
     const { id, title, workspace } = m.from;
     return (

@@ -1230,3 +1230,21 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .day-starts > div { display: flex; align-items: center; gap: 12px; }
 .day-starts .dim { font-size: 12.5px; white-space: nowrap; }
 .day-plan .desk-main .run-title, .day-starts .run-title { white-space: normal; }
+
+/* The steps of a workflow. */
+.flow { display: flex; margin: 0 0 20px; padding: 12px 14px; border-radius: 12px; list-style: none; background: var(--subtle); }
+.flow-step { position: relative; display: flex; flex: 1; align-items: flex-start; gap: 9px; min-width: 0; padding-right: 14px; }
+.flow-step:last-child { flex: 0 0 auto; padding-right: 0; }
+.flow-dot { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--hover); color: var(--ink-3); box-shadow: 0 0 0 1px var(--line); }
+.flow .done .flow-dot, .flow-mark.done .flow-dot { background: var(--sage-bg); color: var(--sage); box-shadow: none; }
+.flow .failed .flow-dot, .flow-mark.failed .flow-dot { background: var(--coral-bg); color: var(--coral); box-shadow: none; }
+.flow .now .flow-dot, .flow-mark.now .flow-dot { background: var(--accent); color: #fff; box-shadow: 0 0 0 4px var(--accent-bg); }
+.flow-text { display: flex; flex-direction: column; min-width: 0; font-size: 12px; line-height: 1.35; }
+.flow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.flow .todo .flow-name { color: var(--ink-3); font-weight: 500; }
+.flow-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+.flow .failed .flow-note { color: var(--coral); }
+.flow .now .flow-note { color: var(--accent-ink); }
+.flow-mark { display: flex; align-items: center; gap: 9px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.flow-mark strong { white-space: nowrap; }
+.flow-said { color: var(--ink-2); }
