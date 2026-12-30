@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// After the last one, in every project, so that a place never has to change.
-pub(crate) fn last(runs: &HashMap<String, Run>) -> u64 {
+pub fn last(runs: &HashMap<String, Run>) -> u64 {
     runs.values().filter_map(|r| r.line).max().map_or(1, |n| n + 1)
 }
 
@@ -32,6 +32,23 @@ pub(crate) fn holds(runs: &HashMap<String, Run>, r: &Run) -> Option<String> {
     None
 }
 
+/// Take a slot, if this task may start now. In one step, so nothing can change in between.
+pub fn claim(runs: &mut HashMap<String, Run>, id: &str, paused: bool, max: usize, now: u64) -> bool {
+    if runs.values().filter(|r| r.status == Status::Running).count() >= max {
+        return false;
+    }
+    // Whoever asked for it may have done so just before the pause.
+    if paused || runs.get(id).is_some_and(|r| r.lined() && holds(runs, r).is_some()) {
+        return false;
+    }
+    let Some(r) = runs.get_mut(id) else { return true };
+    if r.line.take().is_some() {
+        (r.line_why, r.line_at) = (String::new(), Some(now));
+    }
+    r.status = Status::Running;
+    true
+}
+
 /// The first tasks of each queue are waited for again after a start of the app.
 pub fn resume(e: &Arc<Engine>) {
     for r in e.list_runs().iter().filter(|r| r.lined()) {
@@ -48,17 +65,20 @@ pub fn start_now(e: &Engine, id: &str) -> Result<(), String> {
     }
 }
 
+/// Who changes places to put a project's queue in this order.
+pub fn places(runs: &HashMap<String, Run>, place: &str, ids: &[String]) -> Vec<(String, u64)> {
+    let mut all: Vec<&Run> = runs.values().filter(|r| r.lined() && r.workspace == place).collect();
+    all.sort_by_key(|r| r.line);
+    let places: Vec<u64> = all.iter().filter_map(|r| r.line).collect();
+    all.sort_by_key(|r| ids.iter().position(|id| *id == r.id).unwrap_or(usize::MAX));
+    all.iter().zip(places).filter(|(r, to)| r.line != Some(*to)).map(|(r, to)| (r.id.clone(), to)).collect()
+}
+
 /// Put one project's queue in this order. What the caller did not know of stays behind the rest.
 pub fn order(e: &Engine, ids: &[String]) -> Result<(), String> {
     let first = ids.first().ok_or("Say in which order.")?;
     let place = e.get_run(first)?.workspace;
-    e.reline(|runs| {
-        let mut all: Vec<&Run> = runs.values().filter(|r| r.lined() && r.workspace == place).collect();
-        all.sort_by_key(|r| r.line);
-        let places: Vec<u64> = all.iter().filter_map(|r| r.line).collect();
-        all.sort_by_key(|r| ids.iter().position(|id| *id == r.id).unwrap_or(usize::MAX));
-        all.iter().zip(places).filter(|(r, to)| r.line != Some(*to)).map(|(r, to)| (r.id.clone(), to)).collect()
-    });
+    e.reline(|runs| places(runs, &place, ids));
     Ok(())
 }
 

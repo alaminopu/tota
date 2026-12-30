@@ -65,6 +65,10 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
 
+The queue, pause and restart have a model in `src-tauri/tests/e2e/model.rs`. [Stateright](https://github.com/stateright/stateright) goes through every order in which things can happen to three tasks, and says which steps lead to a broken rule. The model decides with the real code of `line.rs`. A second test takes the real engine through the same steps and compares the two, so the model can't drift from it. `TOTA_SEED=40 cargo test --test e2e the_engine_does` tries other steps. When you add something that starts, stops or holds a task, add it to `Act`.
+
+Rules about access and about text from others are tried on generated input with [proptest](https://github.com/proptest-rs/proptest), next to the other unit tests.
+
 `TOTA_LIVE_CLAUDE=haiku cargo test --test e2e live_claude -- --ignored --nocapture` runs one small task with the Claude Code you are signed in to. It uses a little of your plan.
 
 `TOTA_LIVE_PR=https://github.com/owner/repo/pull/1 cargo test --test e2e live_pr -- --ignored --nocapture` reads a real pull request with your `gh` sign-in.

@@ -15,6 +15,7 @@ mod proposals;
 mod sentry;
 mod line;
 mod manage;
+mod model;
 mod slack;
 mod term;
 mod threads;
@@ -140,6 +141,9 @@ fn script(messages: &[Value]) -> Value {
     let last = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(0);
     let prompt = text(&messages[last]);
     let step = messages[last..].iter().filter(|m| m["role"] == "assistant").count();
+    if let Some(order) = model::order(&prompt) {
+        return order;
+    }
     let users = messages.iter().filter(|m| m["role"] == "user").count();
     let name = prompt.split_whitespace().next().unwrap_or("");
     let evidence = call("submit_evidence", json!({ "summary": "Added a file", "verification": "Read it back", "prTitle": "Add hello" }));
@@ -367,6 +371,11 @@ async fn serve(mut s: tokio::net::TcpStream) {
     };
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if let Some(name) = model::held(&body)
+        && !model::released(&name, &mut s).await
+    {
+        return;
+    }
     let (code, kind, out) = if path == "/claude/step" {
         (200, "application/json", script(body["messages"].as_array().map(Vec::as_slice).unwrap_or(&[])).to_string())
     } else if let Some(r) = service(&path, &head, &body) {
