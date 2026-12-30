@@ -436,6 +436,30 @@ impl SlackMessage {
     }
 }
 
+/// The newest message that names the user and fits, also when it is answered, to try a routine on. In the channels Tota
+/// reads, and in the threads there that someone wrote in during the last day.
+pub(crate) async fn last_mention(e: &Engine, fits: impl Fn(&SlackMessage) -> bool) -> Result<Option<SlackMessage>, String> {
+    let ep = slack(e).ok_or("Slack is not connected.")?;
+    let me = e.config().desk.slack_user.trim().to_string();
+    let mut all: Vec<(Channel, Value, String)> = vec![];
+    for (c, messages) in slack_raw(e, &e.config().channels(), "100").await? {
+        for thread in below(e, &ep, &c, &messages, now_ms().saturating_sub(REPLIES_MS)).await {
+            let root = thread.first().map_or(String::new(), |m| root_of(m).into());
+            all.extend(thread.into_iter().skip(1).map(|m| (c.clone(), m, root.clone())));
+        }
+        all.extend(messages.into_iter().map(|m| (c.clone(), m.clone(), root_of(&m).into())));
+    }
+    all.retain(|(_, m, _)| human(m) && m["user"] != me.as_str() && mentions(m["text"].as_str().unwrap_or(""), &me));
+    all.sort_by_key(|(_, m, _)| std::cmp::Reverse(ts(m)));
+    for (c, m, thread) in all {
+        let one = SlackMessage { why: "mention".into(), thread, ..said(e, &ep, &c, &[&m]).await };
+        if fits(&one) {
+            return Ok(Some(one));
+        }
+    }
+    Ok(None)
+}
+
 /// Threads of the channels that routines watch, by channel and first message: the newest reply, and what was read.
 pub(crate) type Below = HashMap<(String, String), (String, Vec<Value>)>;
 

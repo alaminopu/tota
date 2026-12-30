@@ -121,7 +121,7 @@ function describe(t: Trigger): string {
 let parked: { project?: string; routine: Routine } | null = null;
 
 /** All routines, or with `project` only that one's. */
-export default function RoutinesView({ tota, project, onOpen, onShowToday, onConnect }: { tota: Tota; project?: string; onOpen: (id: string) => void; onShowToday: () => void; onConnect: (s: Service) => void }) {
+export default function RoutinesView({ tota, project, onOpen, onConnect }: { tota: Tota; project?: string; onOpen: (id: string) => void; onConnect: (s: Service) => void }) {
   const [editing, setEditing] = useState<Routine | null>(() => (parked && parked.project === project ? parked.routine : null));
   useEffect(() => {
     if (parked?.project === project) parked = null;
@@ -198,13 +198,8 @@ export default function RoutinesView({ tota, project, onOpen, onShowToday, onCon
             <Act
               icon={Play}
               tone="sage"
-              name="Run now, on the latest match"
-              onClick={() =>
-                void tota.attempt(async () => {
-                  await api.runRoutine(r.id);
-                  onShowToday();
-                })
-              }
+              name={r.trigger.kind === 'schedule' ? 'Run now' : 'Run now, on the latest match. Without one, a read-only try-out'}
+              onClick={() => void tota.attempt(async () => onOpen((await api.runRoutine(r.id)).id))}
             />
             <Menu
               items={[

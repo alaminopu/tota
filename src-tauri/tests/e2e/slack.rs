@@ -382,7 +382,7 @@ async fn watching(t: &T, id: &str, trigger: Value) {
 
 impl T {
     fn started(&self, routine: &str) -> Vec<(String, tota_lib::store::Source)> {
-        self.engine.list_runs().into_iter().filter(|r| r.routine_id.as_deref() == Some(routine)).map(|r| (self.engine.get_run(&r.id).unwrap().messages[0].text.clone(), r.source.unwrap())).collect()
+        self.engine.list_runs().into_iter().filter(|r| r.routine_id.as_deref() == Some(routine)).map(|r| (self.engine.get_run(&r.id).unwrap().messages[0].text.clone(), r.source)).filter_map(|(text, s)| Some((text, s?))).collect()
     }
 }
 
@@ -428,6 +428,21 @@ async fn routines_start_from_every_kind_of_slack_message() {
     routines::tick(&t.engine).await;
     assert_eq!(t.started("mentions").len(), 2);
 
+    // "Run now" takes the last one, also once it is answered.
+    say(&format!("C1/{a}"), m("UME", 75, "done"));
+    say(&format!("C1/{b}"), m("UME", 74, "done"));
+    let now_on = |word: &'static str| {
+        t.engine.update_routines(|all| all[0].trigger.keyword = word.into()).unwrap();
+        async { t.engine.get_run(&routines::run_now(&t.engine, "mentions").await.unwrap().id).unwrap() }
+    };
+    let r = now_on("").await;
+    assert!(r.messages[0].text.contains("ping") && r.source.unwrap().ts == a, "in a thread");
+    let r = now_on("old").await;
+    assert!(r.messages[0].text.contains("an old mention") && r.source.unwrap().ts == b, "further back, when that has the word");
+    // What was chosen for Slack once says nothing about another trigger.
+    t.engine.update_routines(|all| all[0].trigger.kind = "linear".into()).unwrap();
+    assert!(!routines::run_now(&t.engine, "mentions").await.is_ok_and(|r| r.source.is_some_and(|s| s.kind == "slack")));
+
     // Direct messages: only with the user's own token, and only once the other is done typing.
     let r = Routine { trigger: tota_lib::store::Trigger { kind: "slack".into(), messages: "direct".into(), ..Default::default() }, ..t.engine.routines().remove(0) };
     t.engine.update_routines(|all| *all = vec![r]).unwrap();
@@ -435,6 +450,13 @@ async fn routines_start_from_every_kind_of_slack_message() {
     assert!(trouble(&t).contains("your own Slack token"), "{}", trouble(&t));
     t.engine.update_secrets(|s| s.slack_token = "xoxp-r".into()).unwrap();
     watching(&t, "direct", json!({ "messages": "direct" })).await;
+    // Nothing to run on is no reason not to try it. That only reads, whatever the routine may do.
+    t.engine.update_routines(|all| (all[0].mode, all[0].autopilot, all[0].trigger.keyword) = ("code".into(), true, "nobody says this".into())).unwrap();
+    let run = routines::run_now(&t.engine, "direct").await.unwrap();
+    assert!(!run.edits() && !run.autopilot && run.source.is_none() && run.title.starts_with("Try-out") && t.engine.routines()[0].history.last().unwrap().run_id == Some(run.id));
+    let mut only = t.engine.routines().remove(0);
+    (only.id, only.mode, only.autopilot, only.trigger.keyword) = ("direct".into(), "ask".into(), false, String::new());
+    t.engine.update_routines(|all| *all = vec![only]).unwrap();
     say("D7", m("U9", 70, "is the api down?"));
     say("D8", m("U8", 0, "hey"));
     routines::tick(&t.engine).await;
