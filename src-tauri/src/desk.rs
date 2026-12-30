@@ -117,8 +117,8 @@ pub struct Desk {
 /// An item as its service gave it, with what the agent needs to work on it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct Found {
-    item: DeskItem,
+pub(crate) struct Found {
+    pub(crate) item: DeskItem,
     /// What was asked: `linear`, `jira`, `sentry`, `slack`, or a project's folder for GitHub and GitLab.
     place: String,
     /// The whole description or message.
@@ -711,11 +711,10 @@ fn from_issue(i: api::Issue, service: &str) -> Found {
     }
 }
 
-fn from_message(m: api::SlackMessage, site: Option<&str>) -> Found {
+pub(crate) fn from_message(m: api::SlackMessage, site: Option<&str>) -> Found {
     let within = if m.thread.is_empty() || m.thread == m.ts { String::new() } else { format!("?thread_ts={}&cid={}", m.thread, m.channel_id) };
     let url = site.map(|s| format!("{s}/archives/{}/p{}{within}", m.channel_id, m.ts.replace('.', ""))).unwrap_or_default();
-    // No channel can be called that: their names have no spaces.
-    let direct = m.channel.contains(' ');
+    let direct = m.is_direct();
     let kind = if m.why == "mention" { "mention" } else { "message" };
     Found {
         place: "slack".into(),

@@ -3,7 +3,8 @@
 
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::integrations as api;
-use crate::store::{Channels, Firing, Routine, Run, Source};
+use crate::slack;
+use crate::store::{Firing, Routine, Run, Source};
 use crate::util::{is_today, now_ms};
 use chrono::{DateTime, Datelike, Local, NaiveTime};
 use std::collections::HashSet;
@@ -15,7 +16,12 @@ struct Event {
     title: String,
     context: String,
     source: Option<Source>,
+    /// Someone may still be typing the rest of it.
+    fresh: bool,
 }
+
+/// People write a direct message in several short ones. They should not be a task each.
+const TYPING_MS: u64 = 45_000;
 
 pub fn spawn(engine: Arc<Engine>) {
     tokio::spawn(async move {
@@ -103,7 +109,7 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
         return mark(engine, &r.id, Some(events.into_iter().map(|e| e.key).collect()), false);
     };
     let seen: HashSet<&String> = seen.iter().collect();
-    for ev in events.into_iter().rev().filter(|e| !seen.contains(&e.key)) {
+    for ev in events.into_iter().rev().filter(|e| !e.fresh && !seen.contains(&e.key)) {
         check_daily_limit(engine)?;
         // Record it first: a crash may skip an event but never repeat one.
         mark(engine, &r.id, Some(vec![ev.key.clone()]), true)?;
@@ -179,28 +185,60 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
     let t = &r.trigger;
     let keyword = t.keyword.trim().to_lowercase();
     match t.kind.as_str() {
-        "slack" => {
+        "slack" if t.messages.is_empty() => {
             let channels = api::parse_channels(&t.channel);
             if channels.is_empty() {
                 return Err("Choose a Slack channel for this routine.".into());
             }
-            let msgs = api::slack_messages(engine, &Channels { only: channels, also: vec![] }).await?;
+            // Someone who writes the word in a thread means it too. Without a word, every bit of talk would start a task.
+            let replies = (!keyword.is_empty()).then(|| r.created_at.max(now_ms().saturating_sub(slack::REPLIES_MS)));
+            let msgs = slack::said_in(engine, channels, replies, t.bots).await?;
             Ok(msgs
                 .into_iter()
-                // Ignoring bots keeps two agents from triggering each other.
-                .filter(|m| !m.is_bot && (keyword.is_empty() || m.text.to_lowercase().contains(&keyword)))
-                .map(|m| Event {
-                    key: format!("{}:{}", m.channel_id, m.ts),
-                    title: format!("#{}: {}", m.channel, m.text.lines().next().unwrap_or("")),
-                    context: untrusted_block(&format!("{} in Slack #{}", m.user, m.channel), &m.text),
-                    source: Some(Source {
-                        kind: "slack".into(),
-                        id: m.ts.clone(),
-                        label: format!("#{}", m.channel),
-                        channel: m.channel_id,
-                        ts: m.ts,
-                        ..Default::default()
-                    }),
+                .filter(|m| keyword.is_empty() || m.text.to_lowercase().contains(&keyword))
+                .map(|m| {
+                    let place = format!("Slack #{}", m.channel);
+                    let before = if m.before.is_empty() { String::new() } else { format!("\n\n{}", untrusted_block(&format!("the thread before that, in {place}"), &m.before)) };
+                    Event {
+                        key: format!("{}:{}", m.channel_id, m.ts),
+                        title: format!("#{}: {}", m.channel, m.text.lines().next().unwrap_or("")),
+                        context: untrusted_block(&format!("{} in {place}", m.user), &m.text) + &before,
+                        source: Some(Source { kind: "slack".into(), id: m.ts, label: format!("#{}", m.channel), channel: m.channel_id, ts: m.thread, ..Default::default() }),
+                        fresh: false,
+                    }
+                })
+                .collect())
+        }
+        "slack" => {
+            let direct = t.messages == "direct";
+            if engine.config().desk.slack_user.trim().is_empty() {
+                return Err("Tota doesn’t know which person in Slack you are. Choose yourself in Settings, Integrations.".into());
+            }
+            if direct && api::slack_as(&engine.secrets().slack_token) != "user" {
+                return Err("Direct messages need your own Slack token, not a bot’s.".into());
+            }
+            let (all, note) = slack::everything(engine).await?;
+            if direct && !note.is_empty() && !all.iter().any(|m| m.is_direct()) {
+                return Err(note);
+            }
+            let site = api::slack_site(engine).await;
+            Ok(all
+                .into_iter()
+                .filter(|m| if direct { m.is_direct() } else { m.why == "mention" })
+                .filter(|m| keyword.is_empty() || m.text.to_lowercase().contains(&keyword))
+                .map(|m| {
+                    // What others add below a mention is not another one.
+                    let key = format!("{}:{}", m.channel_id, if direct { &m.latest } else { &m.named });
+                    let fresh = direct && now_ms().saturating_sub(api::slack_time(&m.latest)) < TYPING_MS;
+                    let (user, text) = (m.user.clone(), m.text.clone());
+                    let item = crate::desk::from_message(m, site.as_deref()).item;
+                    Event {
+                        key,
+                        title: format!("{}: {}", item.source.label, item.title),
+                        context: untrusted_block(&format!("{user} in Slack ({})", item.source.label), &text),
+                        source: Some(item.source),
+                        fresh,
+                    }
                 })
                 .collect())
         }
@@ -222,6 +260,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                     title: format!("{} {}", i.identifier, i.title),
                     context: untrusted_block(&format!("{name} issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
                     source: Some(Source { kind: kind.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
+                    fresh: false,
                 })
                 .collect())
         }
@@ -236,6 +275,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                     title: format!("{} {}", source.label, p.title),
                     context: untrusted_block(&format!("{} by {}", source.pull_name(), p.author), &p.title),
                     source: Some(source),
+                    fresh: false,
                 }
             })
             .collect()),
@@ -334,7 +374,8 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     }
     let t = &r.trigger;
     match t.kind.as_str() {
-        "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
+        "slack" if !matches!(t.messages.as_str(), "" | "mentions" | "direct") => Err("Choose which Slack messages start it.".into()),
+        "slack" if t.messages.is_empty() && api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
         "schedule" if t.days.iter().any(|d| !(1..=7).contains(d)) => Err("Choose days from Monday to Sunday.".into()),
         "slack" | "linear" | "jira" | "sentry" | "github" | "schedule" => Ok(()),

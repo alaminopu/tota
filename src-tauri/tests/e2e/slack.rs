@@ -10,6 +10,8 @@ use tota_lib::slack::FRESH_MS;
 static TALK: Mutex<BTreeMap<String, Vec<Value>>> = Mutex::new(BTreeMap::new());
 static SCOPES: AtomicBool = AtomicBool::new(true);
 static FAILS: AtomicBool = AtomicBool::new(false);
+/// They share the conversations above.
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static ASKED: AtomicUsize = AtomicUsize::new(0);
 
 /// What Slack adds to the message a thread is under. It names the first few people only.
@@ -86,6 +88,8 @@ pub fn service(path: &str) -> Option<Value> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn direct_messages_and_threads_wait_until_they_are_answered() {
+    let _one = ONE.lock().await;
+    TALK.lock().unwrap().clear();
     let Some(t) = setup("slack-direct") else { return };
     FRESH_MS.store(0, Ordering::SeqCst);
     let now = tota_lib::util::now_ms() / 1000;
@@ -173,9 +177,9 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
 
     // A long one is cut, but not what it began with, nor what names the user.
     let long = at(1005);
-    let mut all: Vec<Value> = std::iter::once(m("U9", 1005, "<@UME> the question")).chain((0..30).map(|i| m("U8", 400 - i, &format!("reply {i}.")))).collect();
+    let mut all: Vec<Value> = std::iter::once(m("U9", 1005, "<@UME> UME the question")).chain((0..30).map(|i| m("U8", 400 - i, &format!("reply {i}.")))).collect();
     all[0]["subscribed"] = json!(true);
-    all[12]["text"] = json!("<@UME> in the middle");
+    all[12]["text"] = json!("<@UME> UME in the middle");
     put(&format!("C1/{long}"), all);
     let (all, _) = read().await;
     let text = &all.iter().find(|x| x.3.thread == long).unwrap().2;
@@ -352,4 +356,101 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     t.engine.save_config(cfg).unwrap();
     let (all, note) = read().await;
     assert!(note.is_empty() && all.is_empty(), "{all:?}");
+}
+
+/// A routine that starts from Slack messages of one kind, after its first look.
+async fn watching(t: &T, id: &str, trigger: Value) {
+    let mut trigger = trigger;
+    trigger["kind"] = json!("slack");
+    let r: Routine = serde_json::from_value(json!({ "id": id, "title": id, "enabled": true, "workspace": t.repo.display().to_string(), "mode": "ask", "instruction": "ECHO look", "trigger": trigger })).unwrap();
+    routines::validate(&r).unwrap();
+    t.engine.update_routines(|all| *all = vec![r]).unwrap();
+    routines::tick(&t.engine).await;
+    assert_eq!(t.engine.routines()[0].last_error, None);
+    assert!(t.started(id).is_empty(), "what is there already starts nothing");
+}
+
+impl T {
+    fn started(&self, routine: &str) -> Vec<(String, tota_lib::store::Source)> {
+        self.engine.list_runs().into_iter().filter(|r| r.routine_id.as_deref() == Some(routine)).map(|r| (self.engine.get_run(&r.id).unwrap().messages[0].text.clone(), r.source.unwrap())).collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn routines_start_from_every_kind_of_slack_message() {
+    let _one = ONE.lock().await;
+    TALK.lock().unwrap().clear();
+    let Some(t) = setup("slack-routines") else { return };
+    SCOPES.store(true, Ordering::SeqCst);
+    FAILS.store(false, Ordering::SeqCst);
+    FRESH_MS.store(0, Ordering::SeqCst);
+    let now = tota_lib::util::now_ms() / 1000;
+    let at = |ago: u64| format!("{}.000100", now - ago);
+    let m = |who: &str, ago: u64, text: &str| json!({ "user": who, "ts": at(ago), "text": text });
+    let say = |k: &str, v: Value| TALK.lock().unwrap().entry(k.into()).or_default().push(v);
+    let trouble = |t: &T| t.engine.routines()[0].last_error.clone().unwrap_or_default();
+    let (a, b) = (at(1000), at(1001));
+    say(&format!("C1/{a}"), m("U9", 1000, "deploy is slow"));
+    say(&format!("C1/{a}"), m("U8", 900, "routinely"));
+    say(&format!("C1/{b}"), m("U9", 1001, "<@UME> an old mention"));
+    say(&format!("C1/{b}"), m("U8", 901, "same here"));
+    say("D7", m("U9", 800, "an old question"));
+
+    // Nobody told Tota who the user is, so it says that instead of never starting.
+    let r: Routine = serde_json::from_value(json!({ "id": "m", "title": "m", "enabled": true, "workspace": t.repo.display().to_string(), "mode": "ask", "instruction": "ECHO", "trigger": { "kind": "slack", "messages": "mentions" } })).unwrap();
+    t.engine.update_routines(|all| *all = vec![r]).unwrap();
+    routines::tick(&t.engine).await;
+    assert!(trouble(&t).contains("which person in Slack"));
+    let mut cfg = t.engine.config();
+    // Off in the lists, but the routine asks for them.
+    (cfg.desk.slack_user, cfg.desk.slack_direct, cfg.desk.slack_threads, cfg.max_routine_runs_per_day) = ("UME".into(), false, false, 100);
+    t.engine.save_config(cfg).unwrap();
+
+    // Mentions, in a channel and in a thread. What others add below one is not another.
+    watching(&t, "mentions", json!({ "messages": "mentions" })).await;
+    say(&format!("C1/{a}"), m("U9", 100, "<@UME> can you look?"));
+    routines::tick(&t.engine).await;
+    say(&format!("C1/{a}"), m("U8", 90, "yes please"));
+    routines::tick(&t.engine).await;
+    let got = t.started("mentions");
+    assert!(got.len() == 1 && got[0].0.contains("can you look?") && got[0].1.ts == a && got[0].1.channel == "C1", "{got:?}");
+    say(&format!("C1/{a}"), m("U9", 80, "<@UME> ping"));
+    routines::tick(&t.engine).await;
+    assert_eq!(t.started("mentions").len(), 2);
+
+    // Direct messages: only with the user's own token, and only once the other is done typing.
+    let r = Routine { trigger: tota_lib::store::Trigger { kind: "slack".into(), messages: "direct".into(), ..Default::default() }, ..t.engine.routines().remove(0) };
+    t.engine.update_routines(|all| *all = vec![r]).unwrap();
+    routines::tick(&t.engine).await;
+    assert!(trouble(&t).contains("your own Slack token"), "{}", trouble(&t));
+    t.engine.update_secrets(|s| s.slack_token = "xoxp-r".into()).unwrap();
+    watching(&t, "direct", json!({ "messages": "direct" })).await;
+    say("D7", m("U9", 70, "is the api down?"));
+    say("D8", m("U8", 0, "hey"));
+    routines::tick(&t.engine).await;
+    let got = t.started("direct");
+    assert!(got.len() == 1 && got[0].0.contains("is the api down?") && got[0].1.ts.is_empty() && got[0].1.channel == "D7", "{got:?}");
+    // They are still not on Today, where the user turned them off.
+    assert!(inbox(&t.engine, &t.repo.display().to_string()).await.slack.items.iter().all(|m| m.why == "mention"));
+
+    // A word in a channel, also in a thread, with what was said before it. Names count as they are shown.
+    watching(&t, "word", json!({ "channel": "#eng", "keyword": "@sam" })).await;
+    t.engine.update_routines(|all| all[0].created_at = (now - 500) * 1000).unwrap();
+    say(&format!("C1/{a}"), m("U9", 60, "<@U8> over to you"));
+    routines::tick(&t.engine).await;
+    routines::tick(&t.engine).await;
+    let got = t.started("word");
+    assert!(got.len() == 1 && got[0].0.contains("@Sam over to you") && got[0].0.contains("deploy is slow") && got[0].1.ts == a, "{got:?}");
+
+    // Alerts of apps, when wanted, and never what Tota itself wrote.
+    let alert = |ts: u64, user: &str| json!({ "bot_id": "B1", "user": user, "username": "Pager", "ts": at(ts), "text": "", "attachments": [{ "title": "CPU high", "text": "on web-1" }] });
+    for (id, apps, n) in [("quiet", false, 0), ("alerts", true, 1)] {
+        watching(&t, id, json!({ "channel": "#eng", "bots": apps })).await;
+        say("C1+", alert(50 - n as u64 * 2, "UPAGER"));
+        say("C1+", alert(49 - n as u64 * 2, "U1"));
+        routines::tick(&t.engine).await;
+        let got: Vec<_> = t.started(id).into_iter().filter(|g| g.0.contains("Slack #eng") && g.0.contains("CPU")).collect();
+        assert_eq!(got.len(), n, "{got:?}");
+        assert!(got.iter().all(|g| g.0.contains("on web-1") && g.0.contains("Pager")));
+    }
 }

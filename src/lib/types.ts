@@ -379,7 +379,11 @@ export interface Config {
 
 export interface Trigger {
   kind: 'slack' | 'linear' | 'jira' | 'sentry' | 'github' | 'schedule';
+  /** For Slack: messages that mention you, direct messages to you, or, left out, those in `channel`. */
+  messages?: '' | 'mentions' | 'direct';
   channel: string;
+  /** For a Slack channel: messages from apps count too. */
+  bots?: boolean;
   keyword: string;
   label: string;
   everyMinutes: number;

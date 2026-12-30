@@ -47,8 +47,8 @@ const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string;
     name: 'Answer Slack mentions',
     title: 'Look into Slack mentions',
     mode: 'ask',
-    trigger: { kind: 'slack', keyword: '@tota' },
-    instruction: 'Investigate this message against the code. Explain the likely cause and suggest next steps.',
+    trigger: { kind: 'slack', messages: 'mentions' },
+    instruction: 'Investigate this message against the code and prepare a short reply. Explain the likely cause and suggest next steps.',
   },
   {
     name: 'Morning code check',
@@ -101,6 +101,7 @@ const next = (r: Routine) => {
 function describe(t: Trigger): string {
   switch (t.kind) {
     case 'slack':
+      if (t.messages) return `When ${t.messages === 'mentions' ? 'someone mentions you' : 'you get a direct message'} in Slack${t.keyword ? ` with "${t.keyword}"` : ''}`;
       return `When a message in ${t.channel || '#?'}${t.keyword ? ` contains "${t.keyword}"` : ' arrives'}`;
     case 'linear':
     case 'jira': {
@@ -191,7 +192,7 @@ export default function RoutinesView({ tota, project, onOpen, onShowToday, onCon
                   !!r.lastCheckedAt && <Bit icon={RefreshCw} name={`Last looked for something new ${fullTime(r.lastCheckedAt)}`}>{agoShort(r.lastCheckedAt)}</Bit>
                 ))}
               </Bits>
-              {r.enabled && (needs(r.trigger.kind, tota) ? <Need kind={r.trigger.kind} known={tota} onConnect={onConnect} /> : r.lastError && <div className="routine-sub minus">{r.lastError}</div>)}
+              {r.enabled && (needs(r.trigger, tota) ? <Need trigger={r.trigger} known={tota} onConnect={onConnect} /> : r.lastError && <div className="routine-sub minus">{r.lastError}</div>)}
               <RoutineHistory routine={r} tota={tota} onOpen={onOpen} />
             </div>
             <Act
@@ -217,8 +218,8 @@ export default function RoutinesView({ tota, project, onOpen, onShowToday, onCon
   );
 }
 
-function Need({ kind, known, onConnect }: { kind: Trigger['kind']; known: Known; onConnect: (s: Service) => void }) {
-  const need = needs(kind, known);
+function Need({ trigger, known, onConnect }: { trigger: Trigger; known: Known; onConnect: (s: Service) => void }) {
+  const need = needs(trigger, known);
   return need && (
     <div className="warn">
       <AlertTriangle size={14} />
@@ -234,6 +235,15 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
+  const [channels, setChannels] = useState<string[]>([]);
+  const listed = t.kind === 'slack' && !t.messages && known.secrets.slack;
+  useEffect(() => {
+    if (!listed) return;
+    let alive = true;
+    // Only suggestions: a name can be typed as well.
+    api.slackChannels().then((all) => alive && setChannels(all.map((c) => c.name)), () => {});
+    return () => void (alive = false);
+  }, [listed]);
   const now = () => ({ ...r, trigger: { ...t, everyMinutes: repeat ? t.everyMinutes || 60 : 0 } });
   const trig = (change: Partial<Trigger>) => setR({ ...r, trigger: { ...t, ...change } });
   return (
@@ -272,13 +282,16 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
       <div className="form-row">
         <label>
           Starts from
-          <select className="field" value={t.kind} onChange={(e) => trig({ kind: e.target.value as Trigger['kind'] })}>
+          <select className="field" value={t.kind} onChange={(e) => {
+            const kind = e.target.value as Trigger['kind'];
+            trig({ kind, messages: kind === 'slack' && !t.channel ? 'mentions' : t.messages });
+          }}>
             <option value="schedule">A schedule</option>
             <option value="github">A new pull request</option>
             <option value="linear">A Linear issue</option>
             <option value="jira">A Jira issue</option>
             <option value="sentry">A new Sentry error</option>
-            <option value="slack">A Slack message</option>
+            <option value="slack">Slack</option>
           </select>
         </label>
         {t.kind === 'schedule' && (
@@ -306,12 +319,23 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
         {t.kind === 'slack' && (
           <>
             <label>
-              Channel
-              <input className="field" placeholder="#engineering" value={t.channel} onChange={(e) => trig({ channel: e.target.value })} required />
+              Which messages
+              <select className="field" value={t.messages || 'channel'} onChange={(e) => trig({ messages: e.target.value === 'channel' ? '' : (e.target.value as 'mentions' | 'direct') })}>
+                <option value="mentions">That mention me</option>
+                <option value="direct">Direct messages to me</option>
+                <option value="channel">In a channel</option>
+              </select>
             </label>
+            {!t.messages && (
+              <label>
+                Channel
+                <input className="field" placeholder="#engineering" list="slack-channels" value={t.channel} onChange={(e) => trig({ channel: e.target.value })} required />
+                <datalist id="slack-channels">{channels.map((c) => <option key={c} value={`#${c}`} />)}</datalist>
+              </label>
+            )}
             <label>
               Containing (optional)
-              <input className="field" placeholder="@tota" value={t.keyword} onChange={(e) => trig({ keyword: e.target.value })} />
+              <input className="field" placeholder={t.messages ? 'deploy' : 'help wanted'} value={t.keyword} onChange={(e) => trig({ keyword: e.target.value })} />
             </label>
           </>
         )}
@@ -357,6 +381,12 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
           </select>
         </label>
       </div>
+      {t.kind === 'slack' && !t.messages && (
+        <label className="check">
+          <input type="checkbox" checked={!!t.bots} onChange={(e) => trig({ bots: e.target.checked })} />
+          Also messages from apps, such as alerts
+        </label>
+      )}
       <label>
         Instructions
         <textarea className="field" rows={4} value={r.instruction} onChange={(e) => setR({ ...r, instruction: e.target.value })} required />
@@ -373,7 +403,7 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
           Also start up to 5 things without asking
         </label>
       )}
-      <Need kind={t.kind} known={known} onConnect={(s) => onConnect(s, now())} />
+      <Need trigger={t} known={known} onConnect={(s) => onConnect(s, now())} />
       <div className="form-foot">
         <span className="dim">
           {t.kind !== 'schedule' && r.mode === 'code'

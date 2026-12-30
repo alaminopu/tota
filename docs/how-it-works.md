@@ -55,6 +55,8 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 **Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post. Each one shows its last runs as dots: green worked, amber needs you, red failed. Click them for the list, where a click opens the task. What kept it from starting is in there too, and a run stays listed when you delete its task.
 
+A Slack routine starts from messages that mention you, direct messages to you, or what is said in one channel, private ones you are in included. With a word to look for, replies in a channel's threads count too. Alerts and other messages from apps count when you tick them. A direct message waits until the other person has stopped typing for a moment, and one you already answered starts nothing.
+
 ## Your day
 
 **Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages for you, errors in Sentry, your own pull requests, Linear and Jira issues assigned to you, and every other open pull request. Pull requests that wait for your review have a section of their own, first the ones that ask for you by name, then the ones that ask your team. Below it, **Mine** shows your own work, and **Team** the pull requests of everyone in your GitHub teams, you included. On GitLab, Team is everyone else. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
