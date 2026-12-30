@@ -69,7 +69,7 @@ test('a task in the plan is not listed a second time', () => {
   const d = desk({ plan: plan(step('waits', 'task')) });
   const runs = [run({ id: 'waits', title: 'Only once', status: 'review' }), run({ id: 'other', title: 'The other', status: 'review' })];
   const t = { ...tota(d, runs), pi: null } as Tota;
-  const work = { runs, desk: d, needs: runs, working: [], rest: [], finished: [] };
+  const work = { runs, desk: d, needs: runs, working: [], queue: [], rest: [], finished: [] };
   const board = (project?: string) => renderToStaticMarkup(<Board tota={t} work={work} project={project} onOpen={none} onSettings={none} onPr={none} />);
   expect(board().match(/run-title">Only once/g)).toHaveLength(1);
   expect(board()).toContain('The other');

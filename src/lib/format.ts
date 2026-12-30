@@ -49,7 +49,7 @@ const GATES: Record<string, string> = {
 export function statusText(r: Run): string {
   switch (r.status) {
     case 'queued':
-      return 'Queued';
+      return r.line != null ? 'In the queue' : 'Queued';
     case 'running':
       return 'Working';
     case 'waiting':

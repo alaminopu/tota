@@ -197,6 +197,12 @@ export interface Day {
 }
 
 export interface Run {
+  /** Its place in the project's queue, lowest first, until its turn. */
+  line?: number | null;
+  /** What the first one in the queue waits for. */
+  lineWhy?: string;
+  /** When it started from the queue. */
+  lineAt?: number | null;
   id: string;
   title: string;
   mode: Mode;
@@ -548,6 +554,8 @@ export interface TermPiece {
 }
 
 export interface StartRequest {
+  /** Wait in the project's queue instead of starting right away. */
+  queue?: boolean;
   prompt: string;
   /** As data addresses. */
   pictures?: string[];

@@ -27,6 +27,8 @@ export const api = {
   pickFolder: () => invoke<string | null>('pick_folder'),
   saveAgentsMd: (path: string, content: string) => invoke<void>('save_agents_md', { path, content }),
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
+  /** `now` and `remove` take one task, `order` a project's whole queue. */
+  changeQueue: (op: 'now' | 'remove' | 'order', ids: string[]) => invoke<void>('change_queue', { op, ids }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
   send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }, pictures: string[] = []) => invoke<void>('send_message', { id, text, edits, pictures }),
   tryAgain: (id: string, model?: string) => invoke<void>('try_again', { id, model }),

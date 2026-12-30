@@ -1,5 +1,6 @@
 /** A stand-in for the engine: plays a believable task, so every button in the browser demo does something. */
 import { emit } from '@tauri-apps/api/event';
+import { queueOf } from '../lib/queue';
 import type { Boot, Changes, Desk, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
 import { PLAN_TITLE } from '../lib/plan';
 import { wait } from './pace';
@@ -24,6 +25,8 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
   const show = (r: Run, change: Partial<Run> = {}) => {
     Object.assign(r, change, { updatedAt: Date.now() });
     if (boot.runs.includes(r)) void emit('tota:run', structuredClone(r));
+    // Whatever a task does next, the queue may go on.
+    if (change.status) queueMicrotask(() => queueNews());
   };
   const say = (r: Run, m: Omit<Message, 'id' | 'at'> & { id?: string }) => {
     const message = { id: newId(), at: Date.now(), ...m };
@@ -103,6 +106,23 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
   const terms: Record<string, { key: number; text: string; n: number; line: string }> = {};
   const keep = (all: string[] = []) => all.map((p) => String(pictures.push(p) - 1));
 
+  const waiting = new Map<string, () => void>();
+  const begin = (r: Run) => {
+    show(r, { status: 'running', line: null, lineWhy: '', lineAt: Date.now() });
+    waiting.get(r.id)?.();
+    waiting.delete(r.id);
+  };
+  /** The first of each queue starts, or says what it waits for. */
+  const queueNews = () => {
+    for (const w of new Set(boot.runs.map((r) => r.workspace))) {
+      const busy = boot.runs.find((r) => r.workspace === w && r.status === 'running');
+      const [first, ...others] = queueOf(boot.runs, w);
+      if (!first) continue;
+      others.forEach((r) => r.lineWhy && show(r, { lineWhy: '' }));
+      if (busy || boot.paused) show(first, { lineWhy: busy ? `Starts after “${busy.title}”` : 'Tota is paused. Resume it first.' });
+      else begin(first);
+    }
+  };
   const start = (req: StartRequest, play?: (r: Run) => Promise<void>) => {
     const now = Date.now();
     const edits = req.canEdit ?? req.mode === 'code';
@@ -114,7 +134,12 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt, pictures: keep(req.pictures) });
     show(r);
-    void (play ?? (edits ? code : read))(r);
+    const go = play ?? (edits ? code : read);
+    if (req.queue) {
+      waiting.set(r.id, () => void go(r));
+      show(r, { status: 'queued', line: Math.max(0, ...boot.runs.map((x) => x.line ?? 0)) + 1 });
+      queueNews();
+    } else void go(r);
     return structuredClone(r);
   };
 
@@ -279,6 +304,13 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       show(r, { status: 'running', gates: [] });
       void wait(3000).then(() => live(r) && show(r, { status: 'done' }));
     },
+    change_queue: ({ op, ids }) => {
+      const r = find(ids[0]);
+      if (op === 'order') queueOf(boot.runs, r.workspace).map((x) => x.line).forEach((line, i) => show(find(ids[i]), { line }));
+      else if (op === 'remove') commands.delete_run({ id: r.id });
+      else begin(r);
+      queueNews();
+    },
     stop_run: ({ id }) => {
       const r = find(id);
       const gate = r.gates[0]?.id;
@@ -289,7 +321,8 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     },
     set_paused: ({ paused }) => {
       boot.paused = paused;
-      if (paused) for (const r of boot.runs.filter((x) => ['running', 'waiting', 'queued'].includes(x.status))) commands.stop_run({ id: r.id });
+      if (paused) for (const r of boot.runs.filter((x) => ['running', 'waiting', 'queued'].includes(x.status) && x.line == null)) commands.stop_run({ id: r.id });
+      queueNews();
     },
     pr_target: async ({ id }) => {
       await wait(400);

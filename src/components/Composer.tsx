@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, Pencil, Rocket } from 'lucide-react';
+import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, ListPlus, Pencil, Rocket } from 'lucide-react';
 import type { Access, Mode, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -73,7 +73,7 @@ export default function Composer({
   project?: string | null;
   /** The task the new one belongs to. */
   parent?: string | null;
-  onStarted: (id: string) => void;
+  onStarted: (id: string, queued: boolean) => void;
   /** One line until it is used, below a page that needs the room. */
   slim?: boolean;
   drafts: ReturnType<typeof useDrafts>;
@@ -148,7 +148,8 @@ export default function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [text, key, small]);
 
-  const submit = async () => {
+  /** With `queue`, a new task waits until nothing else runs in its project. */
+  const submit = async (queue = false) => {
     const prompt = text.trim() || (pictures.length ? ONLY_PICTURES : '');
     const sent = pictures.map((p) => p.src);
     if (!prompt || opening || drafts.locks.has(key)) return;
@@ -170,8 +171,10 @@ export default function Composer({
         canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
         parent: parent ?? undefined,
+        queue,
       });
-      onStarted(started.id);
+      if (queue) tota.say(`Added to the queue in ${baseName(ws!.path)}`);
+      onStarted(started.id, queue);
     });
     if (ok) {
       setText('');
@@ -219,7 +222,7 @@ export default function Composer({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              void submit();
+              void submit(!run && e.altKey);
             }
           }}
         />
@@ -280,6 +283,11 @@ export default function Composer({
           <button className="attach" aria-label="Add a picture" title="Add a picture. You can also paste or drop one" disabled={busy || !ws?.exists || pictures.length >= MAX_PICTURES} onClick={() => fileRef.current?.click()}>
             <ImagePlus size={16} />
           </button>
+          {!run && !small && (
+            <button className="enqueue" aria-label="Add to the queue" title={`Add to the queue: starts when nothing else runs in ${baseName(ws?.path ?? project ?? 'this project')} (${/Mac/.test(navigator.userAgent) ? '⌥' : 'Alt+'}Enter)`} disabled={(!text.trim() && !pictures.length) || opening || busy || !ws?.exists} onClick={() => void submit(true)}>
+              <ListPlus size={16} />
+            </button>
+          )}
           <button className="send" aria-label="Send" disabled={(!text.trim() && !pictures.length) || opening || busy || !ws?.exists} onClick={() => void submit()}>
             <ArrowUp size={16} strokeWidth={2.4} />
           </button>

@@ -4,6 +4,7 @@
 use crate::claude_code;
 use crate::git;
 use crate::integrations;
+use crate::line;
 use crate::mcp::Mcp;
 use crate::proposals::{self, Offer};
 use crate::store::*;
@@ -86,6 +87,8 @@ pub struct StartRequest {
     pub parent: Option<String>,
     #[serde(skip)]
     pub report_to: Vec<String>,
+    /// Wait in the project's queue instead of starting right away.
+    pub queue: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -159,7 +162,9 @@ impl Engine {
         tryout::clear_old(&paths);
         let mut runs = HashMap::new();
         for mut r in load_runs(&paths) {
-            if r.active() {
+            if r.lined() {
+                // `line::resume` waits for its turn again.
+            } else if r.active() {
                 r.status = Status::Stopped;
                 r.gates.clear();
                 for m in r.messages.iter_mut().filter(|m| m.role == "tool" && m.ok.is_none()) {
@@ -176,7 +181,7 @@ impl Engine {
             runs.insert(r.id.clone(), r);
         }
         // Nobody should wait forever for what was cut off. They hear it, and go on when the user does.
-        let cut: Vec<Run> = runs.values_mut().filter(|r| !r.report_to.is_empty()).map(|r| Run { report_to: std::mem::take(&mut r.report_to), ..r.clone() }).collect();
+        let cut: Vec<Run> = runs.values_mut().filter(|r| !r.report_to.is_empty() && !r.lined()).map(|r| Run { report_to: std::mem::take(&mut r.report_to), ..r.clone() }).collect();
         for r in cut {
             for to in &r.report_to {
                 let Some(p) = runs.get_mut(to) else { continue };
@@ -296,8 +301,9 @@ impl Engine {
     pub fn set_paused(&self, on: bool) {
         self.paused.store(on, Ordering::SeqCst);
         if on {
-            for owner in self.live.lock().unwrap().values() {
-                if let Owner::Worker(tx) = owner {
+            for (id, owner) in self.live.lock().unwrap().iter() {
+                // What has not started has nothing to stop. The queue goes on afterwards.
+                if let (Owner::Worker(tx), false) = (owner, self.get_run(id).is_ok_and(|r| r.lined())) {
                     let _ = tx.send(Cmd::Stop(Some("Paused with all other tasks.".into())));
                 }
             }
@@ -466,7 +472,10 @@ impl Engine {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
         let model = req.model.filter(|m| !m.trim().is_empty()).or_else(|| self.own_model(&ws.path));
-        self.check_can_run_with(model.as_deref())?;
+        if !req.queue {
+            // What is in the way now may be over when its turn comes.
+            self.check_can_run_with(model.as_deref())?;
+        }
         let now = now_ms();
         let id = format!("run-{now}-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let mut r = Run {
@@ -532,6 +541,9 @@ impl Engine {
             seen: false,
             published_sha: None,
             archived: false,
+            line: None,
+            line_why: String::new(),
+            line_at: None,
             sets_up: req.sets_up,
             depth: req.parent.as_deref().and_then(|p| self.get_run(p).ok()).map_or(0, |p| p.depth + 1),
             parent: req.parent.filter(|p| self.get_run(p).is_ok()),
@@ -553,7 +565,11 @@ impl Engine {
         r.push("user", prompt);
         r.messages.last_mut().expect("just added").pictures = pictures.clone();
         r.unsent_pictures = pictures;
-        self.runs.lock().unwrap().insert(id.clone(), r);
+        {
+            let mut runs = self.runs.lock().unwrap();
+            r.line = req.queue.then(|| line::last(&runs));
+            runs.insert(id.clone(), r);
+        }
         self.update(&id, |_| ());
         self.spawn(&mut self.live.lock().unwrap(), &id);
         self.get_run(&id)
@@ -829,6 +845,34 @@ impl Engine {
         tokio::spawn(async move { me.drive(id, rx).await });
     }
 
+    /// Change places in the queue, all at once, so that no task's turn comes halfway.
+    pub(crate) fn reline(&self, to: impl FnOnce(&HashMap<String, Run>) -> Vec<(String, u64)>) {
+        let _io = self.io.lock().unwrap();
+        let changed: Vec<(Run, Run)> = {
+            let mut runs = self.runs.lock().unwrap();
+            let places = to(&runs);
+            places.iter().filter_map(|(id, n)| {
+                let r = runs.get_mut(id)?;
+                r.line = Some(*n);
+                Some((r.summary(), r.clone()))
+            }).collect()
+        };
+        for (summary, full) in changed {
+            if let Err(e) = save(&self.paths.run(&full.id), &full, true) {
+                eprintln!("tota: {e}");
+            }
+            self.emit("tota:run", json!(summary));
+        }
+    }
+
+    /// Give a lined-up task its worker back.
+    pub(crate) fn wait_again(self: &Arc<Self>, id: &str) {
+        let mut live = self.live.lock().unwrap();
+        if !live.contains_key(id) {
+            self.spawn(&mut live, id);
+        }
+    }
+
     /// Whether something still holds the task, even if its result is in.
     pub fn held(&self, id: &str) -> bool {
         self.live.lock().unwrap().contains_key(id)
@@ -953,12 +997,36 @@ impl Engine {
     /// Take one of the slots for running tasks, if any is free.
     fn claim_slot(&self, id: &str) -> bool {
         let max = self.config().max_concurrent;
+        let mine = self.get_run(id);
+        let blocked = mine.as_ref().ok().filter(|r| r.lined()).and_then(|r| self.check_can_run_with(r.model.as_deref()).err());
+        let mut why = None;
+        {
+            let runs = self.runs.lock().unwrap();
+            if let Some(r) = runs.get(id).filter(|r| r.lined()) {
+                let full = || (runs.values().filter(|r| r.status == Status::Running).count() >= max).then(|| "Starts when a task in another project is done".to_string());
+                why = line::holds(&runs, r).or(blocked).or_else(full);
+            }
+        }
+        if let Some(why) = why {
+            // Only news is saved.
+            if mine.is_ok_and(|r| r.line_why != why) {
+                self.update(id, |r| if r.lined() { r.line_why = why });
+            }
+            return false;
+        }
         {
             let mut runs = self.runs.lock().unwrap();
             if runs.values().filter(|r| r.status == Status::Running).count() >= max {
                 return false;
             }
+            // Looked at again, now that nothing can change in between. A pause that comes later finds it running, and stops it.
+            if runs.get(id).is_some_and(|r| r.lined() && (self.paused() || line::holds(&runs, r).is_some())) {
+                return false;
+            }
             let Some(r) = runs.get_mut(id) else { return true };
+            if r.line.take().is_some() {
+                (r.line_why, r.line_at) = (String::new(), Some(now_ms()));
+            }
             r.status = Status::Running;
         }
         self.update(id, |_| ());
@@ -1719,6 +1787,7 @@ impl Engine {
                 r.deletions = c.files.iter().map(|f| f.deletions).sum();
                 undecided = !c.files.is_empty() && r.settled_tree.as_deref() != Some(&c.tree);
             }
+            (r.line, r.line_why) = (None, String::new());
             r.status = status.unwrap_or(if undecided { Status::Review } else { Status::Done });
             orphans
         });

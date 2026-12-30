@@ -68,6 +68,7 @@ struct Look {
     /// How many there are, also those that are not listed.
     waiting: usize,
     working: usize,
+    queued: usize,
     paused: bool,
     shown: bool,
 }
@@ -119,10 +120,11 @@ fn look(e: &Engine) -> Look {
     };
     let project = |r: &Run| label(&crate::git::base_name(Path::new(&r.workspace)));
     let waiting: Vec<Row> = runs.iter().filter_map(|r| needs(r).map(|why| row(r, why))).collect();
-    let working: Vec<Row> = runs.iter().filter(|r| matches!(r.status, Status::Queued | Status::Running)).map(|r| row(r, &project(r))).collect();
+    let working: Vec<Row> = runs.iter().filter(|r| matches!(r.status, Status::Queued | Status::Running) && !r.lined()).map(|r| row(r, &project(r))).collect();
     Look {
         waiting: waiting.len(),
         working: working.len(),
+        queued: runs.iter().filter(|r| r.lined()).count(),
         needs: waiting.into_iter().take(ROWS).collect(),
         works: working.into_iter().take(ROWS).collect(),
         paused: e.paused(),
@@ -138,6 +140,9 @@ fn summary(l: &Look) -> String {
     }
     if l.working > 0 {
         parts.push(format!("{} in progress", tasks(l.working)));
+    }
+    if l.queued > 0 {
+        parts.push(format!("{} queued", l.queued));
     }
     if l.paused {
         parts.push("paused".into());
@@ -514,7 +519,7 @@ mod tests {
 
     #[test]
     fn the_tooltip_says_what_goes_on() {
-        let l = |waiting, working, paused| summary(&Look { needs: vec![], works: vec![], waiting, working, paused, shown: true });
+        let l = |waiting, working, paused| summary(&Look { needs: vec![], works: vec![], waiting, working, queued: 0, paused, shown: true });
         assert_eq!(l(0, 0, false), "Nothing is running");
         assert_eq!(l(1, 2, false), "1 task needs you, 2 tasks in progress");
         assert_eq!(l(3, 0, true), "3 tasks need you, paused");

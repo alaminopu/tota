@@ -5,6 +5,7 @@ import { api } from './lib/api';
 import { baseName, isActive, needsYou, statusText } from './lib/format';
 import { sortNeeds } from './lib/desk';
 import { nested } from './lib/tasks';
+import { inLine, queueOf } from './lib/queue';
 import type { Run } from './lib/types';
 import { useTota } from './lib/useTota';
 import Composer, { useDrafts } from './components/Composer';
@@ -173,8 +174,9 @@ export default function App() {
 
   const run = runs.find((r) => r.id === runId) ?? null;
   const needs = sortNeeds(runs.filter(needsYou));
-  const active = runs.filter((r) => isActive(r.status));
-  const working = active.filter((r) => !needsYou(r));
+  const active = runs.filter((r) => isActive(r.status) && !inLine(r));
+  const working = active.filter((r) => !needsYou(r) && !inLine(r));
+  const queue = [...new Set(runs.filter(inLine).map((r) => r.workspace))].flatMap((w) => queueOf(runs, w));
   const projects = config.recentWorkspaces;
   const inProject = view === 'project' ? project : null;
   // An open task or pull request shows which project it is in.
@@ -262,7 +264,7 @@ export default function App() {
             </button>
           )}
         </div>
-        {needs.length + working.length > 0 && (
+        {needs.length + working.length + queue.length > 0 && (
           <div className="side-runs">
             <SideRuns title="Waiting for you" runs={needs.map((r) => ({ run: r, depth: 0 }))} at={runId} onOpen={setRunId} onMore={() => go('today')}>
               {working.length === 0 && active.length > 0 && stopAll}
@@ -270,6 +272,7 @@ export default function App() {
             <SideRuns title="Working" runs={nested(working)} at={runId} onOpen={setRunId} onMore={() => go('today')}>
               {stopAll}
             </SideRuns>
+            <SideRuns title="Up next" runs={queue.map((r) => ({ run: r, depth: 0 }))} at={runId} onOpen={setRunId} onMore={() => go('today')} />
           </div>
         )}
         <div className="side-foot">
@@ -333,7 +336,7 @@ export default function App() {
           )}
         </div>
         {(run || (!pr && ((view === 'today' && ws?.exists) || (inProject && !inProject.missing && ['overview', 'inbox', 'tasks'].includes(inProject.tab))))) && (
-          <Composer slim tota={tota} run={run} project={inProject?.path} onStarted={setRunId} drafts={drafts} />
+          <Composer slim tota={tota} run={run} project={inProject?.path} onStarted={(id, queued) => !queued && setRunId(id)} drafts={drafts} />
         )}
       </main>
 
@@ -345,9 +348,9 @@ export default function App() {
             parent={under}
             project={!under && inProject && !inProject.missing ? inProject.path : null}
             drafts={drafts}
-            onStarted={(id) => {
+            onStarted={(id, queued) => {
               setAsking(false);
-              setRunId(id);
+              if (!queued) setRunId(id);
             }}
           />
           {toast}
@@ -377,7 +380,7 @@ export default function App() {
 const SHOWN = 5;
 
 /** A few tasks in the sidebar. The rest is on Today. */
-function SideRuns({ title, runs, at, onOpen, onMore, children }: { title: string; runs: { run: Run; depth: number }[]; at: string | null; onOpen: (id: string) => void; onMore: () => void; children: React.ReactNode }) {
+function SideRuns({ title, runs, at, onOpen, onMore, children }: { title: string; runs: { run: Run; depth: number }[]; at: string | null; onOpen: (id: string) => void; onMore: () => void; children?: React.ReactNode }) {
   if (!runs.length) return null;
   // One more line says as much as "1 more".
   const shown = runs.length > SHOWN + 1 ? runs.slice(0, SHOWN) : runs;

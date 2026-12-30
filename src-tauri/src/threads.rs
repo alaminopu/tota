@@ -204,6 +204,7 @@ pub fn look(e: &Engine, id: &str, args: &Value) -> Value {
 
 pub(crate) fn state(r: &Run) -> &'static str {
     match r.status {
+        Status::Queued if r.lined() => "in the queue",
         Status::Queued => "queued",
         Status::Running => "working",
         Status::Waiting => "waiting for the user",

@@ -639,6 +639,9 @@ button.feed-title:hover { color: var(--accent-ink); }
 .pictures.sent { align-self: flex-end; justify-content: flex-end; max-width: 85%; padding: 0; }
 .pictures.sent .picture { width: 168px; height: 112px; border-radius: 12px; }
 .pictures.sent .picture:only-child { width: 260px; height: 168px; }
+.enqueue { margin-right: -8px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; color: var(--violet); transition: background-color 0.15s, color 0.15s; }
+.enqueue:hover:not(:disabled) { background: var(--violet-bg); }
+.enqueue:disabled { color: var(--ink-3); opacity: 0.4; }
 .send { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--accent); color: #fff; transition: background-color 0.15s, color 0.15s, transform 0.12s; }
 .send svg { transition: transform 0.2s var(--ease); }
 .send:hover:not(:disabled) svg { transform: translateY(-2px); }
@@ -996,6 +999,21 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
   .how-to .setting:has(.field) { flex-direction: column; align-items: stretch; gap: 8px; }
   .how-to .setting:has(.field) .setting-text { flex: none; }
 }
+
+/* ---- queue ---- */
+.queue ol { margin: 0; padding: 0; list-style: none; }
+.queue ol + ol { margin-top: 8px; }
+.run-line.queued .run-row { padding-right: 84px; }
+.run-line.queued > .act { position: absolute; right: 36px; top: 50%; margin-top: -16px; }
+.run-line.queued.held { opacity: 0.45; }
+.run-line.queued::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; border-radius: 2px; background: transparent; pointer-events: none; }
+.run-line.queued.above::after { top: -1px; background: var(--violet); }
+.run-line.queued.below::after { bottom: -1px; background: var(--violet); }
+.queue-n { flex: none; min-width: 14px; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
+.grip { position: absolute; left: -15px; top: 50%; margin-top: -7px; color: var(--ink-3); opacity: 0; cursor: grab; transition: opacity 0.15s; }
+.run-line.queued:hover .grip { opacity: 1; }
+.in-queue { display: flex; align-items: center; gap: 9px; margin-top: 14px; color: var(--ink-2); }
+.in-queue .btn { margin-left: 4px; }
 
 /* ---- task lists ---- */
 .run-line { position: relative; }

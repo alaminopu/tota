@@ -19,6 +19,7 @@ struct Event {
 
 pub fn spawn(engine: Arc<Engine>) {
     tokio::spawn(async move {
+        crate::line::resume(&engine);
         let mut n = 0u64;
         loop {
             tokio::time::sleep(Duration::from_secs(if n == 0 { 5 } else { 60 })).await;
