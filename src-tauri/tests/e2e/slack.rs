@@ -524,7 +524,7 @@ async fn live_slack_starts_routines() {
     let user = read("state.json")["desk"]["slackUser"].as_str().unwrap_or("").to_string();
     e.update_config(|c| {
         c.desk.slack_user = user;
-        (c.desk.slack_direct, c.desk.slack_threads, c.max_routine_runs_per_day) = (true, true, 3);
+        (c.desk.slack_direct, c.desk.slack_threads, c.max_routine_runs_per_day) = (true, true, 20);
         Ok(())
     })
     .unwrap();
@@ -551,8 +551,10 @@ async fn live_slack_starts_routines() {
         routines::tick(e).await;
         let first = e.routines().remove(0);
         let after_first = t.started(name).len();
-        // As if the newest of them came in now.
-        e.update_routines(|all| all[0].seen = first.seen.as_ref().map(|s| s.iter().skip(1).cloned().collect())).unwrap();
+        // As if one of them came in now. Not one that is too young for a direct message, as its writer may still be typing.
+        let old = |key: &String| key.rsplit(':').next().is_some_and(|ts| tota_lib::util::now_ms().saturating_sub(tota_lib::integrations::slack_time(ts)) > 60_000);
+        let one = first.seen.iter().flatten().find(|k| old(k)).cloned();
+        e.update_routines(|all| all[0].seen = first.seen.as_ref().map(|s| s.iter().filter(|k| Some(*k) != one.as_ref()).cloned().collect())).unwrap();
         routines::tick(e).await;
         let second = e.routines().remove(0);
         let after_second = t.started(name).len();
@@ -563,7 +565,7 @@ async fn live_slack_starts_routines() {
             match &tried { Ok(r) if r.source.is_some() => "on a message".into(), Ok(_) => "a try-out".into(), Err(why) => format!("failed: {why}") },
             first.last_error, second.last_error
         );
-        if first.last_error.is_some() || second.last_error.is_some() || after_first != 0 || tried.is_err() || (first.seen.is_some_and(|s| !s.is_empty()) && after_second != 1) {
+        if first.last_error.is_some() || second.last_error.is_some() || after_first != 0 || tried.is_err() || after_second != usize::from(one.is_some()) {
             wrong.push(name.into());
         }
     }
