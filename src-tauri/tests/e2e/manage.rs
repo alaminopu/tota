@@ -117,6 +117,17 @@ async fn the_agent_looks_after_tasks_and_the_queue() {
     assert!(q[0].plan_first && q[0].edits() && !q[1].edits() && q.iter().all(|r| r.parent.is_none()));
     let (first, two, third) = (q[0].id.clone(), q[1].id.clone(), q[2].id.clone());
 
+    // Read only stays read only, also for a Code task.
+    e.update_config(|c| {
+        c.workspaces.get_mut(&here).unwrap().access = "read".into();
+        Ok(())
+    })
+    .unwrap();
+    let (_, r) = t.asks("tota_tasks", json!({ "op": "add", "tasks": [{ "title": "Reads", "prompt": "ECHO reads" }] }), Some(yes())).await;
+    let reads = queue().pop().unwrap();
+    assert!(reads.title == "Reads" && !reads.edits() && change(&r, 0).change.as_ref().unwrap().rows[0].to.contains("only reads"));
+    tota_lib::line::remove(e, &reads.id).await.unwrap();
+
     // Another order needs no asking, and can be undone.
     let (list, _) = t.asks("tota_tasks", json!({ "op": "list" }), None).await;
     assert!(list.contains(&third) && list.contains("in the queue"), "{list}");

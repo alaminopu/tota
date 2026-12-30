@@ -168,13 +168,15 @@ pub fn delist(e: &Engine, path: &str) -> Result<(), String> {
 
 // ---- tasks ------------------------------------------------------------------
 
-/// What a new Code task may do in a project, as the user set it.
-fn may_do(e: &Engine, workspace: &str) -> (&'static str, bool, bool, bool) {
+/// What a new Code task may do in a project, as the user set it, and how that is said.
+fn may_do(e: &Engine, workspace: &str) -> (&'static str, StartRequest) {
+    let to = |edits: bool, plan_first: bool, autopilot: bool, no_ask: bool| StartRequest { can_edit: Some(edits), plan_first, autopilot, no_ask, ..Default::default() };
     match e.config().workspaces.get(workspace).map_or("", |w| w.access.as_str()) {
-        "auto" => ("Code, on Autopilot", false, true, true),
-        "free" => ("Code, without asking", false, false, true),
-        "plan" => ("Code, after a plan", true, false, false),
-        _ => ("Code", false, false, false),
+        "read" => ("Code, only reads", to(false, false, false, false)),
+        "auto" => ("Code, on Autopilot", to(true, false, true, true)),
+        "free" => ("Code, without asking", to(true, false, false, true)),
+        "plan" => ("Code, after a plan", to(true, true, false, false)),
+        _ => ("Code", to(true, false, false, false)),
     }
 }
 
@@ -266,7 +268,7 @@ pub(crate) fn tasks(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String>
         }
         "unqueue" => {
             wrong(&|x| x.lined(), "is not in the queue.")?;
-            ask(act(all.iter().map(|x| at(x, "Taken out")).collect()))
+            ask(act(all.iter().map(|x| at(x, "Deleted before it started")).collect()))
         }
         "stop" => {
             wrong(&|x| x.active() && !x.lined(), "is not at work.")?;
@@ -311,11 +313,11 @@ pub async fn act(e: &Arc<Engine>, op: &str, ids: &[String], args: &Value) -> Res
         let new: Vec<New> = serde_json::from_value(args["tasks"].clone()).map_err(|_| "Give tasks, each with a prompt.")?;
         for (i, t) in new.into_iter().enumerate() {
             let code = t.mode != "ask";
-            let (_, plan_first, autopilot, no_ask) = if code { may_do(e, first) } else { ("", false, false, false) };
+            let may = if code { may_do(e, first).1 } else { StartRequest { can_edit: Some(false), ..Default::default() } };
             let name = truncate(if t.title.trim().is_empty() { t.prompt.trim() } else { t.title.trim() }, 60);
             let q = StartRequest {
                 prompt: t.prompt.trim().into(), title: t.title.trim().into(), mode: if code { "code" } else { "ask" }.into(), workspace: first.clone(),
-                can_edit: Some(code), plan_first, autopilot, no_ask, queue: true, ..Default::default()
+                queue: true, ..may
             };
             note(i, &name, e.start(q).await.map(drop));
         }
@@ -466,7 +468,7 @@ pub fn words(c: &Change) -> String {
         (_, "add") => format!("Added to the queue of {}: {}.", c.title, names()),
         (_, "order") => format!("Put the queue of {} in this order: {}.", c.title, names()),
         (_, "start_now") => format!("Starts now: {}.", names()),
-        (_, "unqueue") => format!("Taken out of the queue: {}.", names()),
+        (_, "unqueue") => format!("Taken out of the queue and deleted: {}.", names()),
         (_, "stop") => format!("Stopped: {}.", names()),
         (_, "try_again") => format!("Goes on: {}.", names()),
         (_, "archive") => format!("Archived: {}.", names()),

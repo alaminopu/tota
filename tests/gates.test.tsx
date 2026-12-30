@@ -44,6 +44,8 @@ test('projects, tasks and connections are asked about by what happens to them', 
   const c = { title: '', text: '', was: '', kinds: [], rows: [{ at: 'shop', name: 'Fix the cart', from: '', to: 'Deleted, with its changes' }] };
   const gone = card({ ...c, area: 'task', op: 'delete' }, 'setting');
   for (const has of ['Delete this task for good?', 'Fix the cart', 'with its changes', 'btn danger']) expect(gone).toContain(has);
+  const out = card({ ...c, area: 'task', op: 'unqueue' }, 'setting');
+  for (const has of ['out of the queue and delete it?', 'btn danger']) expect(out).toContain(has);
   const added = card({ ...c, area: 'task', op: 'add', title: 'shop', text: 'All it says', rows: [...c.rows, ...c.rows] }, 'setting');
   for (const has of ['Add these 2 tasks to the queue?', 'All it says']) expect(added).toContain(has);
   expect(card({ ...c, area: 'project', op: 'remove', title: 'shop' }, 'setting')).toContain('Take this project off the list?');

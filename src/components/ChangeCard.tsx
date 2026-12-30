@@ -30,7 +30,7 @@ export function askFor(c: Pick<Change, 'area' | 'op' | 'rows'>): { ask: string; 
     case 'project remove': return { ask: 'Take this project off the list?', yes: 'Remove' };
     case 'project set_up': return { ask: 'Set up this project?', yes: 'Set up' };
     case 'task add': return { ask: `Add ${these} to the queue?`, yes: 'Add' };
-    case 'task unqueue': return { ask: `Take ${these} out of the queue?`, yes: 'Take out' };
+    case 'task unqueue': return { ask: `Take ${these} out of the queue and delete ${n === 1 ? 'it' : 'them'}?`, yes: 'Delete', danger: true };
     case 'task stop': return { ask: `Stop ${these}?`, yes: 'Stop' };
     case 'task try_again': return { ask: `Try ${these} again?`, yes: 'Try again' };
     case 'task delete': return { ask: `Delete ${these} for good?`, yes: 'Delete', danger: true };
