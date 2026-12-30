@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
-use tota_lib::integrations::{inbox, slack_post};
+use tota_lib::integrations::{SlackMessage, inbox, slack_post};
 use tota_lib::slack::FRESH_MS;
 
 /// What each conversation holds, oldest first: `D…` and `G…` are direct messages, `C1/ts` is a thread.
@@ -249,7 +249,7 @@ async fn direct_messages_and_threads_wait_until_they_are_answered() {
     for _ in 0..3 {
         read().await;
     }
-    let ends = |all: Vec<(String, String, String, tota_lib::integrations::SlackMessage)>, with: &str| all.iter().any(|x| x.3.thread == long && x.2.ends_with(with));
+    let ends = |all: Vec<(String, String, String, SlackMessage)>, with: &str| all.iter().any(|x| x.3.thread == long && x.2.ends_with(with));
     // Only this test's user is in these, so nobody else reads them.
     let count = |ts: &str| std::mem::take(&mut *ASKED.lock().unwrap()).iter().filter(|x| *x == ts).count();
     count(&long);
@@ -505,4 +505,76 @@ async fn routines_start_from_every_kind_of_slack_message() {
         assert_eq!(got.len(), n, "{got:?}");
         assert!(got.iter().all(|g| g.0.contains("on web-1") && g.0.contains("Pager")));
     }
+}
+
+/// With the Slack that is connected in Tota, which it only reads. A stand-in does the tasks, so nothing is paid for.
+/// It prints counts and errors, never what was written, and keeps nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "reads your Slack"]
+async fn live_slack_starts_routines() {
+    let t = setup("live-slack").unwrap();
+    let e = &t.engine;
+    let home = tota_lib::util::home_dir().join(".tota");
+    let read = |f: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(home.join(f)).unwrap_or_default()).unwrap_or(Value::Null);
+    let token = read("secrets.json")["slackToken"].as_str().unwrap_or("").to_string();
+    assert!(!token.is_empty(), "connect Slack in Tota first");
+    // SAFETY: this test runs by itself.
+    unsafe { std::env::remove_var("TOTA_EMULATOR") };
+    e.update_secrets(|s| s.slack_token = token).unwrap();
+    let user = read("state.json")["desk"]["slackUser"].as_str().unwrap_or("").to_string();
+    e.update_config(|c| {
+        c.desk.slack_user = user;
+        (c.desk.slack_direct, c.desk.slack_threads, c.max_routine_runs_per_day) = (true, true, 3);
+        Ok(())
+    })
+    .unwrap();
+    let mut wrong = vec![];
+    match tota_lib::slack::for_user(e).await {
+        Ok((all, note)) => {
+            let n = |f: &dyn Fn(&&SlackMessage) -> bool| all.iter().filter(|m| f(m)).count();
+            println!("LIVE waiting for you: {} mentions, {} direct, {} in threads. Note: {note:?}", n(&|m| m.why == "mention"), n(&|m| m.why == "direct"), n(&|m| m.why == "thread"));
+        }
+        Err(why) => wrong.push(format!("list: {why}")),
+    }
+    let channels = tota_lib::integrations::slack_channels(e).await.unwrap_or_else(|why| {
+        wrong.push(format!("channels: {why}"));
+        vec![]
+    });
+    println!("LIVE channels: {}", channels.len());
+    let mut kinds = vec![("mentions", String::new()), ("direct", String::new())];
+    kinds.push(("", channels.iter().take(5).map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+    for (messages, channel) in kinds {
+        let name = if messages.is_empty() { "channel" } else { messages };
+        let r: Routine = serde_json::from_value(json!({ "id": name, "title": name, "enabled": true, "workspace": t.repo.display().to_string(), "mode": "ask", "instruction": "ECHO", "trigger": { "kind": "slack", "messages": messages, "channel": channel, "bots": true } })).unwrap();
+        e.update_routines(|all| *all = vec![r]).unwrap();
+        // Its first look only notes what is there.
+        routines::tick(e).await;
+        let first = e.routines().remove(0);
+        let after_first = t.started(name).len();
+        // As if the newest of them came in now.
+        e.update_routines(|all| all[0].seen = first.seen.as_ref().map(|s| s.iter().skip(1).cloned().collect())).unwrap();
+        routines::tick(e).await;
+        let second = e.routines().remove(0);
+        let after_second = t.started(name).len();
+        let tried = routines::run_now(e, name).await;
+        println!(
+            "LIVE {name}: {} messages noted, {after_first} tasks after the first look, {after_second} after one is new, Run now: {}, errors: {:?} {:?}",
+            first.seen.as_ref().map_or(0, Vec::len),
+            match &tried { Ok(r) if r.source.is_some() => "on a message".into(), Ok(_) => "a try-out".into(), Err(why) => format!("failed: {why}") },
+            first.last_error, second.last_error
+        );
+        if first.last_error.is_some() || second.last_error.is_some() || after_first != 0 || tried.is_err() || (first.seen.is_some_and(|s| !s.is_empty()) && after_second != 1) {
+            wrong.push(name.into());
+        }
+    }
+    for r in e.list_runs() {
+        let done = t.done(&r.id).await;
+        if done.status != Status::Done {
+            wrong.push(format!("a task ended as {:?}", done.status));
+        }
+    }
+    e.update_secrets(|s| *s = Default::default()).unwrap();
+    e.kill_all();
+    std::fs::remove_dir_all(t.repo.parent().unwrap()).unwrap();
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
