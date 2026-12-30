@@ -551,8 +551,8 @@ async fn live_slack_starts_routines() {
         routines::tick(e).await;
         let first = e.routines().remove(0);
         let after_first = t.started(name).len();
-        // As if one of them came in now. Not one that is too young for a direct message, as its writer may still be typing.
-        let old = |key: &String| key.rsplit(':').next().is_some_and(|ts| tota_lib::util::now_ms().saturating_sub(tota_lib::integrations::slack_time(ts)) > 60_000);
+        // As if one of them came in now. A direct message has to be a minute old, as its writer may still be typing.
+        let old = |key: &String| messages != "direct" || key.rsplit(':').next().is_some_and(|ts| tota_lib::util::now_ms().saturating_sub(tota_lib::integrations::slack_time(ts)) > 60_000);
         let one = first.seen.iter().flatten().find(|k| old(k)).cloned();
         e.update_routines(|all| all[0].seen = first.seen.as_ref().map(|s| s.iter().filter(|k| Some(*k) != one.as_ref()).cloned().collect())).unwrap();
         routines::tick(e).await;
