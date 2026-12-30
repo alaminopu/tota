@@ -722,8 +722,10 @@ A good page starts with the answer in one or two sentences, then the one diagram
 			daily_at: some(words, "For schedule: the local time, such as 09:00"),
 			days: some(words, "For schedule: such as weekdays, or Mon, Wed. Every day if left out"),
 			every_minutes: Type.Optional(Type.Integer({ minimum: 5, description: "For schedule, instead of daily_at" })),
-			channel: some(words, "For slack: such as #engineering"),
-			keyword: some(words, "For slack: only messages with this"),
+			messages: Type.Optional(one(["mentions", "direct", "channel"], "For slack: messages that mention the user, direct messages to them, or those in one channel")),
+			channel: some(words, "For slack messages in a channel: such as #engineering"),
+			from_apps: some(yes, "For a slack channel: also messages from apps, such as alerts"),
+			keyword: some(words, "For slack: only messages with this. In a channel, replies in threads count too then"),
 			label: some(words, "For linear and jira: only issues with this label"),
 		}));
 		own("tota_rules", "Tota's rules", "What the user wants every later task to keep to, such as 'never edit old migrations'. Write a rule so that it makes sense without this conversation.", Type.Object({

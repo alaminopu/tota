@@ -8,7 +8,7 @@ export const SERVICE_NAMES: Record<Service, string> = { slack: 'Slack', linear: 
  * but Today, the inbox and routines need a connection of their own.
  */
 export type Link = 'on' | 'tools' | 'off' | 'checking';
-export type Known = { secrets: Boot['secrets']; inbox: Inbox | null; integrations: Integration[] };
+export type Known = { secrets: Boot['secrets']; inbox: Inbox | null; integrations: Integration[]; config?: { slackChannels?: string; desk?: { slackUser?: string } } | null };
 
 /** Which of the services in the catalog gives tasks the same service's tools. */
 const TOOLS: Record<Service, string | null> = { slack: 'slack', linear: 'linear', jira: 'atlassian', github: 'github', gitlab: null, sentry: 'sentry' };
@@ -25,9 +25,13 @@ export function linkOf(service: Service, { secrets, inbox, integrations }: Known
 }
 
 /** What a routine still needs before it can start, if anything. */
-export function needs(kind: Trigger['kind'], known: Known): { service: Service; text: string; action: string } | null {
+export function needs({ kind, messages }: Pick<Trigger, 'kind' | 'messages'>, known: Known): { service: Service; text: string; action: string } | null {
   if (kind === 'schedule') return null;
   const link = linkOf(kind, known);
+  if (link === 'on' && kind === 'slack' && messages) {
+    if (messages === 'direct' && known.secrets.slackAs !== 'user') return { service: kind, text: 'Direct messages need your own Slack token, not a bot’s.', action: 'Change token' };
+    if (!known.config?.desk?.slackUser) return { service: kind, text: 'Tota doesn’t know which person in Slack you are yet.', action: 'Choose' };
+  }
   // A project on GitLab starts them just as well.
   if (link === 'on' || link === 'checking' || (kind === 'github' && linkOf('gitlab', known) === 'on')) return null;
   const name = kind === 'github' ? 'GitHub or GitLab' : SERVICE_NAMES[kind];

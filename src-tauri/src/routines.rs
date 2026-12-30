@@ -3,7 +3,8 @@
 
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::integrations as api;
-use crate::store::{Channels, Firing, Routine, Run, Source};
+use crate::slack;
+use crate::store::{Firing, Routine, Run, Source};
 use crate::util::{is_today, now_ms};
 use chrono::{DateTime, Datelike, Local, NaiveTime};
 use std::collections::HashSet;
@@ -15,7 +16,16 @@ struct Event {
     title: String,
     context: String,
     source: Option<Source>,
+    /// When it was said, where that is known.
+    at: u64,
+    /// Someone may still be typing the rest of it.
+    fresh: bool,
 }
+
+/// How long after a routine is saved its first look counts as right away.
+const FIRST_MS: u64 = 5 * 60_000;
+/// People write a direct message in several short ones. They should not be a task each.
+const TYPING_MS: u64 = 45_000;
 
 pub fn spawn(engine: Arc<Engine>) {
     tokio::spawn(async move {
@@ -100,11 +110,14 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
     }
     let events = events(engine, r).await?;
     let Some(seen) = &r.seen else {
-        // First look: remember what is already there and wait for new things.
-        return mark(engine, &r.id, Some(events.into_iter().map(|e| e.key).collect()), false);
+        // First look: remember what is already there and wait for new things. What was said since the routine was saved is new,
+        // unless the first look came late, such as after Slack was connected. Then it is old by now.
+        let soon = now_ms().saturating_sub(r.created_at) < FIRST_MS;
+        let new = |e: &Event| soon && e.at >= r.created_at;
+        return mark(engine, &r.id, Some(events.into_iter().filter(|e| !new(e)).map(|e| e.key).collect()), false);
     };
     let seen: HashSet<&String> = seen.iter().collect();
-    for ev in events.into_iter().rev().filter(|e| !seen.contains(&e.key)) {
+    for ev in events.into_iter().rev().filter(|e| !e.fresh && !seen.contains(&e.key)) {
         check_daily_limit(engine)?;
         // Record it first: a crash may skip an event but never repeat one.
         mark(engine, &r.id, Some(vec![ev.key.clone()]), true)?;
@@ -176,34 +189,73 @@ fn schedule_due(r: &Routine, now: DateTime<Local>) -> bool {
     now >= slot && since < slot.timestamp_millis()
 }
 
+fn has_word(r: &Routine, m: &api::SlackMessage) -> bool {
+    let word = r.trigger.keyword.trim().to_lowercase();
+    word.is_empty() || m.text.to_lowercase().contains(&word)
+}
+
+/// A message for the user.
+fn from_slack(m: api::SlackMessage, site: Option<&str>, direct: bool) -> Event {
+    // What others add below a mention is not another one.
+    let key = format!("{}:{}", m.channel_id, if direct { &m.latest } else { &m.named });
+    let at = api::slack_time(if direct { &m.latest } else { &m.named });
+    let fresh = direct && now_ms().saturating_sub(api::slack_time(&m.latest)) < TYPING_MS;
+    let (user, text) = (m.user.clone(), m.text.clone());
+    let item = crate::desk::from_message(m, site).item;
+    Event {
+        key,
+        title: format!("{}: {}", item.source.label, item.title),
+        context: untrusted_block(&format!("{user} in Slack ({})", item.source.label), &text),
+        source: Some(item.source),
+        at,
+        fresh,
+    }
+}
+
 async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
     let t = &r.trigger;
     let keyword = t.keyword.trim().to_lowercase();
     match t.kind.as_str() {
-        "slack" => {
+        "slack" if t.messages.is_empty() => {
             let channels = api::parse_channels(&t.channel);
             if channels.is_empty() {
                 return Err("Choose a Slack channel for this routine.".into());
             }
-            let msgs = api::slack_messages(engine, &Channels { only: channels, also: vec![] }).await?;
+            // Someone who writes the word in a thread means it too. Without a word, every bit of talk would start a task.
+            let replies = (!keyword.is_empty()).then(|| r.created_at.max(now_ms().saturating_sub(slack::REPLIES_MS)));
+            let msgs = slack::said_in(engine, channels, replies, t.bots).await?;
             Ok(msgs
                 .into_iter()
-                // Ignoring bots keeps two agents from triggering each other.
-                .filter(|m| !m.is_bot && (keyword.is_empty() || m.text.to_lowercase().contains(&keyword)))
-                .map(|m| Event {
-                    key: format!("{}:{}", m.channel_id, m.ts),
-                    title: format!("#{}: {}", m.channel, m.text.lines().next().unwrap_or("")),
-                    context: untrusted_block(&format!("{} in Slack #{}", m.user, m.channel), &m.text),
-                    source: Some(Source {
-                        kind: "slack".into(),
-                        id: m.ts.clone(),
-                        label: format!("#{}", m.channel),
-                        channel: m.channel_id,
-                        ts: m.ts,
-                        ..Default::default()
-                    }),
+                .filter(|m| has_word(r, m))
+                .map(|m| {
+                    let place = format!("Slack #{}", m.channel);
+                    let before = if m.before.is_empty() { String::new() } else { format!("\n\n{}", untrusted_block(&format!("the thread before that, in {place}"), &m.before)) };
+                    Event {
+                        key: format!("{}:{}", m.channel_id, m.ts),
+                        title: format!("#{}: {}", m.channel, m.text.lines().next().unwrap_or("")),
+                        context: untrusted_block(&format!("{} in {place}", m.user), &m.text) + &before,
+                        at: api::slack_time(&m.ts),
+                        source: Some(Source { kind: "slack".into(), id: m.ts, label: format!("#{}", m.channel), channel: m.channel_id, ts: m.thread, ..Default::default() }),
+                        fresh: false,
+                    }
                 })
                 .collect())
+        }
+        "slack" => {
+            let direct = t.messages == "direct";
+            if engine.config().desk.slack_user.trim().is_empty() {
+                return Err("Tota doesn’t know which person in Slack you are. Choose yourself in Settings, Integrations.".into());
+            }
+            if direct && api::slack_as(&engine.secrets().slack_token) != "user" {
+                return Err("Direct messages need your own Slack token, not a bot’s.".into());
+            }
+            let (all, note) = slack::everything(engine, direct).await?;
+            if direct && !note.is_empty() && !all.iter().any(|m| m.is_direct()) {
+                return Err(note);
+            }
+            let site = api::slack_site(engine).await;
+            let ours = all.into_iter().filter(|m| if direct { m.is_direct() } else { m.why == "mention" }).filter(|m| has_word(r, m));
+            Ok(ours.map(|m| from_slack(m, site.as_deref(), direct)).collect())
         }
         kind @ ("linear" | "jira" | "sentry") => {
             let label = t.label.trim().to_lowercase();
@@ -223,6 +275,8 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                     title: format!("{} {}", i.identifier, i.title),
                     context: untrusted_block(&format!("{name} issue {}", i.identifier), &format!("{}\n\n{}", i.title, i.description)),
                     source: Some(Source { kind: kind.into(), id: i.id, label: i.identifier, url: i.url, ..Default::default() }),
+                    at: 0,
+                    fresh: false,
                 })
                 .collect())
         }
@@ -237,6 +291,8 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
                     title: format!("{} {}", source.label, p.title),
                     context: untrusted_block(&format!("{} by {}", source.pull_name(), p.author), &p.title),
                     source: Some(source),
+                    at: 0,
+                    fresh: false,
                 }
             })
             .collect()),
@@ -244,7 +300,7 @@ async fn events(engine: &Engine, r: &Routine) -> Result<Vec<Event>, String> {
     }
 }
 
-async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<(), String> {
+async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<Run, String> {
     let untrusted = ev.is_some();
     let (title, prompt, source) = match ev {
         Some(mut ev) => {
@@ -273,23 +329,52 @@ async fn fire(engine: &Arc<Engine>, r: &Routine, ev: Option<Event>) -> Result<()
             ..Default::default()
         })
         .await?;
-    // The task runs already, so this is no reason to call it failed.
-    let _ = engine.update_routines(|all| {
-        if let Some(x) = all.iter_mut().find(|x| x.id == r.id) {
-            note(&mut x.history, Firing { at: run.created_at, title: run.title, run_id: Some(run.id), times: 1, ..Default::default() });
-        }
-    });
-    Ok(())
+    started(engine, &r.id, &run);
+    Ok(run)
 }
 
-/// "Run now": use the most recent matching event, whether or not it is new.
-pub async fn run_now(engine: &Arc<Engine>, id: &str) -> Result<(), String> {
+fn started(engine: &Engine, id: &str, run: &Run) {
+    // The task runs already, so a failure here is no reason to call it failed.
+    let _ = engine.update_routines(|all| {
+        if let Some(x) = all.iter_mut().find(|x| x.id == id) {
+            note(&mut x.history, Firing { at: run.created_at, title: run.title.clone(), run_id: Some(run.id.clone()), times: 1, ..Default::default() });
+        }
+    });
+}
+
+/// "Run now", to see what the routine does: on the newest thing that matches, whether or not it is new. When there is
+/// nothing, a try-out that only reads, so that there is always something to look at. What keeps the routine from
+/// working at all, such as a service that is not connected, is the answer then.
+pub async fn run_now(engine: &Arc<Engine>, id: &str) -> Result<Run, String> {
     let r = engine.routines().into_iter().find(|r| r.id == id).ok_or("That routine no longer exists.")?;
     if r.trigger.kind == "schedule" {
         return fire(engine, &r, None).await;
     }
-    let ev = events(engine, &r).await?.into_iter().next().ok_or("Nothing matches this trigger right now, so there is nothing to run on.")?;
-    fire(engine, &r, Some(ev)).await
+    if let Some(ev) = events(engine, &r).await?.into_iter().next() {
+        return fire(engine, &r, Some(ev)).await;
+    }
+    // Another kind of trigger can still have what was chosen for Slack before.
+    if r.trigger.kind == "slack"
+        && r.trigger.messages == "mentions"
+        && let Some(m) = slack::last_mention(engine, |m| has_word(&r, m)).await?
+    {
+        let site = api::slack_site(engine).await;
+        return fire(engine, &r, Some(from_slack(m, site.as_deref(), false))).await;
+    }
+    let what = match r.trigger.kind.as_str() {
+        "slack" => "Slack message",
+        "linear" => "Linear issue",
+        "jira" => "Jira issue",
+        "sentry" => "Sentry error",
+        _ => "pull request",
+    };
+    let prompt = format!(
+        "This is a try-out of a routine that starts whenever a new {what} matches. None does right now, so there is none to work on. Change nothing and send nothing.\n\nThese are the routine's instructions:\n<<<\n{}\n>>>\n\nCheck in this project whether they can be followed: whether the files, commands and tools they need are there, and whether anything in them is unclear. Then tell the user in a few lines what you will do when a {what} comes in, and what to fix first, if anything.",
+        r.instruction
+    );
+    let run = engine.start(StartRequest { prompt, title: format!("Try-out: {}", r.title), mode: "ask".into(), workspace: r.workspace.clone(), routine_id: Some(r.id.clone()), ..Default::default() }).await?;
+    started(engine, &r.id, &run);
+    Ok(run)
 }
 
 /// Whether they are the same to the user, whatever happened since.
@@ -335,7 +420,8 @@ pub fn validate(r: &Routine) -> Result<(), String> {
     }
     let t = &r.trigger;
     match t.kind.as_str() {
-        "slack" if api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
+        "slack" if !matches!(t.messages.as_str(), "" | "mentions" | "direct") => Err("Choose which Slack messages start it.".into()),
+        "slack" if t.messages.is_empty() && api::parse_channels(&t.channel).is_empty() => Err("Choose a Slack channel.".into()),
         "schedule" if t.every_minutes == 0 && NaiveTime::parse_from_str(&t.daily_at, "%H:%M").is_err() => Err("Choose when the routine runs.".into()),
         "schedule" if t.days.iter().any(|d| !(1..=7).contains(d)) => Err("Choose days from Monday to Sunday.".into()),
         "slack" | "linear" | "jira" | "sentry" | "github" | "schedule" => Ok(()),

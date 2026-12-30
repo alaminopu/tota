@@ -53,7 +53,7 @@ function screens(service: Service, tota: Tota) {
   const out: Record<string, boolean> = { integrations: row.includes('Connected') || row.includes('Problem') };
   if (tota.inbox) out.inbox = !renderToStaticMarkup(<InboxView tota={tota} onPr={no} onStarted={no} onSettings={no} />).includes(`Connect ${SERVICE_NAMES[service]}`);
   if (service !== 'gitlab') {
-    out.routines = !renderToStaticMarkup(<RoutinesView tota={tota} onShowToday={no} onConnect={no} />).includes('class="warn"');
+    out.routines = !renderToStaticMarkup(<RoutinesView tota={tota} onConnect={no} />).includes('class="warn"');
     out.form = !renderToStaticMarkup(<Form initial={routine(service)} known={tota} projects={[]} onConnect={no} onCancel={no} onSave={no} />).includes('class="warn"');
   }
   return out;
@@ -77,7 +77,7 @@ describe('every screen agrees on what is connected', () => {
 });
 
 test('with only the tools, a routine says so and what is missing', () => {
-  const need = needs('sentry', app('sentry', { saved: false, tools: 'connected', inbox: inboxWith(null) }))!;
+  const need = needs({ kind: 'sentry' }, app('sentry', { saved: false, tools: 'connected', inbox: inboxWith(null) }))!;
   expect(need.text).toContain('tools are connected');
   expect(need.text).not.toContain('isn’t connected');
   expect(need).toMatchObject({ service: 'sentry', action: 'Add token' });
@@ -85,8 +85,8 @@ test('with only the tools, a routine says so and what is missing', () => {
 
 test('GitLab starts pull request routines too, and a schedule needs nothing', () => {
   const lab = app('gitlab', { saved: true, tools: false, inbox: inboxWith('gitlab') });
-  expect(needs('github', lab)).toBeNull();
-  expect(needs('schedule', lab)).toBeNull();
+  expect(needs({ kind: 'github' }, lab)).toBeNull();
+  expect(needs({ kind: 'schedule' }, lab)).toBeNull();
 });
 
 test('an answer that was overtaken does not count', () => {
@@ -108,4 +108,10 @@ test('the inbox asks who you are in Slack until it knows, as only messages to yo
   const tota = app('slack', { saved: true, tools: false, inbox: inboxWith('slack') });
   const page = (slackUser: string) => renderToStaticMarkup(<InboxView tota={{ ...tota, config: { ...tota.config!, desk: { ...tota.config!.desk, slackUser } } }} onPr={no} onStarted={no} onSettings={no} />);
   expect([page('').includes('Choose your name'), page('U1').includes('Choose your name')]).toEqual([true, false]);
+});
+
+test('Slack messages for the user need to know who that is', () => {
+  const tota = (slackAs: string, slackUser: string) => ({ ...app('slack', { saved: true, tools: false, inbox: null }), secrets: { ...nothing, slack: true, slackAs }, config: { desk: { slackUser } } }) as unknown as Tota;
+  const need = (messages: Trigger['messages'], t: Tota) => needs({ kind: 'slack', messages }, t)?.action;
+  expect([need('', tota('bot', '')), need('mentions', tota('user', '')), need('mentions', tota('bot', 'U1')), need('direct', tota('bot', 'U1')), need('direct', tota('user', 'U1'))]).toEqual([undefined, 'Choose', undefined, 'Change token', undefined]);
 });

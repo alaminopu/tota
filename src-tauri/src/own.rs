@@ -383,8 +383,14 @@ fn starts(r: &Routine) -> String {
         "schedule" if t.every_minutes > 0 && t.days.is_empty() => format!("Every {} minutes", t.every_minutes),
         "schedule" if t.every_minutes > 0 => format!("{}, every {} minutes", on_days(&t.days), t.every_minutes),
         "schedule" => format!("{} at {}", on_days(&t.days), t.daily_at),
-        "slack" if t.keyword.is_empty() => format!("Message in {}", t.channel),
-        "slack" => format!("Message in {} with \"{}\"", t.channel, t.keyword),
+        "slack" => {
+            let what = match t.messages.as_str() {
+                "mentions" => "Slack mention of you".to_string(),
+                "direct" => "Slack direct message to you".into(),
+                _ => format!("Message{} in {}", if t.bots { ", also from apps," } else { "" }, t.channel),
+            };
+            if t.keyword.is_empty() { what } else { format!("{what} with \"{}\"", t.keyword) }
+        }
         "linear" => labelled("Linear"),
         "jira" => labelled("Jira"),
         "sentry" => "New error in Sentry".into(),
@@ -443,7 +449,10 @@ fn routine(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
     }
     if let Some(v) = s("days") { t.days = read_days(&v)? }
     if t.kind.is_empty() && (t.every_minutes > 0 || !t.daily_at.is_empty()) { t.kind = "schedule".into() }
-    if let Some(v) = s("channel") { t.channel = v }
+    // Naming a channel means what is said there, unless it says otherwise.
+    if let Some(v) = s("channel") { (t.channel, t.messages) = (v, String::new()) }
+    if let Some(v) = s("messages") { t.messages = if v == "channel" { String::new() } else { v } }
+    if let Some(v) = args["from_apps"].as_bool() { t.bots = v }
     if let Some(v) = s("keyword") { t.keyword = v }
     if let Some(v) = s("label") { t.label = v }
     routines::validate(&n)?;
