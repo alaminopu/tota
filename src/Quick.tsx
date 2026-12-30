@@ -12,7 +12,7 @@ const SAID = 1800;
 export default function Quick() {
   const tota = useTota({ small: true });
   const drafts = useDrafts();
-  const [started, setStarted] = useState<{ id: string; project: string } | null>(null);
+  const [started, setStarted] = useState<{ id: string; project: string; queued: boolean } | null>(null);
   const timer = useRef(0);
 
   const close = () => {
@@ -57,7 +57,7 @@ export default function Quick() {
       ) : started ? (
         <div className="quick-said" role="status">
           <CircleCheck size={26} />
-          <strong>Started in {started.project}</strong>
+          <strong>{started.queued ? 'Added to the queue of' : 'Started in'} {started.project}</strong>
           <button className="btn small" onClick={() => {
               window.clearTimeout(timer.current);
               void api.openInWindow(started.id).then(() => setStarted(null));
@@ -72,8 +72,8 @@ export default function Quick() {
             tota={tota}
             run={null}
             drafts={drafts}
-            onStarted={(id) => {
-              setStarted({ id, project: baseName(tota.workspace!.path) });
+            onStarted={(id, queued) => {
+              setStarted({ id, project: baseName(tota.workspace!.path), queued });
               timer.current = window.setTimeout(() => latest.current(), SAID);
             }}
           />

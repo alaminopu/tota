@@ -13,6 +13,7 @@ mod own;
 mod pages;
 mod proposals;
 mod sentry;
+mod line;
 mod slack;
 mod term;
 mod threads;

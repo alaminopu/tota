@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { AlertTriangle, AtSign, CalendarCheck, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, HeartHandshake, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
+import { AlertTriangle, AtSign, CalendarCheck, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, ListOrdered, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, HeartHandshake, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
 import type { DeskItem, PrTarget, Run } from '../lib/types';
 import { itemState, type BriefKind, type BriefPart } from '../lib/desk';
 import { baseName, isActive, plural, statusText } from '../lib/format';
@@ -93,7 +93,7 @@ const SEND_MARKS: Record<string, Mark> = {
 };
 
 export function markOf(r: Run): Mark {
-  if (r.status === 'queued') return { icon: Hourglass, tone: 'blue' };
+  if (r.status === 'queued') return r.line != null ? { icon: ListOrdered, tone: 'violet' } : { icon: Hourglass, tone: 'blue' };
   if (r.status === 'running') return { icon: null, tone: 'blue' };
   if (r.status === 'waiting') return GATE_MARKS[r.gates[0]?.kind] ?? { icon: MessageSquareDot, tone: 'amber', short: 'Answer' };
   if (r.status === 'review') return { icon: FileDiff, tone: 'blue', short: 'Changes' };

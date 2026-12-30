@@ -806,6 +806,15 @@ pub struct Run {
     /// How often it started or messaged others since the user last wrote.
     #[serde(default)]
     pub relays: u32,
+    /// Its place in the project's queue, lowest first, until its turn. See `line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    /// What the first one in the queue waits for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub line_why: String,
+    /// When it started from the queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_at: Option<u64>,
     /// The user put this task out of sight. It comes back when it goes on.
     #[serde(default)]
     pub archived: bool,
@@ -849,6 +858,11 @@ impl Run {
     /// Works in its own copy of the project and may change it.
     pub fn edits(&self) -> bool {
         self.allow_edits.unwrap_or(self.mode == "code" || self.worktree.is_some())
+    }
+
+    /// Waits in the queue, and has not started.
+    pub fn lined(&self) -> bool {
+        self.line.is_some() && self.status == Status::Queued
     }
 
     pub fn active(&self) -> bool {

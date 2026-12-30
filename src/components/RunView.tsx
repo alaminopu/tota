@@ -3,6 +3,8 @@ import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
   HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
+import { inLine } from '../lib/queue';
+import { InQueue } from './Queue';
 import type { Changes, FileChange, Message, PrTarget, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { ONLY_PICTURES } from '../lib/pictures';
@@ -376,6 +378,8 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
 
   // Counted from your last message or decision, not from any earlier turn.
   const since = [...messages].reverse().find((m) => m.role === 'user' || (m.role === 'info' && DECISION.test(m.text)))?.at ?? run.createdAt;
+  // The time in the queue is not work.
+  const from = Math.max(since, run.lineAt ?? 0);
 
   return (
     <div className="transcript">
@@ -395,7 +399,8 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
         ),
       )}
       {run.status === 'error' && <TryAgain run={run} tota={tota} />}
-      {(run.status === 'running' || run.status === 'queued') && (
+      {inLine(run) && <InQueue run={run} tota={tota} />}
+      {(run.status === 'running' || run.status === 'queued') && !inLine(run) && (
         <div className="working">
           <span className="pulse" />
           {run.status === 'queued' ? (
@@ -404,7 +409,7 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
             <>
               <span className="shimmer">Working</span>
               <span className="elapsed">
-                <Elapsed from={since} />
+                <Elapsed from={from} />
               </span>
             </>
           )}

@@ -51,6 +51,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 | `src-tauri/src/git.rs` | Worktrees, diffs, commits |
 | `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
 | `src-tauri/resources/claude-bridge.mjs`, `src-tauri/src/claude_code.rs` | Runs a task with Claude Code instead: speaks pi's protocol to the engine, and lends Claude Code the extension's tools over MCP |
+| `src-tauri/src/line.rs` | The queue of each project |
 | `src-tauri/src/routines.rs`, `integrations.rs`, `jira.rs`, `gitlab.rs`, `sentry.rs` | Triggers; Slack, Linear, GitHub, Jira, GitLab and Sentry |
 | `src-tauri/src/desk.rs` | The user's work from every service and project, and the tasks started for it |
 | `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |

@@ -53,6 +53,8 @@ If the change shows on a page, the task looks at it in a browser and fixes what 
 
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
+**The queue:** the button next to Send (Option-Enter, or Alt-Enter) adds a new task to its project's queue instead of starting it. Queued tasks run one after the other, each when nothing else runs in that project. **Up next** on Today and on the project's page shows them: drag them into another order, start one now, or remove it. A task that waits for you doesn't hold up the rest. The queue is kept when you pause, quit, or reach the spending limit, and goes on afterwards. If two in a row fail, it waits until you have looked at them. Every task starts from your last commit, so one doesn't see what the one before it changed until you apply that and commit it.
+
 **Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post. Each one shows its last runs as dots: green worked, amber needs you, red failed. Click them for the list, where a click opens the task. What kept it from starting is in there too, and a run stays listed when you delete its task.
 
 ## Your day

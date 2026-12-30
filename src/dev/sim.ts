@@ -1,5 +1,6 @@
 /** A stand-in for the engine: plays a believable task, so every button in the browser demo does something. */
 import { emit } from '@tauri-apps/api/event';
+import { queueOf } from '../lib/queue';
 import type { Boot, Changes, Desk, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
 import { PLAN_TITLE } from '../lib/plan';
 import { wait } from './pace';
@@ -103,6 +104,14 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
   const terms: Record<string, { key: number; text: string; n: number; line: string }> = {};
   const keep = (all: string[] = []) => all.map((p) => String(pictures.push(p) - 1));
 
+  const waiting = new Map<string, () => void>();
+  /** The first of each queue says what it waits for. */
+  const queueNews = () => {
+    for (const w of new Set(boot.runs.map((r) => r.workspace))) {
+      const busy = boot.runs.find((r) => r.workspace === w && r.status === 'running');
+      queueOf(boot.runs, w).forEach((r, i) => show(r, { lineWhy: i === 0 && busy ? `Starts after “${busy.title}”` : '' }));
+    }
+  };
   const start = (req: StartRequest, play?: (r: Run) => Promise<void>) => {
     const now = Date.now();
     const edits = req.canEdit ?? req.mode === 'code';
@@ -114,7 +123,12 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt, pictures: keep(req.pictures) });
     show(r);
-    void (play ?? (edits ? code : read))(r);
+    const go = play ?? (edits ? code : read);
+    if (req.queue) {
+      waiting.set(r.id, () => void go(r));
+      show(r, { status: 'queued', line: Math.max(0, ...boot.runs.map((x) => x.line ?? 0)) + 1 });
+      queueNews();
+    } else void go(r);
     return structuredClone(r);
   };
 
@@ -278,6 +292,16 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       const r = find(id);
       show(r, { status: 'running', gates: [] });
       void wait(3000).then(() => live(r) && show(r, { status: 'done' }));
+    },
+    change_queue: ({ op, ids }) => {
+      const r = find(ids[0]);
+      if (op === 'order') queueOf(boot.runs, r.workspace).map((x) => x.line).forEach((line, i) => show(find(ids[i]), { line }));
+      else if (op === 'remove') commands.delete_run({ id: r.id });
+      else {
+        show(r, { status: 'running', line: null, lineWhy: '', lineAt: Date.now() });
+        waiting.get(r.id)?.();
+      }
+      queueNews();
     },
     stop_run: ({ id }) => {
       const r = find(id);

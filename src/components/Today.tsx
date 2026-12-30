@@ -19,6 +19,7 @@ import { Bit, Bits, Glance, Head, Lines, ProjectBit } from './marks';
 import PastDay, { PastBrief } from './PastDay';
 import type { PrPageOf } from './PullRequest';
 import { PickedOne, ReviewKeys, usePicked, useReview } from './Review';
+import Queue from './Queue';
 import Schedule, { useNow } from './Schedule';
 import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from './ui';
 
@@ -247,6 +248,8 @@ export function Board({
           ))}
         </div>
       )}
+
+      <Queue tota={tota} runs={work.queue} onOpen={onOpen} showRepo={many} />
 
       {desk && <DeskList onPr={onPr} tota={tota} desk={desk} planned={planned} onOpen={onOpen} />}
 
