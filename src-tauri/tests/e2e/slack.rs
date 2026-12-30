@@ -465,6 +465,12 @@ async fn routines_start_from_every_kind_of_slack_message() {
     routines::tick(&t.engine).await;
     let got = t.started("soon");
     assert!(got.len() == 1 && got[0].0.contains("is the api down?"), "{got:?}");
+    // One whose first look came much later, such as after Slack was connected, starts from now.
+    let late: Routine = serde_json::from_value(json!({ "id": "late", "title": "late", "enabled": true, "workspace": t.repo.display().to_string(), "mode": "ask", "instruction": "ECHO", "createdAt": (now - 3600) * 1000, "trigger": { "kind": "slack", "messages": "direct" } })).unwrap();
+    t.engine.update_routines(|all| *all = vec![late]).unwrap();
+    routines::tick(&t.engine).await;
+    routines::tick(&t.engine).await;
+    assert!(t.started("late").is_empty());
 
     // A word in a channel, also in a thread, with what was said before it. Names count as they are shown.
     watching(&t, "word", json!({ "channel": "#eng", "keyword": "@sam" })).await;
