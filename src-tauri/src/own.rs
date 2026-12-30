@@ -760,4 +760,20 @@ mod tests {
             assert!(v["desk"].get(&k.at[1..]).is_some() && levels(&c, "")[&k.at[1..]].is_string(), "{}", k.name);
         }
     }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { failure_persistence: None, ..Default::default() })]
+
+        /// Whoever changes a setting back undoes what it allowed. So one of the two directions always asks the user.
+        #[test]
+        fn a_setting_is_never_loosened_without_asking(a in "[0-9]{1,4}|on|off|prepare|do|ask|plan|edit|auto|free|\\PC{0,8}", b in "[0-9]{1,4}|on|off|prepare|do|ask|plan|edit|auto|free|\\PC{0,8}") {
+            for key in GENERAL.iter().chain(&PROJECT).chain(&LEVELS) {
+                let (Some(x), Some(y)) = (key.kind.read(&a).ok(), key.kind.read(&b).ok()) else { continue };
+                if x == y || matches!(key.kind, Kind::Theme | Kind::Flag(None)) || key.kind.show(&x) == key.kind.show(&y) {
+                    continue;
+                }
+                proptest::prop_assert!(key.kind.looser(&x, &y) || key.kind.looser(&y, &x), "{}: {x} and {y}", key.name);
+            }
+        }
+    }
 }
