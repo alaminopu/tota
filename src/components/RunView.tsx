@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
-  HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Split, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
+  HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, ListTree, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
 } from 'lucide-react';
 import { inLine } from '../lib/queue';
 import { InQueue } from './Queue';
@@ -194,7 +194,10 @@ export default function RunView({
             {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
           </button>
         )}
-        {!related && <Act icon={Split} tone="violet" name="New sub-thread" onClick={onSub} />}
+        <button className="btn" title="Work on something on the side, below this task" onClick={onSub}>
+          <ListTree size={14} className="ink-violet" />
+          Sub-thread
+        </button>
         <Menu items={menu} />
       </header>
 
@@ -237,7 +240,7 @@ export default function RunView({
       {run.pr && <PrBar run={run} tota={tota} />}
 
       <div className={related ? 'run-body with-family' : 'run-body'}>
-      <FamilyTree run={run} runs={tota.runs} onOpen={onStarted} onSub={onSub} />
+      <FamilyTree run={run} runs={tota.runs} onOpen={onStarted} />
       <div key={tab} className="tab-body">
       {tab === 'report' && report ? (
         <>
@@ -470,7 +473,7 @@ const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run:
     return (
       <div className="bubble-thread">
         <button className="from" title="Open that thread" onClick={() => onOpen(id)}>
-          <Split size={13} />
+          <ListTree size={13} />
           <strong>{title}</strong>
           <span className="dim">{baseName(workspace)}</span>
         </button>
