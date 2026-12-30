@@ -52,14 +52,13 @@ pub fn start_now(e: &Engine, id: &str) -> Result<(), String> {
 pub fn order(e: &Engine, ids: &[String]) -> Result<(), String> {
     let first = ids.first().ok_or("Say in which order.")?;
     let place = e.get_run(first)?.workspace;
-    let mut all: Vec<Run> = e.list_runs().into_iter().filter(|r| r.lined() && r.workspace == place).collect();
-    all.sort_by_key(|r| r.line);
-    let places: Vec<Option<u64>> = all.iter().map(|r| r.line).collect();
-    all.sort_by_key(|r| ids.iter().position(|id| *id == r.id).unwrap_or(usize::MAX));
-    for (r, to) in all.iter().zip(places).filter(|(r, to)| r.line != *to) {
-        // Its turn may just have come.
-        e.update(&r.id, |r| if r.lined() { r.line = to });
-    }
+    e.reline(|runs| {
+        let mut all: Vec<&Run> = runs.values().filter(|r| r.lined() && r.workspace == place).collect();
+        all.sort_by_key(|r| r.line);
+        let places: Vec<u64> = all.iter().filter_map(|r| r.line).collect();
+        all.sort_by_key(|r| ids.iter().position(|id| *id == r.id).unwrap_or(usize::MAX));
+        all.iter().zip(places).filter(|(r, to)| r.line != Some(*to)).map(|(r, to)| (r.id.clone(), to)).collect()
+    });
     Ok(())
 }
 

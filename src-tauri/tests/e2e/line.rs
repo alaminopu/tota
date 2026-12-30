@@ -74,6 +74,15 @@ async fn the_queue_outlives_a_restart_and_a_task_that_waits() {
     t.done(&b).await;
     assert_eq!(t.is(&a), WAITS);
 
+    // Every slot is taken in other places.
+    let mut cfg = e.config();
+    cfg.max_concurrent = 1;
+    e.save_config(cfg).unwrap();
+    let away = e.paths.home.join("elsewhere");
+    std::fs::create_dir_all(&away).unwrap();
+    let c = t.start_with("ECHO c", "ask", |r| (r.queue, r.workspace) = (true, away.display().to_string())).await;
+    t.why(&c, "in another project").await;
+
     let again = Engine::new(e.paths.home.clone(), Arc::new(|_, _| {}));
     assert_eq!(again.get_run(&first).unwrap().status, Status::Stopped);
     assert!(again.get_run(&a).unwrap().lined());

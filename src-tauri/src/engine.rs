@@ -845,6 +845,26 @@ impl Engine {
         tokio::spawn(async move { me.drive(id, rx).await });
     }
 
+    /// Change places in the queue, all at once, so that no task's turn comes halfway.
+    pub(crate) fn reline(&self, to: impl FnOnce(&HashMap<String, Run>) -> Vec<(String, u64)>) {
+        let _io = self.io.lock().unwrap();
+        let changed: Vec<(Run, Run)> = {
+            let mut runs = self.runs.lock().unwrap();
+            let places = to(&runs);
+            places.iter().filter_map(|(id, n)| {
+                let r = runs.get_mut(id)?;
+                r.line = Some(*n);
+                Some((r.summary(), r.clone()))
+            }).collect()
+        };
+        for (summary, full) in changed {
+            if let Err(e) = save(&self.paths.run(&full.id), &full, true) {
+                eprintln!("tota: {e}");
+            }
+            self.emit("tota:run", json!(summary));
+        }
+    }
+
     /// Give a lined-up task its worker back.
     pub(crate) fn wait_again(self: &Arc<Self>, id: &str) {
         let mut live = self.live.lock().unwrap();
@@ -983,7 +1003,8 @@ impl Engine {
         {
             let runs = self.runs.lock().unwrap();
             if let Some(r) = runs.get(id).filter(|r| r.lined()) {
-                why = line::holds(&runs, r).or(blocked);
+                let full = || (runs.values().filter(|r| r.status == Status::Running).count() >= max).then(|| "Starts when a task in another project is done".to_string());
+                why = line::holds(&runs, r).or(blocked).or_else(full);
             }
         }
         if let Some(why) = why {
@@ -998,8 +1019,8 @@ impl Engine {
             if runs.values().filter(|r| r.status == Status::Running).count() >= max {
                 return false;
             }
-            // Looked at again, now that nothing can change in between.
-            if runs.get(id).is_some_and(|r| r.lined() && line::holds(&runs, r).is_some()) {
+            // Looked at again, now that nothing can change in between. A pause that comes later finds it running, and stops it.
+            if runs.get(id).is_some_and(|r| r.lined() && (self.paused() || line::holds(&runs, r).is_some())) {
                 return false;
             }
             let Some(r) = runs.get_mut(id) else { return true };
