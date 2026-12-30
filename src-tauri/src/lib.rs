@@ -435,7 +435,7 @@ async fn delete_routine(e: Eng<'_>, id: String) -> Res<()> {
 }
 
 #[tauri::command]
-async fn run_routine(e: Eng<'_>, id: String) -> Res<()> {
+async fn run_routine(e: Eng<'_>, id: String) -> Res<Run> {
     routines::run_now(&e, &id).await
 }
 

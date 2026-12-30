@@ -419,6 +419,19 @@ impl SlackMessage {
     }
 }
 
+/// The newest message of a channel that names the user, also when it is answered, to try a routine on.
+pub(crate) async fn last_mention(e: &Engine) -> Result<Option<SlackMessage>, String> {
+    let ep = slack(e).ok_or("Slack is not connected.")?;
+    let me = e.config().desk.slack_user.trim().to_string();
+    let all = slack_raw(e, &e.config().channels(), "100").await?;
+    let named = |m: &&Value| human(m) && m["user"] != me.as_str() && mentions(m["text"].as_str().unwrap_or(""), &me);
+    let last = all.iter().flat_map(|(c, messages)| messages.iter().filter(named).map(move |m| (c, m))).max_by_key(|(_, m)| ts(m));
+    Ok(match last {
+        Some((c, m)) => Some(SlackMessage { why: "mention".into(), ..said(e, &ep, c, &[m]).await }),
+        None => None,
+    })
+}
+
 /// Threads of the channels that routines watch, by channel and first message: the newest reply, and what was read.
 pub(crate) type Below = HashMap<(String, String), (String, Vec<Value>)>;
 

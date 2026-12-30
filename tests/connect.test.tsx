@@ -53,7 +53,7 @@ function screens(service: Service, tota: Tota) {
   const out: Record<string, boolean> = { integrations: row.includes('Connected') || row.includes('Problem') };
   if (tota.inbox) out.inbox = !renderToStaticMarkup(<InboxView tota={tota} onPr={no} onStarted={no} onSettings={no} />).includes(`Connect ${SERVICE_NAMES[service]}`);
   if (service !== 'gitlab') {
-    out.routines = !renderToStaticMarkup(<RoutinesView tota={tota} onShowToday={no} onConnect={no} />).includes('class="warn"');
+    out.routines = !renderToStaticMarkup(<RoutinesView tota={tota} onConnect={no} />).includes('class="warn"');
     out.form = !renderToStaticMarkup(<Form initial={routine(service)} known={tota} projects={[]} onConnect={no} onCancel={no} onSave={no} />).includes('class="warn"');
   }
   return out;

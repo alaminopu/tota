@@ -79,7 +79,7 @@ export const api = {
     invoke<void>('slack_reply', { channel, thread, text }),
   saveRoutine: (routine: T.Routine) => invoke<void>('save_routine', { routine }),
   deleteRoutine: (id: string) => invoke<void>('delete_routine', { id }),
-  runRoutine: (id: string) => invoke<void>('run_routine', { id }),
+  runRoutine: (id: string) => invoke<T.Run>('run_routine', { id }),
   activity: () => invoke<T.Activity>('activity'),
   piConfig: () => invoke<T.PiConfig>('get_pi_config'),
   savePiSettings: (provider: string, model: string, thinkingLevel: string) =>

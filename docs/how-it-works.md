@@ -55,6 +55,8 @@ Removing a project takes it off the list, turns off its routines and stops autom
 
 **Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post. Each one shows its last runs as dots: green worked, amber needs you, red failed. Click them for the list, where a click opens the task. What kept it from starting is in there too, and a run stays listed when you delete its task.
 
+**Run now** tries a routine on the newest thing that matches, new or not, and opens the task. When nothing matches, the task only reads: it checks whether your instructions can be followed in this project, and what is missing.
+
 A Slack routine starts from messages that mention you, direct messages to you, or what is said in one channel, private ones you are in included. With a word to look for, replies in a channel's threads count too. Alerts and other messages from apps count when you tick them. A direct message waits until the other person has stopped typing for a moment, and one you already answered starts nothing.
 
 ## Your day
