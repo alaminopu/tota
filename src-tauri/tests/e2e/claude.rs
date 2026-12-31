@@ -41,7 +41,7 @@ async fn claude_code_builds_with_totas_tools_and_goes_on_later() {
     assert!(r.evidence.is_some() && r.steps == 3, "{r:#?}");
     assert!(r.messages.iter().any(|m| m.role == "assistant" && m.text == "All done."));
     assert_eq!(std::fs::read_to_string(Path::new(r.worktree.as_ref().unwrap()).join("hello.txt")).unwrap().replace("\r\n", "\n"), "hello\n");
-    if cfg!(target_os = "macos") {
+    if boxed() {
         let bash = tool(&r, "bash")[0].output.clone().unwrap();
         assert!(bash.contains("DENIED"), "sandbox did not hold: {bash}");
     }

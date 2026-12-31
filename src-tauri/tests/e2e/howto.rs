@@ -88,6 +88,9 @@ async fn tasks_leave_notes_for_the_next_one() {
 /// Needs Chrome or a browser like it, which a computer without one skips.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_agent_sees_the_app_and_so_does_the_user() {
+    if inside_a_task() {
+        return;
+    }
     let Some(t) = setup("look") else { return };
     let port = free_port();
     std::fs::write(t.repo.join("page.html"), "<title>Shop</title><button onclick=\"document.title='Paid'; this.textContent='Thanks'\">Pay</button><script>console.error('no prices')</script>").unwrap();
@@ -149,7 +152,7 @@ async fn the_agent_sees_the_app_and_so_does_the_user() {
 async fn a_new_project_is_set_up_without_anyone_watching() {
     let Some(t) = setup("setup-alone") else { return };
     let ws = tota_lib::git::inspect(&t.repo.display().to_string()).await.path;
-    let boxed = cfg!(target_os = "macos");
+    let boxed = boxed();
     let before = sh(&t.repo, "git branch --list");
 
     // The agent here does nothing with those instructions, so it finds nothing out and says so.
@@ -176,7 +179,9 @@ async fn a_new_project_is_set_up_without_anyone_watching() {
     let r = t.done(&id).await;
     assert!(r.status == Status::Done && r.worktree.is_none() && r.branch.is_none() && r.files_changed == 0, "{r:#?}");
     assert_eq!(tool(&r, "save_project_notes").iter().map(|m| m.ok.unwrap()).collect::<Vec<_>>(), [false, true]);
-    assert!(!tool(&r, "bash")[0].ok.unwrap());
+    // Tota said no there, not the user, and the agent has to know which.
+    let no = tool(&r, "bash")[0];
+    assert!(!no.ok.unwrap() && no.output.as_ref().unwrap().starts_with("Not allowed while nobody is watching"), "{no:#?}");
     assert_eq!((sh(&t.repo, "git branch --list"), sh(&t.repo, "git status --porcelain")), (before, String::new()));
 
     // Going on with it makes it a task like any other.

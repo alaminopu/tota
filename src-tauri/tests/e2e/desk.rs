@@ -896,6 +896,9 @@ async fn review_comments_are_taken_up() {
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread")]
 async fn reviews_run_code_only_where_that_is_allowed() {
+    if inside_a_task() {
+        return;
+    }
     let Some(d) = desk("desk-tries").await else { return };
     let ws = tota_lib::git::inspect(&d.t.repo.display().to_string()).await.path;
     let head = sh(&d.t.repo, "git rev-parse HEAD");
