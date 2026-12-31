@@ -266,7 +266,11 @@ mod tests {
             h.lock().unwrap().push(v);
         }));
         std::thread::scope(|s| {
-            s.spawn(|| change(&e, "/p", |s| Ok(s.found(Ok(vec![w("one")])))).unwrap());
+            s.spawn(|| change(&e, "/p", |s| {
+                s.found(Ok(vec![w("one")]));
+                Ok(())
+            })
+            .unwrap());
             std::thread::sleep(Duration::from_millis(100));
             s.spawn(|| answer(&e, "/p", "project:a", Some(w("one")), true).unwrap());
         });
