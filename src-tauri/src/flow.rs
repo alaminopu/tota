@@ -89,7 +89,7 @@ pub struct Flow {
     /// The command of the test step that failed last.
     pub failing: String,
     /// What the user let by. Failing in the same way doesn't stop it again.
-    pub let_by: Vec<LetBy>,
+    pub waived: Vec<LetBy>,
     /// It goes on with the next step. The agent has nothing to do first.
     pub go_on: bool,
     /// What the reviewer handed in.
@@ -187,15 +187,20 @@ impl Flow {
 
     /// Whether the user has let this failure by. Without what it said: for exactly these files.
     fn lets_by(&self, command: &str, tree: &str, trouble: Option<&str>) -> bool {
-        self.let_by.iter().any(|l| l.command == command && (l.tree == tree || trouble.is_some_and(|t| t == l.trouble)))
+        self.waived.iter().any(|l| l.command == command && (l.tree == tree || trouble.is_some_and(|t| t == l.trouble)))
     }
 
     pub fn let_by(&mut self) {
         let (trouble, tree) = (std::mem::take(&mut self.trouble), std::mem::take(&mut self.failed));
         self.heard();
         let command = std::mem::take(&mut self.failing);
-        self.let_by.retain(|l| l.command != command);
-        self.let_by.push(LetBy { command, trouble, tree });
+        if command.is_empty() {
+            // It was held before Tota noted which one it was, so the step as a whole is let by.
+            self.tested = tree;
+        } else {
+            self.waived.retain(|l| l.command != command);
+            self.waived.push(LetBy { command, trouble, tree });
+        }
         self.go_on = true;
         self.set("test", State::Skipped, "You let it by");
         if self.state("fix") == Some(State::Failed) {
@@ -943,6 +948,21 @@ mod tests {
         // A task from before workflows could be changed is reviewed as it was.
         let old: Flow = serde_json::from_value(json!({ "kind": "feature", "tested": "a", "reviewed": "a", "found": ["x"] })).unwrap();
         assert_eq!(old.next("a"), Next::Review);
+    }
+
+    #[test]
+    fn what_older_versions_held_can_be_let_by() {
+        // Which command it was is not in there, and the first way to keep what was let by was a text.
+        let mut old = json!(Flow::new(Workflow::default()));
+        for (k, v) in [("failed", "a"), ("failedAt", "test"), ("held", "Why"), ("trouble", "x"), ("letBy", "")] {
+            old[k] = json!(v);
+        }
+        old["steps"].as_array_mut().unwrap().iter_mut().filter(|s| s["id"] == "test").for_each(|s| s["state"] = json!("failed"));
+        old.as_object_mut().unwrap().remove("failing");
+        let mut f: Flow = serde_json::from_value(old).unwrap();
+        assert!(f.can_let_by());
+        f.let_by();
+        assert_eq!((f.next("a"), f.next("b")), (Next::Review, Next::Test));
     }
 
     #[test]
