@@ -1,4 +1,4 @@
-import type { FileChange, Run } from './types';
+import type { FileChange, Run, Source } from './types';
 
 /** GitLab's kind of pull request. */
 export const isMr = (url?: string | null) => /^https:\/\/[^/]+\/.+\/-\/merge_requests\/\d+/.test(url ?? '');
@@ -6,6 +6,12 @@ export const isMr = (url?: string | null) => /^https:\/\/[^/]+\/.+\/-\/merge_req
 export const hostOf = (url?: string | null) => (url?.includes('/-/') ? 'GitLab' : 'GitHub');
 /** How a pull request is written there: `PR #4` or `MR !4`. */
 export const prLabel = (url: string, number: number | string) => (isMr(url) ? `MR !${number}` : `PR #${number}`);
+
+/** A pull request as a source, all from its address. */
+export function pullOf(url: string): Source {
+  const id = /\/(?:pull|merge_requests)\/(\d+)/.exec(url)?.[1] ?? '';
+  return { kind: isMr(url) ? 'gitlab' : 'github', id, label: prLabel(url, id), url };
+}
 
 /** Whether an address is a pull request Tota can show. */
 export const isPr = (url?: string | null): url is string => !!url && (isMr(url) || /^https:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+/.test(url));

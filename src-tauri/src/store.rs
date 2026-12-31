@@ -680,6 +680,8 @@ pub struct PullRequest {
     /// The branch it goes to.
     pub base: String,
     pub checked_at: u64,
+    /// 0 while it isn't, and for those merged before this was noted.
+    pub merged_at: u64,
 }
 
 /// The newest commits of the branch a pull request goes to, brought into the task's copy.
@@ -944,6 +946,9 @@ pub struct AuditEntry {
     pub detail: String,
     #[serde(default)]
     pub run_id: Option<String>,
+    /// What the user wrote with an answer. `detail` ends with it too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback: String,
 }
 
 pub struct Paths {

@@ -172,6 +172,31 @@ export interface PlanStep {
   source?: Source | null;
 }
 
+/** A decision, or something you still have to get back to, that an agent kept from your last days. */
+export interface Note {
+  id: string;
+  kind: 'decision' | 'follow_up';
+  text: string;
+  who: string;
+  /** Where it came from: a task by its id, or a desk item by its key. */
+  from: Omit<PlanStep, 'why'>;
+  /** The local date it is from. */
+  day: string;
+  at: number;
+  /** When you ticked it off. */
+  doneAt?: number | null;
+}
+
+/** The last day you worked, in short. */
+export interface Brief {
+  /** Local date. Empty if there is none. */
+  day: string;
+  recap: string;
+  facts: { finished: number; failed: number; opened: number; merged: number; sent: number };
+  decisions: Note[];
+  followUps: Note[];
+}
+
 export interface Desk {
   checkedAt: number;
   items: DeskItem[];
@@ -183,6 +208,8 @@ export interface Desk {
   teamNote: string;
   /** Today's order, if you asked for one. */
   plan?: { at: number; runId: string; intro: string; steps: PlanStep[] } | null;
+  /** Missing when there is nothing to show. */
+  brief?: Brief | null;
 }
 
 export interface CalEvent {

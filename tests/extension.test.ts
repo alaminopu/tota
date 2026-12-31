@@ -27,7 +27,7 @@ test('publishing is refused where it runs, not where it is only written down', (
   // The first is what a reviewer ran on Tota itself: a test with such a command in its data.
   for (const c of [`python3 - <<'E'\ns = 'for d in ["Approved: gh pr comment 12"] {'\nE\ncargo test`, 'grep -rn "git push" docs', 'git commit -m "say when to git push"', "cat <<'EOF' > README.md\ngit push\nEOF", 'git stash push', 'git log --grep push', 'git diff push.ts', '# git push', "echo 'gh pr merge'", 'git status; ls push']) expect([c, refused(c)]).toEqual([c, false]);
   // Without a sandbox nothing else holds a script, so there the words are enough.
-  for (const c of ['grep -rn "git push" docs', "python3 -c 'os.system(\"git push\")'", "echo 'gh pr merge 3' | sh", 'git stash push && git push', 'git stash push -m "$(git push)"', "python3 -c 'subprocess.run([\"git\", \"push\"])'", "node -e 'spawn(`git`,[`-C`,x,\"push\"])'"]) expect([c, refused(c, false)]).toEqual([c, true]);
+  for (const c of ['grep -rn "git push" docs', "python3 -c 'os.system(\"git push\")'", "echo 'gh pr merge 3' | sh", 'git stash push && git push', 'git stash push\npython3 -c "git push"', 'git stash push -m x\nnode publish.js "git push"', 'git stash push -m "$(git push)"', "python3 -c 'subprocess.run([\"git\", \"push\"])'", "node -e 'spawn(`git`,[`-C`,x,\"push\"])'"]) expect([c, refused(c, false)]).toEqual([c, true]);
   for (const c of ['git stash push', 'git -C ../app stash push -m x', 'git stash push -m "work before push"', 'git stash push -m \'a; git push\'', 'git log --grep=push', 'git status; ls push', 'npm run push']) expect([c, refused(c, false)]).toEqual([c, false]);
 });
 
