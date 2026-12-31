@@ -67,8 +67,9 @@ const PUBLISHING: [RegExp, string][] = [
 
 /** What to do instead, if this command publishes something. Without the sandbox the text alone is enough, wherever in it the words are. */
 function publishes(command: string, sandbox: boolean): string | undefined {
-	const text = !sandbox && /\bgit\b[^\n;&|]*\spush\b/.test(command.replace(/\\\r?\n/g, " ").replace(/\bstash\s+push\b/g, "stash"));
-	return PUBLISHING.find(([re], i) => runs(command, re) || (!sandbox && (re.test(command) || (i === 0 && text))))?.[1];
+	const said = command.replace(/\\\r?\n/g, " ").replace(/\bstash\s+push\b(?:\s+(?:"[^"$`]*"|'[^']*'|[^\s"'`$;&|]+))*/g, "stash");
+	const inText = (re: RegExp, i: number) => re.test(said) || (i === 0 && /\bgit\b[^\n;&|]*[\s,]["']?push\b/.test(said));
+	return PUBLISHING.find(([re], i) => runs(command, re) || (!sandbox && inText(re, i)))?.[1];
 }
 
 const SENDS = "Sends data to another server";
