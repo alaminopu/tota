@@ -252,14 +252,15 @@ function staysHere(command: string): boolean {
 }
 
 function globToRegex(glob: string): RegExp {
-	const g = glob.trim().replace(/^\.\//, "").replace(/\/$/, "");
+	const g = glob.trim().replace(/^(\.\/)+/, "").replace(/^\/+|\/+$/g, "");
 	const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
 	if (!g.includes("/")) return new RegExp(`(^|/)${esc(g)}(/|$)`, "i");
 	const body = g
 		.split("/")
 		.map((s, i, all) => (s === "**" ? (i === all.length - 1 ? ".*" : "(?:.*/)?") : esc(s) + (i < all.length - 1 ? "/" : "")))
 		.join("");
-	return new RegExp(`^${body}$`, "i");
+	// Whoever names a folder means what is in it.
+	return new RegExp(`^${body}(/.*)?$`, "i");
 }
 const sensitive = policy.sensitive.filter((s) => s.trim()).map(globToRegex);
 

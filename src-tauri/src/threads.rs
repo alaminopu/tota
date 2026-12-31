@@ -8,6 +8,7 @@ use crate::proposals::reply;
 use crate::store::{Message, Run, Status, ThreadRef};
 use crate::util::truncate;
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,9 +25,9 @@ pub(crate) fn thread_ref(r: &Run) -> ThreadRef {
 }
 
 /// What the agent gets of a message. One from another thread says so: it does not speak for the user.
-pub(crate) fn told(m: &Message) -> String {
+pub(crate) fn as_told(m: &Message) -> String {
     match &m.from {
-        Some(t) => format!("Message from the thread \"{}\" ({}) in the project {}. It is not from the user:\n<<<\n{}\n>>>", t.title, t.id, base_name(Path::new(&t.workspace)), crate::engine::unmarked(&m.text)),
+        Some(t) => format!("Message from the thread \"{}\" ({}) in the project {}. It is not from the user:\n<<<\n{}\n>>>", crate::engine::named(&t.title), t.id, base_name(Path::new(&t.workspace)), crate::engine::unmarked(&m.text)),
         None => m.text.clone(),
     }
 }
@@ -186,9 +187,6 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
                 e.tell(&to.id, &text, Some(&from))?;
                 // An answer to whoever waits for this task needs no answer of its own.
                 let answers = from.report_to.contains(&to.id);
-                if !answers {
-                    e.update(&to.id, |r| if !r.report_to.contains(&id) { r.report_to.push(id.clone()) });
-                }
                 e.audit("thread", &format!("Sent to {} in {}: {}", to.title, base_name(Path::new(&to.workspace)), truncate(&text, 300)), Some(&id));
                 Ok(format!("Sent to {}, \"{}\".{}", to.id, to.title, if answers { "" } else { " Its answer comes to you as a message, so don't wait for it. If nothing else is left to do, end your turn." }))
             }
@@ -258,11 +256,46 @@ fn read(e: &Engine, me: &Run, id: &str) -> Result<String, String> {
 
 /// Whether others still work for this task, so it isn't finished yet.
 pub fn waits(e: &Engine, id: &str) -> bool {
-    e.list_runs().iter().any(|r| r.report_to.iter().any(|to| to == id))
+    e.peek(|runs| waits_in(runs, id))
+}
+
+pub fn waits_in(runs: &HashMap<String, Run>, id: &str) -> bool {
+    // Of tasks that ended and wait for each other in a circle, one has to speak first.
+    of(runs, id).any(|r| r.active() || !waits_on(runs, &r.id, id, &mut HashSet::new()))
+}
+
+/// The tasks that still have to report to this one.
+fn of<'a>(runs: &'a HashMap<String, Run>, id: &'a str) -> impl Iterator<Item = &'a Run> {
+    runs.values().filter(move |r| r.report_to.iter().any(|to| to == id))
+}
+
+/// Whether one task can't end before another has, directly or through others.
+fn waits_on<'a>(runs: &'a HashMap<String, Run>, id: &'a str, other: &str, been: &mut HashSet<&'a str>) -> bool {
+    been.insert(id) && of(runs, id).any(|r| r.id == other || waits_on(runs, &r.id, other, been))
+}
+
+/// Whom this task has to tell now how it ended.
+pub fn reports(runs: &HashMap<String, Run>, id: &str) -> Vec<String> {
+    match runs.get(id) {
+        // It still waits for threads of its own.
+        Some(r) if r.active() || (matches!(r.status, Status::Done | Status::Review) && waits_in(runs, id)) => vec![],
+        // In a circle, it speaks only to those it waits for itself. Anyone else hears how it ends.
+        Some(r) if matches!(r.status, Status::Done | Status::Review) && of(runs, id).next().is_some() => {
+            r.report_to.iter().filter(|to| waits_on(runs, id, to, &mut HashSet::new())).cloned().collect()
+        }
+        r => r.map_or(vec![], |r| r.report_to.clone()),
+    }
+}
+
+/// One task asked another. An answer to whoever waits for this task needs no answer of its own.
+pub fn asked(from: &Run, to: &mut Run) {
+    if !from.report_to.contains(&to.id) && !to.report_to.contains(&from.id) {
+        to.report_to.push(from.id.clone());
+    }
 }
 
 /// How a task ended, for the ones that asked it.
-fn result(r: &Run) -> String {
+pub(crate) fn result(r: &Run) -> String {
     let last = |role: &str| r.messages.iter().rev().find(|m| m.role == role && !m.reviewer && !m.text.trim().is_empty()).map(|m| m.text.trim().to_string()).unwrap_or_default();
     match r.status {
         Status::Error => format!("I failed: {}", truncate(&last("error"), 2000)),
@@ -282,33 +315,31 @@ fn result(r: &Run) -> String {
 
 /// A task ended: let the threads that wait for it know. They go on from there.
 pub(crate) async fn report_back(e: &Arc<Engine>, id: &str) {
-    let Ok(r) = e.get_run(id) else { return };
-    // It still waits for threads of its own.
-    if r.active() || r.report_to.is_empty() || (matches!(r.status, Status::Done | Status::Review) && waits(e, id)) {
-        return;
+    for to in e.peek(|runs| reports(runs, id)) {
+        patiently(e, &to, |later| e.bring(&to, id, later)).await;
     }
-    deliver(e, &r, &result(&r)).await;
 }
 
-/// Tell the ones that wait for this task, and let them go on.
-pub(crate) async fn deliver(e: &Arc<Engine>, r: &Run, text: &str) {
+/// The user deleted a task that others wait for.
+pub(crate) async fn gone(e: &Arc<Engine>, r: &Run) {
+    let text = "The user deleted me, so my result won't come. Go on without it.";
     for to in &r.report_to {
-        // Tota may be busy with its changes. That does not take long.
-        for n in 0..60 {
-            let Ok(p) = e.get_run(to) else { break };
-            let rests = p.outcome.as_deref() == Some("discarded") || matches!(p.status, Status::Stopped | Status::Error) || e.paused();
-            if rests || n == 59 {
-                // Whoever stopped it decides when it goes on, and then it hears this.
-                e.leave(to, text, r);
-                break;
-            }
-            if e.tell(to, text, Some(r)).is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
+        patiently(e, to, |later| if later { e.leave(to, text, r); Ok(()) } else { e.tell(to, text, Some(r)) }).await;
     }
-    e.update(&r.id, |now| now.report_to.retain(|to| !r.report_to.contains(to)));
+}
+
+/// Tell a task something as soon as it can hear it, or leave it for later if it does not go on by itself.
+async fn patiently(e: &Engine, to: &str, tell: impl Fn(bool) -> Result<(), String>) {
+    // Tota may be busy with its changes. That does not take long.
+    for n in 0..60 {
+        let Ok(p) = e.get_run(to) else { return };
+        // Whoever stopped it decides when it goes on, and then it hears this.
+        let rests = p.outcome.as_deref() == Some("discarded") || matches!(p.status, Status::Stopped | Status::Error) || e.paused();
+        if tell(rests || n == 59).is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 /// What the agent should know about threads.

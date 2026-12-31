@@ -472,6 +472,7 @@ fn spans(s: &str) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn addresses_are_only_jira_cloud() {
@@ -520,5 +521,29 @@ mod tests {
         assert_eq!(to_markdown(&doc), "Careful\n\n- a\n  - b\n\n- [x] done\n\n| x | y |\n@Maya\n\n(an attached file, not shown here)");
         assert_eq!(to_markdown(&Value::Null), "");
         assert_eq!(iso("2026-01-31T12:00:00.000+0200"), "2026-01-31T12:00:00+02:00");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2_000, failure_persistence: None, ..Default::default() })]
+
+        /// Jira takes no empty text, and nothing that was written gets lost.
+        #[test]
+        fn text_for_jira_is_whole(md in "([a-c]{1,3}|[ \\n#*`\\[\\]().-]|\\*\\*|```|\n- |\n1\\. |\\]\\(https://x\\.y\\)){0,30}") {
+            fn walk(n: &Value, said: &mut String) -> bool {
+                if let Some(t) = n["text"].as_str() {
+                    said.push_str(t);
+                    return !t.is_empty();
+                }
+                said.push(' ');
+                n["attrs"]["language"].as_str().inspect(|l| said.push_str(l));
+                n["content"].as_array().is_none_or(|c| c.iter().all(|c| walk(c, said)))
+            }
+            let doc = from_markdown(&md);
+            let mut said = String::new();
+            prop_assert!(walk(&doc, &mut said), "an empty text: {doc}");
+            let letters = |s: &str| s.replace("https://x.y", "").chars().filter(|c| c.is_ascii_lowercase()).collect::<String>();
+            prop_assert_eq!(letters(&said), letters(&md), "{}", doc);
+            to_markdown(&doc);
+        }
     }
 }

@@ -6,7 +6,7 @@ use crate::integrations as api;
 use crate::slack;
 use crate::store::{Firing, Routine, Run, Source};
 use crate::util::{is_today, now_ms};
-use chrono::{DateTime, Datelike, Local, NaiveTime};
+use chrono::{DateTime, Datelike, Local, NaiveTime, TimeZone};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,7 +100,7 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
     if r.trigger.kind == "schedule" {
         if schedule_due(r, Local::now()) {
             check_daily_limit(engine)?;
-            mark(engine, &r.id, None, true)?;
+            mark(engine, &r.id, None, &HashSet::new(), true)?;
             if let Err(e) = fire(engine, r, None).await {
                 unmark(engine, r, None)?;
                 return Err(e);
@@ -109,18 +109,19 @@ async fn check(engine: &Arc<Engine>, r: &Routine) -> Result<(), String> {
         return Ok(());
     }
     let events = events(engine, r).await?;
+    let here: HashSet<String> = events.iter().map(|e| e.key.clone()).collect();
     let Some(seen) = &r.seen else {
         // First look: remember what is already there and wait for new things. What was said since the routine was saved is new,
         // unless the first look came late, such as after Slack was connected. Then it is old by now.
         let soon = now_ms().saturating_sub(r.created_at) < FIRST_MS;
         let new = |e: &Event| soon && e.at >= r.created_at;
-        return mark(engine, &r.id, Some(events.into_iter().filter(|e| !new(e)).map(|e| e.key).collect()), false);
+        return mark(engine, &r.id, Some(events.into_iter().filter(|e| !new(e)).map(|e| e.key).collect()), &here, false);
     };
     let seen: HashSet<&String> = seen.iter().collect();
     for ev in events.into_iter().rev().filter(|e| !e.fresh && !seen.contains(&e.key)) {
         check_daily_limit(engine)?;
         // Record it first: a crash may skip an event but never repeat one.
-        mark(engine, &r.id, Some(vec![ev.key.clone()]), true)?;
+        mark(engine, &r.id, Some(vec![ev.key.clone()]), &here, true)?;
         let key = ev.key.clone();
         if let Err(e) = fire(engine, r, Some(ev)).await {
             // No task was created, so try this event again later.
@@ -154,14 +155,18 @@ fn started_today(engine: &Engine) -> u32 {
     engine.list_runs().iter().filter(|r| r.routine_id.is_some() && is_today(r.created_at)).count() as u32
 }
 
-fn mark(engine: &Engine, id: &str, keys: Option<Vec<String>>, fired: bool) -> Result<(), String> {
+/// Notes what was handled. What is still there to see is never forgotten, or it would be new again.
+fn remember(seen: &mut Vec<String>, keys: Vec<String>, here: &HashSet<String>) {
+    seen.extend(keys);
+    let mut extra = seen.len().saturating_sub(1000);
+    seen.retain(|k| here.contains(k) || extra == 0 || { extra -= 1; false });
+}
+
+fn mark(engine: &Engine, id: &str, keys: Option<Vec<String>>, here: &HashSet<String>, fired: bool) -> Result<(), String> {
     engine.update_routines(|all| {
         if let Some(x) = all.iter_mut().find(|x| x.id == id) {
             if let Some(keys) = keys {
-                let seen = x.seen.get_or_insert_with(Vec::new);
-                seen.extend(keys);
-                let extra = seen.len().saturating_sub(1000);
-                seen.drain(..extra);
+                remember(x.seen.get_or_insert_with(Vec::new), keys, here);
             }
             if fired {
                 x.last_fired_at = Some(now_ms());
@@ -170,7 +175,7 @@ fn mark(engine: &Engine, id: &str, keys: Option<Vec<String>>, fired: bool) -> Re
     })
 }
 
-fn schedule_due(r: &Routine, now: DateTime<Local>) -> bool {
+fn schedule_due<Z: TimeZone>(r: &Routine, now: DateTime<Z>) -> bool {
     let since = r.last_fired_at.unwrap_or(r.created_at) as i64;
     let days = &r.trigger.days;
     if !days.is_empty() && !days.contains(&(now.weekday().number_from_monday() as u8)) {
@@ -183,7 +188,9 @@ fn schedule_due(r: &Routine, now: DateTime<Local>) -> bool {
     let Ok(at) = NaiveTime::parse_from_str(&r.trigger.daily_at, "%H:%M") else {
         return false;
     };
-    let Some(slot) = now.date_naive().and_time(at).and_local_timezone(Local).earliest() else {
+    // On the day the clocks go forward an hour is missing. What was to start in it starts right after.
+    let day = now.date_naive().and_time(at);
+    let Some(slot) = (0..=180).find_map(|m| (day + chrono::Duration::minutes(m)).and_local_timezone(now.timezone()).earliest()) else {
         return false;
     };
     now >= slot && since < slot.timestamp_millis()
@@ -432,6 +439,7 @@ pub fn validate(r: &Routine) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn the_history_drops_the_oldest() {
@@ -445,7 +453,6 @@ mod tests {
         assert_eq!((h[KEPT - 1].times, h[KEPT - 2].at), (2, 500));
     }
     use crate::store::Trigger;
-    use chrono::TimeZone;
 
     #[test]
     fn daily_schedule_fires_once() {
@@ -492,5 +499,49 @@ mod tests {
             ..Default::default()
         };
         assert!(!schedule_due(&r, at(16)));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..Default::default() })]
+
+        /// Whatever a routine has seen and can still see does not start it again.
+        #[test]
+        fn nothing_starts_a_routine_twice(rounds in proptest::collection::vec(0usize..700, 1..8), quiet in 1usize..50) {
+            // A quiet channel, whose messages stay in sight, next to a busy one.
+            let still: Vec<String> = (0..quiet).map(|n| format!("quiet:{n}")).collect();
+            let (mut seen, mut n) = (vec![], 0);
+            for new in rounds {
+                let busy: Vec<String> = (n..n + new).map(|n| format!("busy:{n}")).collect();
+                n += new;
+                let here: HashSet<String> = still.iter().chain(&busy).cloned().collect();
+                let had: HashSet<String> = seen.iter().cloned().collect();
+                let fresh = still.iter().chain(&busy).filter(|k| !had.contains(*k)).cloned().collect();
+                remember(&mut seen, fresh, &here);
+                let had: HashSet<&String> = seen.iter().collect();
+                prop_assert!(here.iter().all(|k| had.contains(k)), "forgot what is still there after {n}");
+                prop_assert!(seen.len() < 3_000);
+            }
+        }
+
+        /// A daily routine runs once on each of its days, also when the clocks change.
+        #[test]
+        fn a_daily_routine_runs_every_day(minute in 0u32..1440, start in 0i64..364, zone in prop_oneof![Just(chrono_tz::Europe::Amsterdam), Just(chrono_tz::America::New_York), Just(chrono_tz::Asia::Dhaka), Just(chrono_tz::Australia::Lord_Howe), Just(chrono_tz::America::Santiago)]) {
+            let begin = zone.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + chrono::Duration::days(start);
+            let trigger = Trigger { kind: "schedule".into(), daily_at: format!("{:02}:{:02}", minute / 60, minute % 60), ..Default::default() };
+            let mut r = Routine { trigger, created_at: begin.timestamp_millis() as u64, ..Default::default() };
+            let first = begin.date_naive() + chrono::Duration::days(1);
+            let mut ran: Vec<chrono::NaiveDate> = vec![];
+            for m in (0..5 * 24 * 60).step_by(7) {
+                let now = begin + chrono::Duration::minutes(m);
+                if schedule_due(&r, now) {
+                    r.last_fired_at = Some(now.timestamp_millis() as u64);
+                    ran.push(now.date_naive());
+                }
+            }
+            for day in 0..3 {
+                let day = first + chrono::Duration::days(day);
+                prop_assert_eq!(ran.iter().filter(|d| **d == day).count(), usize::from(minute < 1430 || ran.contains(&day)), "{} at {} in {}: {:?}", day, r.trigger.daily_at, zone, ran);
+            }
+        }
     }
 }

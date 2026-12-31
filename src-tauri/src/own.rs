@@ -775,5 +775,13 @@ mod tests {
                 proptest::prop_assert!(key.kind.looser(&x, &y) || key.kind.looser(&y, &x), "{}: {x} and {y}", key.name);
             }
         }
+    
+        /// Days are read back as they are shown.
+        #[test]
+        fn days_are_read_as_shown(all in proptest::collection::btree_set(1u8..=7, 0..=7)) {
+            let days: Vec<u8> = all.into_iter().collect();
+            let back = read_days(&on_days(&days)).unwrap();
+            proptest::prop_assert!(back == days || (back.is_empty() && days.len() == 7), "{days:?} became {back:?}");
+        }
     }
 }
