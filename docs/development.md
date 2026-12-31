@@ -21,6 +21,10 @@ just install here   # this folder as it is, with changes you have not committed
 
 This closes Tota and any development version, replaces the app in Applications and removes the leftover build, so only one Tota shows up. Settings and tasks stay. It stops if tasks are running or waiting for you; `--force` goes ahead anyway. Without just, run `scripts/install.sh`.
 
+## The build folder
+
+Build files are in `src-tauri/target`, and add up over time. `just tidy` removes those of development builds. The next build then starts from nothing, which takes a minute or two.
+
 ## Tests inside a Tota task
 
 When Tota works on its own source, its agent can run `bun run test`, end-to-end tests included. macOS allows no sandbox inside another, so there they go the way they do on Linux, without it. The few that are about the sandbox itself, a terminal or a browser are skipped; run those in a normal terminal, or leave them to CI.

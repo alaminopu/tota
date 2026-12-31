@@ -18,3 +18,7 @@ test:
     bunx tsc --noEmit
     bun test tests
     cargo test --manifest-path src-tauri/Cargo.toml
+
+# Remove all development builds, to free their space.
+tidy:
+    cargo clean --manifest-path src-tauri/Cargo.toml --profile dev
