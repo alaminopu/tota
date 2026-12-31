@@ -23,6 +23,18 @@ test('a task that only answered shows no steps', () => {
   expect(flowOf(run({ status: 'review', filesChanged: 1, flow: f }))).toBe(f);
 });
 
+test('once it is settled, no step is left open', () => {
+  const f = flow([step('code', 'done'), step('review', 'now'), step('fix', 'todo'), step('pr', 'todo')]);
+  const states = (r: Partial<Run>) => flowOf(run({ filesChanged: 1, flow: f, ...r }))!.steps.map((s) => s.state);
+  expect(states({ status: 'done', outcome: 'pr' })).toEqual(['done', 'skipped', 'skipped', 'done']);
+  expect(states({ status: 'done', outcome: 'applied' })).toEqual(['done', 'skipped', 'skipped', 'skipped']);
+  expect(flowOf(run({ status: 'done', outcome: 'pr', pr: { number: 95 } as Run['pr'], flow: f }))!.steps[3].note).toBe('#95');
+  // It works on it again, or it is still to be decided.
+  expect(states({ outcome: 'pr' })).toEqual(['done', 'now', 'todo', 'todo']);
+  expect(states({ status: 'review', outcome: 'pr' })).toEqual(['done', 'now', 'todo', 'todo']);
+  expect(states({ status: 'error' })).toEqual(['done', 'now', 'todo', 'todo']);
+});
+
 test('the pull request says what was proven and what was not', () => {
   const goals: Flow['goals'] = [{ text: 'A', met: 'yes', proof: 'ran\nit' }, { text: 'B', met: 'unsure', proof: '' }, { text: 'C', met: '', proof: '' }];
   expect(proofOf(flow([], { goals }))).toBe('**Checked by a second agent**\n- ✅ A. ran it\n- ⚪ Not checked: B');
