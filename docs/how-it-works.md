@@ -7,7 +7,7 @@
 
 **Workflows:** a new Code task goes through steps, which you see at the top of it. Choose **Feature**, **Bug fix** or **No workflow** next to the task type.
 
-- **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. If no test can show the bug, it has to say why.
+- **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. That has to come before the fix, or Tota doesn't accept it. If no test can show the bug, it has to say why.
 - **Test:** Tota runs the project's check command itself where the macOS sandbox holds it. Elsewhere, and in tasks that ask you before each command, Tota wants to have seen the agent run it successfully after its last edit. If no check command is known, the step is skipped and says so.
 - **Review:** a second agent, which has not seen the conversation, tries the change, looks for proof of each point, and reads the code. It can't change your files: what it leaves behind is taken back, and kept as a patch in case it was yours.
 - **Going back:** what fails goes back to the first agent, up to three times after each message from you. If the same problem is still there, or the agent changes nothing about it, Tota asks you right away.

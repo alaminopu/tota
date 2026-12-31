@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::engine::{Engine, tail};
 use crate::git;
 use crate::proposals;
-use crate::store::{Finding, Message, Run};
+use crate::store::{Finding, Run};
 use crate::util::truncate;
 
 /// How often a task goes back to fix something before it asks the user.
@@ -87,6 +87,8 @@ pub struct Flow {
     pub held: String,
     /// It was reminded of what is still missing.
     pub reminded: bool,
+    /// How often it was told to run a command that Tota has to see pass, in this round.
+    pub nudges: u32,
     /// The user asked for a pull request, which is opened once all has passed.
     pub wants_pr: bool,
     /// The user does not want to wait for the step it is at.
@@ -146,12 +148,13 @@ impl Flow {
             return Err(why.into());
         }
         self.round += 1;
+        self.nudges = 0;
         Ok(self.round)
     }
 
     /// The user wrote, so it starts counting again. What passed still counts, for the files it was about.
     pub fn heard(&mut self) {
-        (self.round, self.reminded, self.skip) = (0, false, false);
+        (self.round, self.reminded, self.skip, self.nudges) = (0, false, false, 0);
         (self.trouble, self.held) = Default::default();
         self.found.clear();
     }
@@ -310,12 +313,20 @@ pub async fn after(e: &Arc<Engine>, id: &str, rx: &mut crate::engine::Inbox) -> 
                 missing.push("Call submit_plan with what has to be true when this is done (doneWhen).");
             }
             if f.kind == "bug" && !f.is_shown() {
-                missing.push("Call show_bug with the command that failed because of the bug. You have to have run it before the fix. If no test can show it, say why there.");
+                missing.push("Call show_bug. For that, the code has to be as it was: put the fix aside, run the command that fails because of the bug, call show_bug, and make the fix again. If no test can show it, say why there.");
             }
             if !missing.is_empty() {
                 change(e, id, |f| f.reminded = true);
                 return Ok(tell(e, id, format!("Before Tota tests and reviews this:\n- {}\nThen finish your turn.", missing.join("\n- "))));
             }
+        }
+        if next == Next::Test && !text_only && f.kind == "bug" && !f.is_shown() {
+            change(e, id, |f| {
+                f.failed = c.tree.clone();
+                f.set("reproduce", State::Failed, "Not shown");
+            });
+            hold(e, id, "The agent changed the code, but never showed the bug with a failing test, nor said why it can't.");
+            return Ok(After::Rest);
         }
         match next {
             Next::Stuck => {
@@ -334,6 +345,8 @@ pub async fn after(e: &Arc<Engine>, id: &str, rx: &mut crate::engine::Inbox) -> 
                     f.set(done, State::Done, files);
                     f.set("review", State::Todo, "");
                     f.set("test", State::Now, "");
+                    // Only what is said from here on is about this step.
+                    f.skip = false;
                 });
                 if text_only {
                     change(e, id, |f| {
@@ -352,7 +365,7 @@ pub async fn after(e: &Arc<Engine>, id: &str, rx: &mut crate::engine::Inbox) -> 
             Next::Review => {
                 change(e, id, |f| {
                     f.set("review", State::Now, "");
-                    f.verdict = None;
+                    (f.skip, f.verdict) = (false, None);
                 });
                 if let Some(back) = review(e, &r, &c, rx).await? {
                     return Ok(back);
@@ -416,8 +429,8 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
                 let more = r.messages.iter().rev().find(|m| m.text.trim() == command.trim()).and_then(|m| m.output.clone()).unwrap_or_default();
                 return Ok(Some(back(e, id, "test", tree, &trace(&more), false, "Failed", format!("`{command}` fails."), fenced(&more), format!("`{command}` failed when you last ran it. Fix the cause, run it again, and finish once it passes. If it fails for another reason than your change, leave it and say why."))));
             }
-            None if !f.reminded => {
-                change(e, id, |f| f.reminded = true);
+            None if f.nudges < 2 => {
+                change(e, id, |f| f.nudges += 1);
                 return Ok(Some(tell(e, id, format!("Tota has not seen `{command}` pass since your last change. Run exactly that command, on its own. Fix what it finds, then finish."))));
             }
             None => {
@@ -515,6 +528,7 @@ async fn review(e: &Arc<Engine>, r: &Run, c: &git::Changes, rx: &mut crate::engi
         return Ok(Some(After::Rest));
     };
     let Weighed { goals, serious, minor, again } = weigh(&now.flow.as_ref().expect("has one").goals, &verdict);
+    let names: Vec<String> = goals.iter().filter(|g| g.met == "no").map(|g| g.text.clone()).collect();
     let unmet: Vec<String> = goals.iter().filter(|g| g.met == "no").map(|g| format!("**Not met: {}**\n\n{}", g.text, g.proof)).collect();
     let problems: Vec<String> = unmet.into_iter().chain(serious.iter().map(problem)).collect();
     let rest = if minor.is_empty() { String::new() } else { format!("\n\n---\n\nSmaller things, which don't hold it up:\n\n{}", minor.iter().map(|f| format!("- {}", f.title)).collect::<Vec<_>>().join("\n")) };
@@ -535,7 +549,7 @@ async fn review(e: &Arc<Engine>, r: &Run, c: &git::Changes, rx: &mut crate::engi
     let count = format!("{n} problem{}", if n == 1 { "" } else { "s" });
     let list = problems.join("\n\n---\n\n");
     let message = format!("A reviewer who has not seen this conversation looked at your change and found {count}:\n\n{list}{rest}\n\nJudge each one. Fix what is right, and check it. Where the reviewer is wrong, change nothing and say why. Then call submit_evidence again and finish.");
-    let trouble = serious.iter().map(|f| format!("{}:{}", f.file, f.title)).collect::<Vec<_>>().join("|");
+    let trouble = serious.iter().map(|f| format!("{}:{}", f.file, f.title)).chain(names).collect::<Vec<_>>().join("|");
     Ok(Some(back(e, id, "review", tree, &format!("{REVIEW}{trouble}"), again, &count, format!("Found {count}."), format!("{list}{rest}"), message)))
 }
 
@@ -626,7 +640,9 @@ pub fn plan(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
     })
     .ok_or("This task has no workflow.")?;
     if !asks {
-        mark(e, id, if e.get_run(id)?.flow.is_some_and(|f| f.kind == "bug") { "reproduce" } else { "plan" }, State::Done, if first { "Done when:" } else { "Now done when:" }, list);
+        // A bug has no step for the plan, and is not shown yet.
+        let (step, state) = if e.get_run(id)?.flow.is_some_and(|f| f.kind == "bug") { ("reproduce", State::Now) } else { ("plan", State::Done) };
+        mark(e, id, step, state, if first { "Done when:" } else { "Now done when:" }, list);
     }
     Ok("Recorded.".into())
 }
@@ -638,8 +654,25 @@ pub fn approved(f: &mut Flow) {
     f.works();
 }
 
+/// Whether a file belongs to the tests, by its name, or by what was added to it: some languages keep tests next to the code.
+fn is_test(path: &str, diff: &str) -> bool {
+    let low = path.to_lowercase();
+    if ["test", "spec", "fixture", "mock", "snapshot", "e2e"].iter().any(|w| low.contains(w)) {
+        return true;
+    }
+    // A test can need a library.
+    let name = low.rsplit('/').next().unwrap_or(&low);
+    if name.contains("lock") || matches!(name, "package.json" | "cargo.toml" | "pyproject.toml" | "go.mod" | "go.sum") {
+        return true;
+    }
+    let part = diff.split("diff --git ").find(|d| d.contains(&format!("\n+++ b/{path}\n"))).unwrap_or("");
+    let body = part.split_once("\n@@").map_or("", |p| p.1);
+    let added = body.lines().filter(|l| l.starts_with('+'));
+    !body.lines().any(|l| l.starts_with('-')) && added.clone().any(|l| ["#[test]", "#[cfg(test)]", "::test]"].iter().any(|t| l.contains(t)))
+}
+
 /// The agent shows the bug: a command that Tota saw fail.
-pub fn show(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
+pub async fn show(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
     let s = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
     let (command, why) = (s("command"), s("whyNot"));
     let r = e.get_run(id)?;
@@ -655,13 +688,19 @@ pub fn show(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
         mark(e, id, "reproduce", State::Skipped, format!("No test shows it. {}", truncate(&why, 600)), String::new());
         return Ok("Recorded. The reviewer is told. Go on with the fix.".into());
     }
-    let ran: Vec<&Message> = r.messages.iter().filter(|m| m.tool.as_deref() == Some("bash") && m.text.trim() == command).collect();
-    let failed = ran.iter().rev().find(|m| m.ok == Some(false)).ok_or(if ran.is_empty() {
-        "Tota has not seen this command run. Run exactly that with bash first, on its own."
-    } else {
-        "This command passes, so it does not show the bug."
-    })?;
-    let out = failed.output.clone().unwrap_or_default();
+    match seen(&r, &command) {
+        None => return Err("Tota has not seen this command run since your last edit. Run exactly that with bash first, on its own.".into()),
+        Some(true) => return Err("This command passes, so it does not show the bug.".into()),
+        Some(false) => {}
+    }
+    // Otherwise it could show what the fix broke, and not the bug.
+    let c = e.diff(&r, false).await?.unwrap_or_default();
+    let early: Vec<&str> = c.files.iter().filter(|f| !is_test(&f.path, &c.diff)).map(|f| f.path.as_str()).collect();
+    if !early.is_empty() {
+        return Err(format!("This has to come before the fix, and these files are changed already: {}. Put them back as they were in {}, run the command, and call show_bug while it fails. Then make the fix again. A test can stay.", early.join(", "), r.base_sha.as_deref().unwrap_or("HEAD")));
+    }
+    let failed = r.messages.iter().rev().find(|m| m.tool.as_deref() == Some("bash") && m.text.trim() == command);
+    let out = failed.and_then(|m| m.output.clone()).unwrap_or_default();
     if ["exited with code 127", "exited with code 126", "command not found"].iter().any(|t| out.contains(t)) {
         return Err("The command could not run at all, so it does not show the bug.".into());
     }
@@ -691,7 +730,7 @@ pub fn guidance(r: &Run) -> String {
     let mut p = format!("\nThis task goes through steps, and Tota decides when each is done:\n\
 - When the user asks for a change, look into it first. Then call submit_plan with a short plan and doneWhen: 2 to 6 points that someone else can check from the outside, by using it or running a command. You can't edit files before that.{approve} If they only ask something, just answer.\n");
     if f.kind == "bug" {
-        p += "- This is a bug. Before you fix it, write a test that fails because of it, run it with bash on its own, and see that it fails for the right reason. Then call show_bug with exactly that command. After the fix, run the same command again. If no test can show it, say why in show_bug.\n";
+        p += "- This is a bug. Before you fix it, write a test that fails because of it, run it with bash on its own, and see that it fails for the right reason. Then call show_bug with exactly that command, and wait for its answer before you touch the code. After the fix, run the same command again. If no test can show it, say why in show_bug.\n";
     }
     p += "- When you finish your turn, Tota runs the project's check. Then a reviewer who has not seen this conversation tries your change and checks each point. What they find comes back to you as a message.\n\
 - So finish when you believe it is right, after you tried it yourself. Don't open a pull request before that: open_pull_request works once all has passed.\n";
@@ -826,6 +865,14 @@ mod tests {
     fn only_text_for_people_goes_unreviewed() {
         assert!(["README.md", "docs/a.mdx", "LICENSE", "guide/start.rst"].iter().all(|p| is_text(p)));
         assert!(!["src/a.ts", "AGENTS.md", "docs/CLAUDE.md", "requirements.txt", "requirements-dev.txt", ".github/a.md", "a.json", "CMakeLists.txt", ".claude/skills/x/SKILL.md"].iter().any(|p| is_text(p)));
+    }
+
+    #[test]
+    fn a_test_is_known_by_its_name_or_its_content() {
+        let diff = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1,3 @@\n x\n+#[test]\n+fn t() {}\ndiff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -1 +1,2 @@\n-x\n+#[test]\n+y\n";
+        for (path, want) in [("src/a.rs", true), ("src/b.rs", false), ("src/c.rs", false), ("cart.test.js", true), ("tests/x.py", true), ("bun.lock", true), ("src/cart.js", false)] {
+            assert_eq!(is_test(path, diff), want, "{path}");
+        }
     }
 
     #[test]

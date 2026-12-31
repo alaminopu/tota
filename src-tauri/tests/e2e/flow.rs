@@ -391,3 +391,99 @@ fn nothing_slips_through_in_any_order() {
     c.assert_properties();
     assert!(c.unique_state_count() > 1_000, "{}", c.unique_state_count());
 }
+
+/// Bugs that a review of this code found, and what is like them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fix_does_not_count_as_the_bug() {
+    let Some(t) = setup("flow-bug-late") else { return };
+    std::fs::write(t.repo.join("app.js"), "old\n").unwrap();
+    sh(&t.repo, "git add -A && git commit -qm app");
+    let bug = |r: &mut StartRequest| r.flow = "bug".into();
+    let show = |c: Value| json!(["show_bug", c]);
+    // The code is changed already, so what fails now could be the fix.
+    let work = json!([[
+        plan(), write("app.js", "broken\n"), bash("grep good app.js"), show(json!({ "command": "grep good app.js" })),
+        write("app.js", "old\n"), bash("grep good app.js"), show(json!({ "command": "grep good app.js" })), write("app.js", "good\n"), bash("grep good app.js"),
+    ]]);
+    let id = t.flows(&flow("late", work, json!([fine()])), bug).await;
+    let r = t.done(&id).await;
+    assert_eq!(tool(&r, "show_bug").iter().map(|m| m.ok.unwrap()).collect::<Vec<_>>(), [false, true], "{r:#?}");
+    assert!(!r.flow.as_ref().unwrap().passed.is_empty(), "{r:#?}");
+
+    // Reminded, and still not shown: that is for the user to accept.
+    let id = t.flows(&flow("never", json!([[plan(), write("app.js", "good\n")], []]), json!([fine()])), bug).await;
+    let r = t.done(&id).await;
+    let f = r.flow.as_ref().unwrap();
+    assert!(f.passed.is_empty() && f.held.contains("never showed") && reviews("never") == 0, "{r:#?}");
+    // A reason will do.
+    let id = t.flows(&flow("reason", json!([[plan(), show(json!({ "whyNot": "Only on a phone" })), write("app.js", "good\n")]]), json!([fine()])), bug).await;
+    assert!(!t.done(&id).await.flow.unwrap().passed.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_problem_is_not_the_same_one() {
+    let Some(t) = setup("flow-other") else { return };
+    let only = |n: u64| json!([["submit_verdict", { "summary": "Tried it.", "points": [{ "number": 1, "met": if n == 1 { "no" } else { "yes" }, "proof": "p" }, { "number": 2, "met": if n == 2 { "no" } else { "yes" }, "proof": "p" }], "findings": [] }]]);
+    // While it is being repaired, nobody is asked for a pull request with what was turned down.
+    let open = json!(["open_pull_request", { "title": "Add a", "body": "Why" }]);
+    let work = json!([[plan(), write("a.txt", "1\n")], [open, write("a.txt", "2\n")], [write("a.txt", "3\n")], [open]]);
+    let id = t.flows(&flow("other", work, json!([only(1), only(2), fine()])), |_| {}).await;
+    let r = t.until(&id, "the end", |r| !r.active() || !r.gates.is_empty()).await;
+    let f = r.flow.as_ref().unwrap();
+    assert!(r.gates.is_empty() && tool(&r, "open_pull_request")[0].ok == Some(false), "{r:#?}");
+    assert!((f.round, reviews("other")) == (2, 3) && !f.passed.is_empty(), "{r:#?}");
+    // The same one twice is.
+    let id = t.flows(&flow("same", json!([[plan(), write("a.txt", "1\n")], [write("a.txt", "2\n")]]), json!([only(1), only(1)])), |_| {}).await;
+    assert!(t.done(&id).await.flow.unwrap().held.contains("still there"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_round_may_be_reminded_of_the_check() {
+    let Some(t) = setup("flow-nudge") else { return };
+    t.checks_with("cat a.js").await;
+    // Tota runs nothing itself in a task that goes by others' words.
+    let work = json!([[plan(), write("a.js", "1\n")], [bash("cat a.js")], [write("a.js", "2\n")], [bash("cat a.js")]]);
+    let id = t.flows(&flow("nudge", work, json!([wrong("Bad", false), fine()])), |r| (r.untrusted, r.no_ask) = (true, false)).await;
+    for _ in 0..2 {
+        t.gate(&id, "command", json!({ "approved": true })).await;
+    }
+    let r = t.done(&id).await;
+    assert!(!r.flow.as_ref().unwrap().passed.is_empty() && reviews("nudge") == 2, "{r:#?}");
+}
+
+/// Both workflows with the real pi and the model it is set up with, which costs money. Run it alone:
+/// `cargo test --test e2e -- --ignored --exact flow::live_workflows --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn live_workflows() {
+    let dir = tota_lib::util::real_path(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap().join("target/e2e").join(format!("live-{}", std::process::id()));
+    let repo = dir.join("shop");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("package.json"), r#"{ "name": "shop", "type": "module", "scripts": { "test": "node --test" } }"#).unwrap();
+    std::fs::write(repo.join("cart.js"), "/** What a cart costs, in cents. */\nexport function total(items) {\n  let sum = 0;\n  for (const item of items) sum += item.price * item.qty * (1 - (item.discount ?? 0));\n  return Math.floor(sum);\n}\n").unwrap();
+    std::fs::write(repo.join("cart.test.js"), "import test from 'node:test';\nimport assert from 'node:assert';\nimport { total } from './cart.js';\n\ntest('adds up', () => assert.equal(total([{ price: 500, qty: 2 }]), 1000));\n").unwrap();
+    sh(&repo, "git init -q -b main && git config user.email t@t && git config user.name t && git add -A && git commit -qm init");
+    let engine = Engine::new(dir.join("home"), Arc::new(|_, _| {}));
+    let mut c = engine.config();
+    // For both together.
+    (c.daily_cap_usd, c.max_concurrent) = (3.0, 2);
+    engine.save_config(c).unwrap();
+    let t = T { engine, repo };
+    t.checks_with("npm test").await;
+    let start = async |flow: &str, prompt: &str| t.start_with(prompt, "code", |r| (r.flow, r.no_ask) = (flow.into(), true)).await;
+    let ids = [
+        start("feature", "Add a function `split(items, people)` to cart.js that splits the total of a cart between people, in whole cents. It gives a list with what each person pays.").await,
+        start("bug", "A line of 1 item at 999 cents with a 10% discount is charged 899 cents. It should be rounded to the nearest cent per line.").await,
+    ];
+    let end = std::time::Instant::now() + Duration::from_secs(900);
+    while ids.iter().any(|id| t.engine.held(id)) && std::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    for id in &ids {
+        let r = t.engine.get_run(id).unwrap();
+        let f = r.flow.as_ref().unwrap();
+        println!("== {:?} {} ${:.2} held={:?} round={} {}", r.status, r.title, r.cost_usd, f.held, f.round, dir.display());
+        assert!(!f.passed.is_empty() && f.goals.iter().all(|g| !g.met.is_empty()), "{r:#?}");
+    }
+    t.engine.kill_all();
+}

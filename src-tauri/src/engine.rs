@@ -1664,6 +1664,14 @@ impl Engine {
                                 });
                                 calls.insert(key, task.abort_handle());
                             }
+                            Flow::Bug(call, args) => {
+                                let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
+                                let task = tokio::spawn(async move {
+                                    let answer = proposals::reply(crate::flow::show(&me, &id, &args).await).to_string();
+                                    let _ = bridge.send(json!({ "type": "extension_ui_response", "id": call, "value": answer }));
+                                });
+                                calls.insert(key, task.abort_handle());
+                            }
                             Flow::Pr(call, args) => {
                                 let (me, id, bridge, key) = (self.clone(), id.to_string(), bridge.clone(), call.clone());
                                 let agreed = args.is_null().then(|| {
@@ -2051,7 +2059,7 @@ impl Engine {
         }
         let c = self.diff(&r, true).await?.ok_or("This task has no copy of the project to open a pull request from.")?;
         // Where it was stuck, the user has seen why and asks for it all the same.
-        if !crate::flow::cleared(&r, &c.tree) && !c.files.is_empty() && r.flow.as_ref().is_none_or(|f| f.failed != c.tree) {
+        if !crate::flow::cleared(&r, &c.tree) && !c.files.is_empty() && r.flow.as_ref().is_none_or(|f| f.round > 0 || f.failed != c.tree) {
             self.update(id, |r| r.flow.iter_mut().for_each(|f| f.wants_pr = true));
             return Err("First Tota tests this and another agent reviews it. Finish your turn now. You are told when it has passed, and then you call this again.".into());
         }
@@ -2618,6 +2626,8 @@ enum Flow {
     Own(String, bool, Value),
     /// It reads, orders or hands out the user's day.
     Day(String, Value),
+    /// It shows a bug.
+    Bug(String, Value),
     /// A pull request the agent would open, or null for the one that was just approved.
     Pr(String, Value),
     Integration(String, Value),
@@ -2798,10 +2808,11 @@ impl Worker<'_> {
             Some(p) if p["kind"] == "pr_ask" => return Flow::Pr(id, p["args"].clone()),
             Some(p) if p["kind"] == "pr_open" => return Flow::Pr(id, Value::Null),
             Some(p) if p["kind"] == "read_mr" => return Flow::ReadMr(id, p["args"].clone()),
+            Some(p) if p["kind"] == "flow_show" => return Flow::Bug(id, p["args"].clone()),
             Some(p) if p["kind"] == "day_do" => return Flow::Day(id, p["args"].clone()),
             Some(p) if p["kind"] == "own_ask" || p["kind"] == "own_do" => return Flow::Own(id, p["kind"] == "own_do", p["args"].clone()),
             Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "day_ask", "care_do", "flow_plan", "flow_show", "flow_judge"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "day_ask", "care_do", "flow_plan", "flow_judge"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
@@ -2810,7 +2821,6 @@ impl Worker<'_> {
                     Some("care_do") => crate::care::answer(e, self.id, &p["args"]),
                     Some("thread_look") => threads::look(e, self.id, &p["args"]),
                     Some("flow_plan") => proposals::reply(crate::flow::plan(e, self.id, &p["args"])),
-                    Some("flow_show") => proposals::reply(crate::flow::show(e, self.id, &p["args"])),
                     Some("flow_judge") if self.reviewing => proposals::reply(crate::flow::judge(e, self.id, &p["args"])),
                     Some("howto") => proposals::reply(crate::howto::learn(e, self.id, &p["args"])),
                     _ => proposals::propose(e, self.id, &self.offers, &p["args"]),
