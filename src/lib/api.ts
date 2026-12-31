@@ -29,6 +29,8 @@ export const api = {
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   /** `now` and `remove` take one task, `order` a project's whole queue. */
   changeQueue: (op: 'now' | 'remove' | 'order', ids: string[]) => invoke<void>('change_queue', { op, ids }),
+  /** Goes on without waiting for the tests or the review. */
+  skipStep: (id: string) => invoke<void>('skip_step', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
   send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }, pictures: string[] = []) => invoke<void>('send_message', { id, text, edits, pictures }),
   tryAgain: (id: string, model?: string) => invoke<void>('try_again', { id, model }),

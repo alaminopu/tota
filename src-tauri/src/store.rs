@@ -507,6 +507,12 @@ pub struct Message {
     /// What the agent changed about Tota itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<Change>,
+    /// A step of the task's workflow that began or ended here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<crate::flow::Step>,
+    /// Said or done by the one that checks the change, not by the one that made it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reviewer: bool,
 }
 
 /// A review comment the agent was given.
@@ -842,6 +848,9 @@ pub struct Run {
     /// When it started from the queue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_at: Option<u64>,
+    /// The steps it goes through before its pull request. See `flow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<crate::flow::Flow>,
     /// The user put this task out of sight. It comes back when it goes on.
     #[serde(default)]
     pub archived: bool,

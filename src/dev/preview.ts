@@ -1,7 +1,7 @@
 /** Sample data for viewing the UI in a browser and for the website's demo. Never part of the app itself. */
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Boot, Changes, Desk, DeskItem, Integration, Message, Report, Run } from '../lib/types';
+import type { Boot, Changes, Desk, DeskItem, FlowGoal, FlowStep, Integration, Message, Report, Run } from '../lib/types';
 import { dayKey } from '../lib/desk';
 import { HEAD, prFile, prView } from './pr';
 import { simulate } from './sim';
@@ -144,6 +144,25 @@ const boot: Boot = {
   runs, paused: false, spentToday: 1.84, secrets: { slack: feeds === 'all', slackAs: feeds === 'all' ? 'user' : '', linear: feeds !== 'none', jira: feeds === 'all', gitlab: feeds === 'all', gitlabHost: 'gitlab.com', sentry: feeds === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
+// A task with a workflow: on its way back from the review, and done.
+if (new URLSearchParams(location.search).has('flow')) {
+  const goal = (text: string, met: FlowGoal['met'], proof: string): FlowGoal => ({ text, met, proof });
+  const step = (id: FlowStep['id'], name: string, state: FlowStep['state'], note?: string): FlowStep => ({ id, name, state, note });
+  const mark = (s: FlowStep, text: string): Message => ({ ...msg(`m${text}`, 'info', text), step: s });
+  const go = boot.runs.find((r) => r.id === 'go')!;
+  Object.assign(go, { title: 'Let shoppers save a cart', steps: 31, costUsd: 0.64, flow: { kind: 'feature', round: 1, held: '', goals: [goal('A signed-in shopper can save a cart and open it again', 'yes', 'Saved one, signed out and in, and it was there.'), goal('Nobody else can open that cart', 'no', 'Another account got it by changing the number in the address.'), goal('An empty cart can’t be saved', 'yes', 'The button is off, and the server answers 400.')], steps: [step('plan', 'Plan', 'done', 'You approved'), step('code', 'Code', 'done', '4 files'), step('test', 'Run and test', 'done', '18 passed'), step('review', 'Review', 'failed', '1 problem'), step('fix', 'Fix', 'now', 'Round 1 of 3'), step('pr', 'Pull request', 'todo')] } });
+  transcript.go = [
+    msg('1', 'user', 'Let shoppers save a cart and open it again later.'),
+    mark(step('code', 'Code', 'done'), 'Changed 4 files'),
+    mark(step('test', 'Run and test', 'done'), 'bun run test: 18 passed. Opened the page and saved a cart'),
+    { ...mark(step('review', 'Review', 'failed'), 'A fresh agent read the changes and found 1 problem. Back to Fix, round 1 of 3.'), output: '**Anyone signed in can open any saved cart** · `src/cart/save.ts:42`\n\n`loadCart(id)` looks the cart up by id alone, so trying the next number shows another shopper’s cart.' },
+    mark(step('fix', 'Fix', 'now'), 'Then it is tested and reviewed again'),
+    msg('t1', 'tool', 'src/cart/save.ts', { tool: 'edit', ok: true }),
+    msg('t2', 'tool', 'bun run test cart', { tool: 'bash' }),
+  ];
+  const rev = boot.runs.find((r) => r.id === 'rev')!;
+  rev.flow = { kind: 'bug', round: 0, held: '', goals: [goal('The total takes each line’s discount into account', 'yes', '3 × $9.99 with 10% off gives $26.97.'), goal('Totals without a discount stay the same', 'yes', 'The 11 older tests pass.')], steps: [step('reproduce', 'Reproduce', 'done', 'Test failed first'), step('fix', 'Fix', 'done', '2 files'), step('test', 'Test', 'done', '12 passed'), step('review', 'Review', 'done', 'No problems'), step('pr', 'Pull request', 'now', 'Your turn')] };
+}
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
 // The agent changes Tota itself.
 if (new URLSearchParams(location.search).has('own')) {

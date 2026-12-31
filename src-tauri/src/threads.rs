@@ -296,7 +296,7 @@ pub fn asked(from: &Run, to: &mut Run) {
 
 /// How a task ended, for the ones that asked it.
 pub(crate) fn result(r: &Run) -> String {
-    let last = |role: &str| r.messages.iter().rev().find(|m| m.role == role && !m.text.trim().is_empty()).map(|m| m.text.trim().to_string()).unwrap_or_default();
+    let last = |role: &str| r.messages.iter().rev().find(|m| m.role == role && !m.reviewer && !m.text.trim().is_empty()).map(|m| m.text.trim().to_string()).unwrap_or_default();
     match r.status {
         Status::Error => format!("I failed: {}", truncate(&last("error"), 2000)),
         Status::Stopped => "The user stopped me before I was done. Don't start this again unless they ask for it.".into(),
