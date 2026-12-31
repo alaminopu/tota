@@ -101,15 +101,19 @@ const RISKY: [RegExp, string][] = [
 	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, CREDENTIALS],
 ];
 
+/** Prints what it reads, and can do nothing else with it. */
+const PRINTS = /^(?:cd|echo|ls|pwd|true|cat|head|tail|wc|sort|uniq|cut|[ef]?grep|rg|git\s+(?:grep|log|show|status|diff|ls-files)|sed\s+-n\s+[\d,$p]+)(?=\s|$)/;
+
 /**
- * The command without the words a search looks for: `grep "secrets.json" src` reads the code, not that file. All of
- * it stays where what is found could end up as a command or a file's name, and where an option could name a file.
+ * The command without the words a search looks for: `grep "secrets.json" src` reads the code, not that file. Only if
+ * every step of it prints and nothing more. Otherwise what is found could become a command, or the name of a file to read.
  */
 function unsearched(command: string): string {
-	const bare = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
-	if (/`|[$<]\(/.test(command) || /\b(?:(?:ba|da|z|fi)?sh|eval|source|xargs|exec|read)\b/.test(bare)) return command;
-	if (/\|(?!\|)(?!\s*(?:[ef]?grep|rg|head|tail|wc|sort|uniq|cut)\s)/.test(bare.replaceAll("||", ";"))) return command;
-	return command.replace(/((?:^|[;&|\n])\s*(?:git\s+)?(?:[ef]?grep|rg)(?:\s+-(?:[bcEFhHiIlLnoPqRrsvwx]*e?|[ABCm]\s*\d+))*\s+)('[^']*'|"(?:\\.|[^"\\$])*"|[^\s'"$`;|&<>()-][^\s'"$`;|&<>()]*)(?=\s)/g, "$1''");
+	const bare = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/(?:\d|&)?>\s*\/dev\/null\b|\d?>&\d/g, "");
+	// What the shell puts together itself, escapes and other files to write to.
+	if (/`|\$\(|\$'/.test(command) || /[<>\\#(){}]/.test(bare)) return command;
+	if (!bare.split(/[;&|\n]+/).every((step) => !step.trim() || PRINTS.test(step.trim()))) return command;
+	return command.replace(/((?:^|[;&|\n])\s*(?:git\s+)?(?:[ef]?grep|rg)(?:\s+-(?:[bcEFhHiIlLnoPqRrsvwx]*e?|[ABCm]\s*\d+))*\s+)('[^']*'|"(?:\\.|[^"\\])*"|[^\s'"$;|&-][^\s'"$;|&]*)(?![^\s;|&])/g, "$1''");
 }
 
 /** gh as a shell command, also after another one. */
