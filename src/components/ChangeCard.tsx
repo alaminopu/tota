@@ -52,8 +52,8 @@ export function ChangeRows({ c }: { c: Pick<Change, 'area' | 'rows' | 'text' | '
         </div>
       )}
       <dl className="change-rows">
-        {c.rows.map((r) => (
-          <div key={r.at + r.name}>
+        {c.rows.map((r, i) => (
+          <div key={i}>
             <dt>
               {r.name}
               {r.at && <Bit icon={Folder} name="Project">{r.at}</Bit>}

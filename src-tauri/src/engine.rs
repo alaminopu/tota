@@ -149,6 +149,7 @@ pub struct Engine {
     pub(crate) desk: crate::desk::State,
     pub calendar: crate::day::Calendar,
     pub(crate) howto: crate::howto::Notes,
+    pub(crate) shared: crate::shared::Kept,
     /// Held while the parts of a research change or start.
     pub(crate) parting: tokio::sync::Mutex<()>,
 }
@@ -236,6 +237,7 @@ impl Engine {
             desk: crate::desk::State::load(&paths),
             calendar: Default::default(),
             howto: crate::howto::Notes::load(&paths.howto()),
+            shared: crate::shared::Kept::load(&paths.shared()),
             parting: Default::default(),
             emit,
             paths,
@@ -507,7 +509,7 @@ impl Engine {
         let title = Some(req.title.trim())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
-        let flow = (edits && req.mode == "code" && !req.sets_up).then(|| crate::workflow::find(&self.config(), &ws.path, &req.flow)).flatten().map(crate::flow::Flow::new);
+        let flow = (edits && req.mode == "code" && !req.sets_up).then(|| crate::workflow::find(&self.config(), &crate::shared::agreed(self, &ws.path), &ws.path, &req.flow)).flatten().map(crate::flow::Flow::new);
         let model = req.model.filter(|m| !m.trim().is_empty()).or_else(|| self.own_model(&ws.path));
         if !req.queue {
             // What is in the way now may be over when its turn comes.

@@ -977,10 +977,10 @@ async fn plain_request(e: &Engine, f: &Found, level: Level, workspace: String, c
     Ok(Some(match f.item.kind.as_str() {
         "review" => StartRequest { mode: "review".into(), prompt: review_prompt(f), untrusted: true, auto_send: act, tries: runs.then(|| f.head.clone()), ..base(f, workspace) },
         "mention" | "message" => StartRequest { mode: "ask".into(), prompt: mention_prompt(f), untrusted: true, auto_send: act, ..base(f, workspace) },
-        "issue" => StartRequest { mode: "code".into(), flow: workflow_for(cfg, "issues"), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
+        "issue" => StartRequest { mode: "code".into(), flow: cfg.workflow_for(&workspace, "issues"), prompt: issue_prompt(f, act), plan_first: !act, autopilot: act, ..base(f, workspace) },
         "error" => {
             let seen = crate::sentry::latest(e, &f.item.source.id).await.map_err(|why| format!("The error's details could not be read. {why}"))?;
-            StartRequest { mode: "code".into(), flow: workflow_for(cfg, "errors"), prompt: error_prompt(f, &seen, act), plan_first: !act, autopilot: act, ..base(f, workspace) }
+            StartRequest { mode: "code".into(), flow: cfg.workflow_for(&workspace, "errors"), prompt: error_prompt(f, &seen, act), plan_first: !act, autopilot: act, ..base(f, workspace) }
         }
         _ if f.item.checks != "fail" => return Ok(None),
         _ => {
@@ -994,12 +994,6 @@ async fn plain_request(e: &Engine, f: &Found, level: Level, workspace: String, c
             });
         }
     }))
-}
-
-/// The workflow of the tasks for a kind of work.
-fn workflow_for(cfg: &Config, kind: &str) -> String {
-    let own = cfg.desk.workflows.get(kind).filter(|w| !w.is_empty()).cloned();
-    own.unwrap_or_else(|| if kind == "errors" { "bug" } else { crate::workflow::USUAL }.into())
 }
 
 fn own_pr_request(f: &Found, workspace: String, log: Option<&str>) -> StartRequest {

@@ -59,6 +59,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 | `src-tauri/src/git.rs` | Worktrees, diffs, commits |
 | `src-tauri/resources/tota-extension.ts` | pi extension that enforces approvals and read-only modes |
 | `src-tauri/resources/claude-bridge.mjs`, `src-tauri/src/claude_code.rs` | Runs a task with Claude Code instead: speaks pi's protocol to the engine, and lends Claude Code the extension's tools over MCP |
+| `src-tauri/src/workflow.rs`, `shared.rs` | The user's workflows; those a project brings, and the user's yes to them |
 | `src-tauri/src/line.rs` | The queue of each project |
 | `src-tauri/src/research.rs` | Research: the parts it ends with, and the tasks made from them |
 | `src-tauri/src/routines.rs`, `integrations.rs`, `jira.rs`, `gitlab.rs`, `sentry.rs` | Triggers; Slack, Linear, GitHub, Jira, GitLab and Sentry |
@@ -71,7 +72,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 ## The browser preview
 
-`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?cc` (Claude Code in use), `?claude=none` or `?claude=out` (not installed, not signed in), `?nested` (a project inside another, and a missing one), `?again` (a second review of a pull request, and the first one), `?research` (a design with its parts) and `?research=started` (what became of them), `?tour` (the website's walkthrough).
+`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?cc` (Claude Code in use), `?claude=none` or `?claude=out` (not installed, not signed in), `?nested` (a project inside another, and a missing one), `?again` (a second review of a pull request, and the first one), `?research` (a design with its parts) and `?research=started` (what became of them), `?shared` (workflows a project shares: new, changed and in use), `?shared=used` or `?shared=broken`, `?tour` (the website's walkthrough).
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
 

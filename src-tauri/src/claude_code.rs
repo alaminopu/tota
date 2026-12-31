@@ -15,6 +15,8 @@ use tokio::process::Command;
 
 /// Models are named `claude-code/<model>`, and `claude-code/` alone is its own choice.
 pub const PREFIX: &str = "claude-code/";
+/// The names it knows its models by. The window offers the same.
+pub const MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 /// How the bridge's session files end.
 pub const SESSION: &str = ".claude.json";
 const BRIDGE: &str = include_str!("../resources/claude-bridge.mjs");

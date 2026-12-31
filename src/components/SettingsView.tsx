@@ -62,7 +62,7 @@ export default function SettingsView({
         ))}
       </div>
       {tab === 'agent' && <AgentTab tota={tota} />}
-      {tab === 'workflows' && <WorkflowsTab tota={tota} />}
+      {tab === 'workflows' && <WorkflowsTab tota={tota} onOpen={onOpen} />}
       {tab === 'automation' && <AutomationTab tota={tota} onProject={onProject} />}
       {tab === 'integrations' && <IntegrationsView tota={tota} source={source} onSource={onSource} />}
       {tab === 'rules' && <RulesTab tota={tota} />}

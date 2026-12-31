@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Cpu, FlaskConical, NotebookPen, Palette, Plus, Repeat, RotateCcw, SearchCheck, ShieldCheck, Signpost, Trash2, Type, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Copy, Cpu, FlaskConical, Folder, NotebookPen, Palette, Plus, Repeat, RotateCcw, SearchCheck, ShieldCheck, Signpost, Trash2, Type, Users, type LucideIcon } from 'lucide-react';
 import type { FlowReview, Workflow } from '../lib/types';
 import type { Tota } from '../lib/useTota';
-import { freeId, MAX_REVIEWS, MAX_ROUNDS, moved, stepsOf, TOTAS, withoutWorkflow, withWorkflow, workflowsOf } from '../lib/flow';
+import { freeId, MAIN_FILE, MAX_REVIEWS, MAX_ROUNDS, moved, shareTask, TOTAS, withoutWorkflow, withWorkflow, workflowsOf } from '../lib/flow';
+import { api } from '../lib/api';
 import { baseName, isActive } from '../lib/format';
 import { FlowIcon } from './Composer';
-import { stepIcon } from './Flow';
+import { stepIcon, StepChips } from './Flow';
 import { Act } from './marks';
 import Picker from './Picker';
 import { modelOptions } from './ProjectSettings';
@@ -33,7 +34,7 @@ const REVIEWS: { value: string; name: string; note: string; icon: LucideIcon; no
 ];
 
 /** The user's workflows: what a task goes through before its pull request. */
-export default function WorkflowsTab({ tota }: { tota: Tota }) {
+export default function WorkflowsTab({ tota, onOpen }: { tota: Tota; onOpen: (run: string) => void }) {
   const c = tota.config!;
   const all = workflowsOf(c);
   const [open, setOpen] = useState<string | null>(null);
@@ -47,7 +48,7 @@ export default function WorkflowsTab({ tota }: { tota: Tota }) {
       <p className="tab-intro">What a task goes through before its pull request. A task that is running keeps the steps it started with.</p>
       <div className="flows" data-setting="Workflows">
         {all.map((w) => (
-          <Card key={w.id} tota={tota} w={w} open={open === w.id} onOpen={() => setOpen(open === w.id ? null : w.id)} save={(change) => void save({ ...w, ...change })} onCopy={() => void add(w, `${w.name} copy`)} />
+          <Card key={w.id} tota={tota} w={w} open={open === w.id} onOpen={() => setOpen(open === w.id ? null : w.id)} save={(change) => void save({ ...w, ...change })} onCopy={() => void add(w, `${w.name} copy`)} onStarted={onOpen} />
         ))}
       </div>
       <button className="btn" disabled={(c.workflows?.length ?? 0) >= 20} onClick={() => void add(TOTAS[0], 'My workflow')}>
@@ -58,12 +59,13 @@ export default function WorkflowsTab({ tota }: { tota: Tota }) {
   );
 }
 
-function Card({ tota, w, open, onOpen, save, onCopy }: { tota: Tota; w: Workflow; open: boolean; onOpen: () => void; save: (change: Partial<Workflow>) => void; onCopy: () => void }) {
+function Card({ tota, w, open, onOpen, save, onCopy, onStarted }: { tota: Tota; w: Workflow; open: boolean; onOpen: () => void; save: (change: Partial<Workflow>) => void; onCopy: () => void; onStarted: (run: string) => void }) {
   const c = tota.config!;
   const totas = TOTAS.find((t) => t.id === w.id);
   const changed = !!totas && !!c.workflows?.some((x) => x.id === w.id);
   const users = c.recentWorkspaces.filter((p) => c.workspaces[p]?.workflow === w.id);
   const drop = () => void tota.updateConfig((now) => ({ workflows: withoutWorkflow(now, w.id) }));
+  const [sharing, setSharing] = useState(false);
   const start = useMarker<HTMLDivElement>();
   const bug = w.start === 'bug';
   const runs = tota.runs.filter((r) => isActive(r.status) && r.flow?.by?.id === w.id).length;
@@ -79,17 +81,21 @@ function Card({ tota, w, open, onOpen, save, onCopy }: { tota: Tota; w: Workflow
             {about && <span className="dim">{about}</span>}
             <ChevronDown size={14} className={open ? 'up' : ''} aria-hidden />
           </span>
-          <Preview w={w} />
+          <StepChips w={w} />
         </button>
         <Menu
           label={`More for ${w.name}`}
           items={[
             { label: 'Copy', icon: <Copy size={14} />, run: onCopy },
+            ...((changed || !totas) && c.recentWorkspaces.length ? [{ label: 'Share with the project', icon: <Users size={14} />, run: () => setSharing(true) }] : []),
             ...(changed ? [{ label: 'Back to Tota’s version', icon: <RotateCcw size={14} />, confirm: 'Undo your changes?', run: drop }] : []),
             ...(!totas ? [{ label: 'Delete', icon: <Trash2 size={14} />, danger: true, confirm: users.length ? `${baseName(users[0])} uses it. Delete?` : 'Delete this workflow?', run: drop }] : []),
           ]}
         />
       </header>
+      <Reveal open={sharing}>
+        <Share tota={tota} w={w} onClose={() => setSharing(false)} onStarted={onStarted} />
+      </Reveal>
       <Reveal open={open}>
         <div className="flow-edit">
           {!totas && (
@@ -143,6 +149,31 @@ function Card({ tota, w, open, onOpen, save, onCopy }: { tota: Tota; w: Workflow
   );
 }
 
+/** Starts a task that adds it to a project's file, so that it goes through a pull request like any change. */
+export function Share({ tota, w, onClose, onStarted }: { tota: Tota; w: Workflow; onClose: () => void; onStarted: (run: string) => void }) {
+  const projects = tota.config!.recentWorkspaces;
+  const [path, setPath] = useState(projects.length === 1 ? projects[0] : '');
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    setBusy(true);
+    await tota.attempt(async () => onStarted((await api.start(shareTask(w, path))).id));
+    setBusy(false);
+  };
+  return (
+    <div className="flow-share">
+      <Setting icon={Users} tone="blue" title="Share with the project" help={`A task adds it to ${MAIN_FILE}`} more="It goes through a pull request like any change. Once that is merged, everyone who opens the project in Tota is asked whether to use it.">
+        <Picker below label="Project" value={path} empty={{ label: 'Choose a project', icon: <Folder size={14} /> }} options={projects.map((p) => ({ value: p, label: baseName(p), icon: <Folder size={14} />, note: p }))} onChange={setPath} />
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={!path || busy} onClick={() => void start()}>
+          Start the task
+        </button>
+      </Setting>
+    </div>
+  );
+}
+
 /** One review, by a fresh agent. */
 function ReviewStep({ tota, r, first, last, set, move, remove }: { tota: Tota; r: FlowReview; first: boolean; last: boolean; set: (change: Partial<FlowReview>) => void; move: (by: -1 | 1) => void; remove: () => void }) {
   return (
@@ -167,22 +198,5 @@ function ReviewStep({ tota, r, first, last, set, move, remove }: { tota: Tota; r
         <SavedInput long aria-label={`What ${r.name} looks at`} placeholder="What to look at. Without this, it checks everything." value={r.notes} onSave={(notes) => set({ notes: notes.trim() })} />
       </div>
     </div>
-  );
-}
-
-/** Its steps, as they show at the top of a task. */
-function Preview({ w }: { w: Workflow }) {
-  return (
-    <span className="flow-preview">
-      {stepsOf(w).map((s) => {
-        const Icon = stepIcon(s.id) ?? Check;
-        return (
-          <span key={s.id} className="flow-chip">
-            <Icon size={12} strokeWidth={2.2} aria-hidden />
-            {s.name}
-          </span>
-        );
-      })}
-    </span>
   );
 }

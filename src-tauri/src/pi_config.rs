@@ -66,6 +66,23 @@ async fn resolve_pi_binary() -> (Option<String>, Option<String>) {
     )
 }
 
+/// Every model pi could use now.
+async fn list_models() -> Vec<PiModelInfo> {
+    let out = command("pi").arg("--list-models").args(crate::util::PI_ISOLATED).current_dir(home_dir()).stdin(Stdio::null()).output().await;
+    let Some(out) = out.ok().filter(|o| o.status.success()) else { return vec![] };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows = text.lines().skip(1).map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|c| c.len() >= 5);
+    rows.map(|c| PiModelInfo { provider: c[0].into(), model: c[1].into(), context: c[2].into(), thinking: c[4] == "yes" }).collect()
+}
+
+/// Whether this `provider/model` can be used on this computer.
+pub async fn can_use(model: &str) -> bool {
+    match model.strip_prefix(crate::claude_code::PREFIX) {
+        Some(m) => crate::claude_code::MODELS.contains(&m) && crate::claude_code::status().await.signed_in,
+        None => list_models().await.iter().any(|m| format!("{}/{}", m.provider, m.model) == model),
+    }
+}
+
 pub async fn get_pi_config() -> PiConfig {
     let dir = pi_agent_dir();
     let settings_path = dir.join("settings.json");
@@ -105,23 +122,7 @@ pub async fn get_pi_config() -> PiConfig {
 
     let ((binary_path, version), claude_code) = tokio::join!(resolve_pi_binary(), crate::claude_code::status());
 
-    let mut models = vec![];
-    if binary_path.is_some()
-        && let Ok(out) = command("pi").arg("--list-models").args(crate::util::PI_ISOLATED).current_dir(home_dir()).stdin(Stdio::null()).output().await
-            && out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                for line in text.lines().skip(1) {
-                    let cols: Vec<&str> = line.split_whitespace().collect();
-                    if cols.len() >= 5 {
-                        models.push(PiModelInfo {
-                            provider: cols[0].to_string(),
-                            model: cols[1].to_string(),
-                            context: cols[2].to_string(),
-                            thinking: cols[4] == "yes",
-                        });
-                    }
-                }
-            }
+    let models = if binary_path.is_some() { list_models().await } else { vec![] };
 
     let info: Info = match &binary_path {
         Some(_) => helper(&["info"]).await.unwrap_or_default(),

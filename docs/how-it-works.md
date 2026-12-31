@@ -19,6 +19,30 @@ Changes to documentation only go through without tests or review. The second age
 
 Each project has a usual workflow, in its settings. New tasks start with it, and so do issues Tota takes up, queued tasks and threads that change code. Errors start with Bug fix. You change both in **Settings → Automation**. Routines you already had keep running without one until you choose it there.
 
+**Workflows a team shares:** a project can bring workflows of its own in the file `.tota/workflows.json`, so that everyone who opens it in Tota gets the same ones. To make one, choose **Share with the project** in the **⋯** of one of yours in **Settings → Workflows**. A task adds it to the file, and you open a pull request from that like for any change.
+
+- **Read from the main branch**, as it was last fetched: `origin`'s, or your own `main` or `master` without a remote. What a task, a branch or an open pull request does to the file changes nothing. Tota looks every two minutes, and doesn't fetch by itself.
+- **You say yes first.** Today and the project's page tell you when there is something to look at. The project's **Settings** show the steps, instructions and models of each. Until you agree, no task uses it. When it changes, or goes, you see what is different and are asked again, and tasks keep the version you agreed to. You can also stop using one there at any time, without agreeing to a newer version first.
+- **In that project only**, with a small mark: in the list for a new task, the project's workflow setting, its routines, and the workflows for issues and errors when the project has its own automation. The general automation settings are for all projects, so they don't offer it. One with the same name as yours stands next to it.
+- **The same bounds** as yours: up to 20 workflows with five reviews each. The file can have up to 200 KB. If it is broken or too large, the project's settings say why, and tasks keep what you agreed to.
+- If a review names a **model** you don't have, it uses the task's own, and says so in that step.
+
+The file is a list like this one. `start` is `plan` or `bug`, and an empty `model` means the task's own:
+
+```json
+[
+  {
+    "id": "careful",
+    "name": "Careful",
+    "start": "plan",
+    "notes": "Read docs/payments.md first.",
+    "test": true,
+    "reviews": [{ "id": "security", "name": "Security", "notes": "Look only for security problems.", "model": "" }],
+    "rounds": 3
+  }
+]
+```
+
 **Pull requests:** choose **Open pull request** on a finished task, or just write "open a pull request". The agent then shows you the title, where it goes and what is in it, and it opens once you agree. If the branch you started from is not on GitHub or GitLab, the pull request goes to the main branch instead. Earlier commits of yours that would be in it are listed first.
 
 **Your day:** on Today, **Plan my day** has an agent look at the last day you worked, your calendar and everything that waits for you, and put it in order with a reason for each. Things are ticked off as you get them done. What it keeps of that last day is in a card above the plan, see [The last day you worked](#the-last-day-you-worked). You can also ask any read-only task "What should I work on?", or have a routine make the plan before you start. Ask it to start some of the work, and it shows you what it would hand to Tota first. Choose **Plan and start** next to the button to skip that question: Tota then also starts up to five things in the plan. A plan that is on its way, and a routine that plans your day, can be switched too. How far each piece of work goes by itself still follows **Settings → Automation**.

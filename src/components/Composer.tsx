@@ -4,10 +4,10 @@ import type { Access, Kind, Mode, Run, Workflow } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plansDay } from '../lib/plan';
-import { NONE, stepsOf, TOTAS, USUAL, usualOf, workflowsOf } from '../lib/flow';
+import { isShared, NONE, stepsOf, TOTAS, USUAL, usualOf, workflowsOf } from '../lib/flow';
 import { baseName, canEdit, isActive, plural } from '../lib/format';
 import { blindModel, MAX_PICTURES, ONLY_PICTURES, picturesIn, readPicture, type Picture } from '../lib/pictures';
-import Picker from './Picker';
+import Picker, { type Option } from './Picker';
 import { Waiting } from './Pictures';
 import { ModeIcon } from './ui';
 
@@ -57,9 +57,11 @@ export function noteOf(w: Workflow): string {
   return names.join(', ');
 }
 
+const optionOf = (w: Workflow): Option<string> => ({ value: w.id, label: w.name, icon: <FlowIcon w={w} />, note: noteOf(w), from: isShared(w.id) ? 'From the project' : undefined });
+
 /** The workflows to choose from, for a setting. */
-export function FlowPicker({ tota, label, value, onChange, usual }: { tota: Tota; label: string; value: string; onChange: (id: string) => void; /** Offer the project's own as well. */ usual?: boolean }) {
-  const all = workflowsOf(tota.config);
+export function FlowPicker({ tota, path, label, value, onChange, usual }: { tota: Tota; /** Offer what this project shares too. */ path?: string; label: string; value: string; onChange: (id: string) => void; /** Offer the project's own as well. */ usual?: boolean }) {
+  const all = workflowsOf(tota.config, path ? tota.shared?.[path]?.agreed : undefined);
   const known = [NONE, ...(usual ? [USUAL] : [])].includes(value) || all.some((w) => w.id === value);
   return (
     <Picker
@@ -68,7 +70,7 @@ export function FlowPicker({ tota, label, value, onChange, usual }: { tota: Tota
       value={known ? value : TOTAS[0].id}
       options={[
         ...(usual ? [{ value: USUAL, label: 'As the project', icon: <Folder size={14} />, note: 'What new tasks there start with' }] : []),
-        ...all.map((w) => ({ value: w.id, label: w.name, icon: <FlowIcon w={w} />, note: noteOf(w) })),
+        ...all.map(optionOf),
         { value: NONE, label: 'None', icon: <Zap size={14} />, note: 'One agent, no review' },
       ]}
       onChange={onChange}
@@ -121,10 +123,11 @@ export default function Composer({
   const [over, setOver] = useState(0);
   const setText = (v: string) => drafts.setTexts((d) => ({ ...d, [key]: v }));
   const ws = run || !project || tota.workspace?.path === project ? tota.workspace : null;
-  const flows = workflowsOf(tota.config);
+  const shared = ws ? tota.shared?.[ws.path]?.agreed : undefined;
+  const flows = workflowsOf(tota.config, shared);
   const chosen = drafts.options.kind;
   // A workflow can be gone by now.
-  const kind = chosen && (['ask', 'review', RESEARCH, NONE].includes(chosen) || flows.some((w) => w.id === chosen)) ? chosen : usualOf(tota.config, ws?.path);
+  const kind = chosen && (['ask', 'review', RESEARCH, NONE].includes(chosen) || flows.some((w) => w.id === chosen)) ? chosen : usualOf(tota.config, ws?.path, shared);
   const research = run ? !!run.research : kind === RESEARCH;
   const mode: Mode = kind === RESEARCH ? 'ask' : kind === 'ask' || kind === 'review' ? kind : 'code';
   const projects = tota.config?.recentWorkspaces ?? [];
@@ -272,7 +275,7 @@ export default function Composer({
               value={kind}
               disabled={busy}
               options={[
-                ...flows.map((w) => ({ value: w.id, label: w.name, icon: <FlowIcon w={w} />, note: noteOf(w) })),
+                ...flows.map(optionOf),
                 { value: NONE, label: 'Quick change', icon: <Zap size={14} />, note: 'One agent, no review. Faster and cheaper' },
                 { value: 'review', label: 'Review', icon: <ModeIcon mode="review" bare />, note: 'Finds problems in a pull request or your changes' },
                 { value: 'ask', label: 'Ask', icon: <ModeIcon mode="ask" bare />, note: 'Answers a question. Also about your day' },

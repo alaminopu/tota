@@ -7,7 +7,7 @@ import { withProject } from './projects';
 import { setTheme, theme } from './theme';
 import { createSaver } from './saver';
 import { baseName, isActive } from './format';
-import type { HowTo, Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
+import type { HowTo, Shared, Boot, Config, Day, Desk, Inbox, Integration, Message, PiConfig, Routine, Run, Workspace } from './types';
 
 /**
  * App state. The Rust engine is the source of truth; this mirrors its events. The small window for a new task only reads:
@@ -29,6 +29,7 @@ export function useTota({ small = false } = {}) {
   const [paused, setPausedState] = useState(false);
   const [spentToday, setSpentToday] = useState(0);
   const [howto, setHowto] = useState<Record<string, HowTo>>({});
+  const [shared, setShared] = useState<Record<string, Shared>>({});
   const [secrets, setSecrets] = useState({ slack: false, slackAs: '', linear: false, jira: false, gitlab: false, gitlabHost: '', sentry: false, calendar: false });
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [pi, setPi] = useState<PiConfig | null>(null);
@@ -126,6 +127,7 @@ export function useTota({ small = false } = {}) {
       listen<Routine[]>('tota:routines', ({ payload }) => setRoutines(payload)),
       listen<Desk>('tota:desk', ({ payload }) => setDesk(payload)),
       listen<Record<string, HowTo>>('tota:howto', ({ payload }) => setHowto(payload)),
+      listen<Record<string, Shared>>('tota:shared', ({ payload }) => setShared(payload)),
       listen<Integration[]>('tota:integrations', ({ payload }) => setIntegrations(payload)),
     ];
     // Subscribe first so nothing is missed between loading and listening.
@@ -141,6 +143,7 @@ export function useTota({ small = false } = {}) {
         setSpentToday(b.spentToday);
         setSecrets(b.secrets);
         setHowto(b.howto);
+        setShared(b.shared);
         wsPath.current = b.config.activeWorkspace;
         void refreshPi();
         if (small) return refreshWorkspace();
@@ -269,7 +272,7 @@ export function useTota({ small = false } = {}) {
   );
 
   return {
-    boot, fatal, config, runs, routines, paused, spentToday, secrets, howto, workspace, pi, inbox, inboxLoading, integrations, desk, toast,
+    boot, fatal, config, runs, routines, paused, spentToday, secrets, howto, shared, workspace, pi, inbox, inboxLoading, integrations, desk, toast,
     say, attempt, latest: () => latest.current, updateConfig, openWorkspace, removeProject, setPaused, setSecrets, refreshWorkspace, refreshInbox, refreshPi,
   };
 }
