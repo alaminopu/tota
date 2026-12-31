@@ -413,6 +413,15 @@ async fn a_second_review_goes_through_what_was_said_before() {
     let first = start(&tools(&[review("First look.", "critical")])).await;
     let report = first.report.clone().unwrap();
     assert!(report.earlier.is_empty() && report.missed.is_empty() && report.breaking == Some(vec![]), "{report:#?}");
+    // It goes on. On the same commit its own report is not an earlier one, unless it can't be told that it is the same.
+    let goes_on = async || {
+        t.engine.send(&first.id, "ECHO").unwrap();
+        t.done(&first.id).await.before.items.into_iter().map(|i| i.title).collect::<Vec<_>>()
+    };
+    assert!(goes_on().await.is_empty());
+    std::fs::write(dir.join("pr-view.fail"), "GitHub is down").unwrap();
+    assert_eq!(goes_on().await.len(), 1);
+    std::fs::remove_file(dir.join("pr-view.fail")).unwrap();
     std::fs::write(dir.join("api-graphql.fail"), "GitHub is down").unwrap();
     let r = start("ECHO").await;
     assert!(r.before.miss.contains("GitHub is down") && r.before.items.len() == 1 && r.messages.iter().any(|m| m.role == "info" && m.text.contains("could not be read")), "{r:#?}");
@@ -441,13 +450,12 @@ async fn a_second_review_goes_through_what_was_said_before() {
     assert_eq!(report.findings.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["New"]);
     assert_eq!((r.proposals.len(), r.proposals[0].state.as_str()), (1, "ready"));
 
-    // The first task goes on. On the same commit its own report is not an earlier one, and with new commits it is.
+    // The first task goes on again. What another review found meanwhile counts, also on the same commit.
     std::fs::write(dir.join("api-graphql"), page(json!([]))).unwrap();
-    for (sha, items) in [("a", 0), ("b", 2)] {
+    for sha in ["a", "b"] {
         head(sha);
-        t.engine.send(&first.id, "ECHO").unwrap();
-        let r = t.done(&first.id).await;
-        assert_eq!(r.before.items.len(), items, "{sha}: {:#?}", r.before);
+        let points = goes_on().await;
+        assert!(points.len() == 2 && points.contains(&"New".to_string()), "{sha}: {points:?}");
     }
 
     let log = std::fs::read_to_string(t.repo.join("../gh.log")).unwrap();

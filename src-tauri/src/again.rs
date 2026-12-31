@@ -28,17 +28,15 @@ pub async fn gather(e: &Engine, r: &Run) {
     };
     // Its own report is an earlier one too, once there are new commits. One that ran the code stays with its commit.
     let moved = async {
-        let head = if r.report.is_some() && r.tries.is_none() { integrations::pr_head(e, &src.url, repo).await } else { None };
-        head.is_some_and(|h| r.reviewed_sha.as_ref() != Some(&h))
+        // If that can't be told there may be some, and then nothing is left out.
+        r.report.is_some() && r.tries.is_none() && integrations::pr_head(e, &src.url, repo).await.is_none_or(|h| r.reviewed_sha.as_ref() != Some(&h))
     };
     let (talks, moved) = tokio::join!(talks, moved);
     let known = |kind: &str| r.before.items.iter().filter(|i| i.kind == kind).cloned().collect::<Vec<_>>();
-    let findings = if r.report.is_some() && !moved {
-        known("finding")
-    } else {
-        let others = e.runs_where(|o| o.id != r.id && o.mode == "review" && o.report.is_some() && o.source.as_ref().is_some_and(|s| s.url == src.url));
-        earlier(r.report.iter().chain(others.iter().filter_map(|o| o.report.as_ref())))
-    };
+    let others = e.runs_where(|o| o.id != r.id && o.mode == "review" && o.report.is_some() && o.source.as_ref().is_some_and(|s| s.url == src.url));
+    // About the same commit its own findings are not from before, and what it was given then still is.
+    let own = r.report.clone().map(|own| if moved { own } else { Report { earlier: known("finding"), ..Default::default() } });
+    let findings = earlier(own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())));
     let (comments, mut miss) = match talks {
         Ok(talks) => (talks.iter().map(comment).collect(), String::new()),
         Err(why) => (known("comment"), format!("The open review comments could not be read, so this review does not go through them. {}", line(&why, 300))),
@@ -80,12 +78,12 @@ fn earlier<'a>(reports: impl Iterator<Item = &'a Report>) -> Vec<Earlier> {
         let mut here: Vec<(bool, Earlier)> = found.map(|f| (false, f)).chain(rep.earlier.iter().filter(|i| i.kind == "finding").map(|i| (true, i.clone()))).collect();
         // One report can find the same thing in several places, so only the reports before it know one of these already,
         // and each that they know stands for one. One that was taken over kept its words, but its line may have moved.
-        // Found anew, it has to be the same place.
+        // Found anew, it has to be the same place. Without lines that can't be told, so then it has to be the same words.
         let mut pairs: Vec<(bool, u32, usize, usize)> = vec![];
         for (n, (carried, new)) in out.iter().enumerate() {
             for (o, (carries, old)) in here.iter().enumerate() {
                 let (far, words) = (apart(new.line, old.line), (*carried || *carries) && new.detail == old.detail);
-                if same(new, old) && (words || far <= NEAR || new.line == old.line) {
+                if same(new, old) && (words || far <= NEAR || (new.line == old.line && new.detail == old.detail)) {
                     pairs.push((!words, far, n, o));
                 }
             }
@@ -355,6 +353,9 @@ mod tests {
         assert_eq!(lines(&earlier([&second, &first].into_iter())), [Some(200), Some(12), None]);
         // Also when the older one is looked at first, as in a task that goes on after another one reviewed.
         assert_eq!(lines(&earlier([&first, &second].into_iter())), [Some(4), Some(90), Some(200)]);
+        // Without lines, only the same words are the same problem.
+        let whole = |detail: &str| Finding { line: None, detail: detail.into(), ..finding("No test", "warning") };
+        assert_eq!(earlier([&report(vec![whole("For reading.")], vec![]), &report(vec![whole("For writing."), whole("For reading.")], vec![])].into_iter()).len(), 2);
         // One that found only one of them says nothing about the other.
         assert_eq!(lines(&earlier([&report(vec![at("SQL injection", 91)], vec![]), &first].into_iter())), [Some(91), Some(4)]);
         assert_eq!(lines(&earlier([&report(vec![], vec![moved(1, Some(300))]), &first].into_iter())), [Some(300), Some(4)]);
