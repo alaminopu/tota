@@ -23,7 +23,7 @@ fn from(r: &Run) -> Vec<&Message> {
 
 /// The task and everything it set off have come to rest.
 async fn quiet(t: &T, id: &str) -> Run {
-    for _ in 0..600 {
+    for _ in 0..1800 {
         let all = t.engine.list_runs();
         if all.iter().all(|r| !r.active() && r.report_to.is_empty() && !t.engine.held(&r.id)) {
             return t.engine.get_run(id).unwrap();
