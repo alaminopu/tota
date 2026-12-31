@@ -58,13 +58,33 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     let term = t.engine.term_open(&id, 80, 24, false).unwrap();
     tota_lib::warm::cool(&t.engine).await;
     assert!(there("node_modules"));
-    // One that has ended is in nobody's way.
+    // One that has ended is in nobody's way, unless it left something behind that still runs.
+    let watcher = format!("sleep 9{}", std::process::id());
+    if cfg!(unix) {
+        t.engine.term_write(&id, term.key, &format!("(nohup {watcher} >/dev/null 2>&1 &)\r")).unwrap();
+        for _ in 0..200 {
+            if running(&watcher) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(running(&watcher));
+    }
     t.engine.term_write(&id, term.key, "exit\r").unwrap();
     for _ in 0..200 {
         if t.engine.term_open(&id, 80, 24, false).unwrap().ended {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    assert!(t.engine.term_open(&id, 80, 24, false).unwrap().ended);
+    if cfg!(unix) {
+        setup(&t, "echo set>>setups");
+        tota_lib::warm::cool(&t.engine).await;
+        assert!(there("own/node_modules"));
+        sh(&t.repo, &format!("pkill -f '{watcher}'"));
+        gone(&watcher).await;
     }
 
     // Then it goes, and only that. It is no news about the task.

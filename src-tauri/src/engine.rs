@@ -3041,6 +3041,8 @@ fn own_group(cmd: &mut Command) {
 /// How long to wait until a worker and its children stand still. One that hangs in the system never does.
 #[cfg(unix)]
 const FREEZE: Duration = Duration::from_secs(3);
+#[cfg(unix)]
+const QUIET: Duration = Duration::from_millis(100);
 
 /// How often the list of processes may fail. It hardly comes back after that.
 #[cfg(unix)]
@@ -3078,15 +3080,16 @@ fn kill_trees(pids: &[u32]) {
         };
         // Freeze before looking, or a child started in between would escape. A busy computer takes a moment to freeze
         // them, so a look only counts once they all are. One that shows as frozen may still be starting a child, which
-        // then shows up a moment later. So nothing new has to be seen twice.
+        // then shows up a moment later. So nothing new has to be seen for a while, which is longer where looking takes long.
         for p in &pids {
             signal(-(*p as i32), libc::SIGSTOP);
         }
         let mut tree = pids.clone();
         let mut failed = 0;
-        let mut quiet = 0;
+        let mut quiet: Option<std::time::Instant> = None;
         let until = std::time::Instant::now() + FREEZE;
         loop {
+            let look = std::time::Instant::now();
             let table = processes();
             failed += u32::from(table.is_empty());
             let before = tree.len();
@@ -3097,8 +3100,8 @@ fn kill_trees(pids: &[u32]) {
                 }
             }
             let frozen = !table.is_empty() && table.iter().all(|(p, _, still)| *still || !tree.contains(p));
-            quiet = if frozen && tree.len() == before { quiet + 1 } else { 0 };
-            if quiet == 2 || failed > LOOKS || std::time::Instant::now() > until {
+            quiet = if frozen && tree.len() == before { quiet.or(Some(look)) } else { None };
+            if quiet.is_some_and(|since| look - since >= QUIET.max(4 * look.elapsed())) || failed > LOOKS || std::time::Instant::now() > until {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));

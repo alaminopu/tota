@@ -243,10 +243,10 @@ impl Engine {
         }
     }
 
-    /// Keep the task from getting a terminal, unless it has one that still runs.
+    /// Keep the task from getting a terminal, unless something still runs in the one it has, also in the background.
     pub(crate) fn term_bar(&self, id: &str) -> Option<Closed<'_>> {
         let terms = self.terms.0.lock().unwrap();
-        if terms.get(id).is_some_and(|t| !t.has_ended()) {
+        if terms.get(id).is_some_and(|t| !t.has_ended() || t.shells.iter().any(|s| !left_of(*s, true).is_empty())) {
             return None;
         }
         self.terms.2.lock().unwrap().insert(id.into());
@@ -312,18 +312,23 @@ impl Term {
     }
 }
 
-/// Every shell has a session of its own, and what it starts stays in it, also in the background.
+/// What runs in the session of a shell. Every shell has its own, and what it starts stays in it, also in the background.
 #[cfg(unix)]
-fn end_session(shell: u32, ended: bool) -> usize {
+fn left_of(shell: u32, ended: bool) -> Vec<i32> {
     let shell = shell as i32;
     let session = |pid: i32| unsafe { libc::getsid(pid) };
     // The number of a shell that has ended is only given to another program once nothing is left of its session.
     if shell <= 1 || (ended && session(shell) == shell) {
-        return 0;
+        return vec![];
     }
-    let Ok(all) = std::process::Command::new("ps").args(["-axo", "pid="]).output() else { return 0 };
+    let Ok(all) = std::process::Command::new("ps").args(["-axo", "pid="]).output() else { return vec![] };
     let all = String::from_utf8_lossy(&all.stdout).into_owned();
-    let left: Vec<i32> = all.split_whitespace().filter_map(|p| p.parse().ok()).filter(|p| session(*p) == shell).collect();
+    all.split_whitespace().filter_map(|p| p.parse().ok()).filter(|p| session(*p) == shell).collect()
+}
+
+#[cfg(unix)]
+fn end_session(shell: u32, ended: bool) -> usize {
+    let left = left_of(shell, ended);
     for p in &left {
         unsafe { libc::kill(*p, libc::SIGKILL) };
     }
@@ -331,6 +336,11 @@ fn end_session(shell: u32, ended: bool) -> usize {
 }
 
 /// Windows ends them with the terminal.
+#[cfg(not(unix))]
+fn left_of(_: u32, _: bool) -> Vec<i32> {
+    vec![]
+}
+
 #[cfg(not(unix))]
 fn end_session(_: u32, _: bool) -> usize {
     0
