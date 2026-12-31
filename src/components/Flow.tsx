@@ -10,7 +10,7 @@ import { Md, Reveal } from './ui';
 const ICONS: Record<string, LucideIcon> = { plan: ClipboardList, reproduce: Bug, code: Code2, test: FlaskConical, review: SearchCheck, fix: Wrench, pr: GitPullRequest };
 /** A review can have any name. */
 export const stepIcon = (id: string) => ICONS[id] ?? (/secur|safe/i.test(id) ? ShieldCheck : SearchCheck);
-const SAID: Record<FlowStep['state'], string> = { done: 'done', now: 'in progress', todo: 'to do', failed: 'problems found', skipped: 'skipped' };
+export const SAID: Record<FlowStep['state'], string> = { done: 'done', now: 'in progress', todo: 'to do', failed: 'problems found', skipped: 'skipped' };
 
 /** The steps of a task's workflow, where it is, and what has to be true in the end. */
 export function FlowBar({ run, tota }: { run: Run; tota: Tota }) {

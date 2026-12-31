@@ -369,6 +369,23 @@ button.feed-title:hover { color: var(--accent-ink); }
 .run-head h1 { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-head p { font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabs { position: relative; display: flex; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+/* A task's name and tabs stay in view, however long it gets. A pull request on its own page has neither. */
+.pin { position: sticky; top: -32px; z-index: 7; height: 0; }
+.pin-bar { position: absolute; top: 0; left: calc(-1 * var(--pad)); right: calc(-1 * var(--pad)); display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 var(--pad); background: var(--sheet); animation: fade 0.15s; }
+/* So that a jump to a file or a finding ends below them. */
+.scroll:has(> .run-view > .pin) { scroll-padding-top: 92px; }
+.run-view:has(> .pin) .family { top: 60px; }
+.pin-title { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; font-weight: 600; text-align: left; }
+.pin-title svg { flex: none; color: var(--ink-3); }
+.pin-title:hover svg { color: var(--ink); }
+.pin-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-steps { display: flex; flex: none; gap: 4px; }
+.pin-steps i { width: 14px; height: 4px; border-radius: 2px; background: var(--line-2); }
+.pin-steps .done { background: var(--sage); }
+.pin-steps .now { background: var(--accent); }
+.pin-steps .failed { background: var(--coral); }
+.pin-now { flex: none; font-size: 12.5px; color: var(--ink-2); }
+.pin ~ .tabs { position: sticky; top: 11px; z-index: 6; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); background: var(--sheet); }
 .tabs::after { content: ''; position: absolute; left: 0; bottom: -1px; width: var(--w, 0); height: 2px; border-radius: 1px; background: var(--ink); transform: translateX(var(--x, 0)); transition: transform 0.26s var(--ease), width 0.26s var(--ease); }
 .pr-watch { display: flex; align-items: flex-start; gap: 7px; margin: 6px 2px 0; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
 .pr-watch > svg { flex-shrink: 0; margin-top: 2px; color: var(--sage); }
@@ -483,6 +500,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .checks .ok svg { color: var(--sage); }
 .checks .bad svg { color: var(--coral); }
 .diff-file { margin-bottom: 14px; border-radius: 12px; box-shadow: var(--lift); overflow: clip; }
+.run-view:has(> .pin) .diff-head { top: 47px; }
 .diff-head { position: sticky; top: -32px; z-index: 2; display: flex; background: var(--subtle); font-size: 12.5px; }
 .diff-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .diff-open { display: grid; place-items: center; width: 36px; color: var(--ink-3); }

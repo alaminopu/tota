@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Message } from '../src/lib/types';
+import type { Message, Run } from '../src/lib/types';
 
 const look = (n: number) => ({ id: `p${n}`, role: 'tool', tool: 'look', text: `Picture ${n}`, ok: true, at: n }) as Message;
 
@@ -32,4 +32,17 @@ test('a search that finds nothing is not shown as something that went wrong', as
   expect(html(ran('grep a b'))).toContain('answered no');
   expect(html(ran('grep a b'))).not.toContain('bad');
   expect(html(ran('cargo test'))).toContain('tool-dot bad');
+});
+
+test('a task that is scrolled down still says what it is, where it is and how to stop it', async () => {
+  const { Pinned } = await import('../src/components/RunView');
+  const step = (id: string, state: string) => ({ id, name: id, state, note: '' });
+  const run = (status: string) => ({ id: 'r', title: 'Save a cart', status, flow: { goals: [], steps: [step('Code', 'done'), step('Review', 'now')] } }) as unknown as Run;
+  const html = (status: string, past = true) => renderToStaticMarkup(<Pinned run={run(status)} past={past} onStop={() => {}} />);
+  expect(html('running')).toContain('Save a cart');
+  expect(html('running')).toContain('aria-label="Code: done, Review: in progress"');
+  expect(html('running')).toContain('Stop');
+  expect(html('done')).not.toContain('Stop');
+  // Never twice: the page's own top is still there.
+  expect(html('running', false)).not.toContain('Save a cart');
 });
