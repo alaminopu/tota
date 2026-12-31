@@ -19,6 +19,8 @@ use crate::util::truncate;
 use crate::workflow::{Review, Workflow};
 
 const MAX_GOALS: usize = 8;
+/// Longer than anyone writes. The reviewer goes by these words, so half a sentence would be judged wrong.
+const MAX_GOAL: usize = 1500;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,6 +86,10 @@ pub struct Flow {
     pub wants_pr: bool,
     /// The user does not want to wait for the step it is at.
     pub skip: bool,
+    /// How the tests failed when the user let that by. Failing in the same way doesn't stop it again.
+    pub let_by: String,
+    /// It goes on with the next step. The agent has nothing to do first.
+    pub go_on: bool,
     /// What the reviewer handed in.
     pub verdict: Option<Value>,
 }
@@ -157,7 +163,23 @@ impl Flow {
     pub fn heard(&mut self) {
         (self.round, self.reminded, self.skip, self.nudges) = (0, false, false, 0);
         (self.trouble, self.held) = Default::default();
+        self.go_on = false;
         self.open.clear();
+    }
+
+    /// Whether it waits because of the tests, which the user can judge to be about something else.
+    pub fn can_let_by(&self) -> bool {
+        !self.held.is_empty() && self.failed_at == "test" && self.state("test") == Some(State::Failed)
+    }
+
+    pub fn let_by(&mut self) {
+        let (trouble, tree) = (std::mem::take(&mut self.trouble), std::mem::take(&mut self.failed));
+        self.heard();
+        (self.let_by, self.tested, self.go_on) = (trouble, tree, true);
+        self.set("test", State::Skipped, "You let it by");
+        if self.state("fix") == Some(State::Failed) {
+            self.set("fix", State::Todo, "");
+        }
     }
 
     fn set(&mut self, id: &str, state: State, note: impl Into<String>) {
@@ -222,7 +244,7 @@ fn change<T>(e: &Engine, id: &str, f: impl FnOnce(&mut Flow) -> T) -> Option<T> 
 }
 
 /// Say in the conversation how a step went.
-fn mark(e: &Engine, id: &str, step: &str, state: State, text: impl Into<String>, more: String) {
+pub(crate) fn mark(e: &Engine, id: &str, step: &str, state: State, text: impl Into<String>, more: String) {
     let said = e.update(id, |r| {
         let name = r.flow.as_ref()?.steps.iter().find(|s| s.id == step)?.name.clone();
         r.push("info", text);
@@ -417,6 +439,19 @@ fn skipped(e: &Engine, id: &str, step: &str) -> bool {
     skip
 }
 
+/// Whether the tests fail in the way the user has let by.
+fn known(e: &Engine, id: &str, f: &Flow, tree: &str, trouble: &str) -> bool {
+    let known = !f.let_by.is_empty() && f.let_by == trouble;
+    if known {
+        change(e, id, |f| {
+            f.tested = tree.into();
+            f.set("test", State::Skipped, "Fails as before");
+        });
+        mark(e, id, "test", State::Skipped, "This fails in the same way as when you let it by.", String::new());
+    }
+    known
+}
+
 /// How this command went the last time the agent ran it, if it changed no file since.
 fn seen(r: &Run, command: &str) -> Option<bool> {
     let last = r.messages.iter().rev().take_while(|m| !matches!(m.tool.as_deref(), Some("write" | "edit")));
@@ -445,6 +480,9 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
             Some(true) => {}
             Some(false) => {
                 let more = r.messages.iter().rev().find(|m| m.text.trim() == command.trim()).and_then(|m| m.output.clone()).unwrap_or_default();
+                if known(e, id, f, tree, &trace(&more)) {
+                    return Ok(None);
+                }
                 return Ok(Some(back(e, id, "test", tree, &trace(&more), false, "Failed", format!("`{command}` fails."), fenced(&more), format!("`{command}` failed when you last ran it. Fix the cause, run it again, and finish once it passes. If it fails for another reason than your change, leave it and say why."))));
             }
             None if f.nudges < 2 => {
@@ -453,7 +491,7 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
             }
             None => {
                 let why = format!("Tota has not seen `{command}` pass.");
-                change(e, id, |f| (f.failed, f.held) = (tree.into(), why.clone()));
+                change(e, id, |f| (f.failed, f.failed_at, f.held) = (tree.into(), "test".into(), why.clone()));
                 change(e, id, |f| f.set("test", State::Failed, "Not run"));
                 hold(e, id, &why);
                 return Ok(Some(After::Rest));
@@ -468,6 +506,9 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
         }
         if skipped(e, id, "test") {
             change(e, id, |f| f.tested = tree.into());
+            return Ok(None);
+        }
+        if !ok && known(e, id, f, tree, &trace(&output)) {
             return Ok(None);
         }
         if !ok {
@@ -645,7 +686,7 @@ pub fn plan(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|t| truncate(&t.split_whitespace().collect::<Vec<_>>().join(" "), 300))
+        .map(|t| truncate(&t.split_whitespace().collect::<Vec<_>>().join(" "), MAX_GOAL))
         .filter(|t| !t.is_empty())
         .take(MAX_GOALS)
         .map(|text| Goal { text, ..Default::default() })

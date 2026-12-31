@@ -108,6 +108,40 @@ async fn what_the_reviewer_finds_goes_back_until_it_is_right() {
     assert_eq!((reviews("back"), state(&r, "pr"), state(&r, "code"), r.status), (2, State::Now, State::Done, Status::Review), "{r:#?}");
 }
 
+/// Many projects have a test that fails for a reason of its own. The agent rightly leaves it, and the user can go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_can_let_a_failure_by_that_is_not_about_the_change() {
+    let Some(t) = setup("flow-let-by") else { return };
+    t.checks_with("cat lost.txt").await;
+    let see = || bash("cat lost.txt");
+    let work = json!([[plan(), write("a.txt", "good\n"), see()], [], [write("b.txt", "more\n"), see()], [write("c.txt", "x\n"), bash("cat gone.txt")], []]);
+    let id = t.flows(&flow("let-by", work, json!([fine(), fine()])), |_| {}).await;
+    let r = t.done(&id).await;
+    let f = r.flow.as_ref().unwrap();
+    assert!(f.can_let_by() && f.passed.is_empty() && reviews("let-by") == 0, "{r:#?}");
+    let turns = r.messages.iter().filter(|m| m.role == "assistant" && !m.reviewer).count();
+
+    // Two clicks start one review, and the agent is not asked again.
+    let both = [t.engine.skip(&id), t.engine.skip(&id)];
+    assert!(both[0].is_ok(), "{both:?}");
+    let r = t.done(&id).await;
+    let f = r.flow.as_ref().unwrap();
+    assert_eq!((state(&r, "test"), state(&r, "review"), state(&r, "pr"), reviews("let-by")), (State::Skipped, State::Done, State::Now, 1), "{r:#?}");
+    assert!(!f.passed.is_empty() && f.held.is_empty() && !f.can_let_by(), "{r:#?}");
+    assert_eq!(r.messages.iter().filter(|m| m.role == "assistant" && !m.reviewer).count(), turns, "{r:#?}");
+    assert!(t.engine.skip(&id).is_err());
+
+    // The same failure doesn't stop later changes either. They are still reviewed.
+    t.engine.send(&id, "And b").unwrap();
+    let r = t.done(&id).await;
+    assert_eq!((state(&r, "test"), state(&r, "pr"), reviews("let-by")), (State::Skipped, State::Now, 2), "{r:#?}");
+    // Another one does.
+    t.checks_with("cat gone.txt").await;
+    t.engine.send(&id, "And c").unwrap();
+    let r = t.done(&id).await;
+    assert_ne!(state(&r, "test"), State::Skipped, "{r:#?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_check_goes_back_before_anyone_reviews() {
     let Some(t) = setup("flow-check") else { return };

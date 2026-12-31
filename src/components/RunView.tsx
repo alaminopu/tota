@@ -1,8 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
-  HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, ListTree, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, HeartHandshake, Image, Images, Lightbulb, ListTree, MessageSquareWarning, MessagesSquare, Plug, Plus, Presentation, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, type LucideIcon, Undo2, X } from 'lucide-react';
 import { inLine } from '../lib/queue';
 import { InQueue } from './Queue';
 import type { Changes, FileChange, Message, PrTarget, Run } from '../lib/types';
@@ -523,10 +520,26 @@ const DOING: Record<string, string> = {
   git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', submit_verdict: 'Handing in the result', show_bug: 'Showing the bug', check: 'Checking the project', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opening pull request',
 };
 
-function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
+export function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
   const [open, setOpen] = useState(false);
   const failed = tools.filter((t) => t.ok === false).length;
   const pictures = tools.filter(isPicture);
+  const [all, setAll] = useState(false);
+  // The newest show how it is now. Many of them would push everything else out of sight.
+  const seen = all || open || pictures.length <= ONE_ROW ? pictures : pictures.slice(-ONE_ROW);
+  const gallery = pictures.length > 0 && (
+    <div className="shots">
+      {seen.map((t) => (
+        <Shot key={t.id} run={run} m={t} />
+      ))}
+      {!open && pictures.length > ONE_ROW && (
+        <button className="link-btn shots-all" aria-expanded={all} onClick={() => setAll(!all)}>
+          <Images size={13} />
+          {all ? 'Show fewer' : `Show all ${pictures.length} pictures`}
+        </button>
+      )}
+    </div>
+  );
   const kinds = [...tools.reduce((all, t) => all.set(t.tool ?? '', (all.get(t.tool ?? '') ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 4);
   const shown = open || tools.length <= 3 ? tools : live ? tools.slice(-2) : [];
   return (
@@ -541,20 +554,18 @@ function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: str
           </Bits>
         </button>
       )}
+      {/* What it does right now stays at the end, where you look. */}
+      {live && gallery}
       {shown.map((t) => (
         <Tool key={t.id} t={t} />
       ))}
-      {pictures.length > 0 && (
-        <div className="shots">
-          {pictures.map((t) => (
-            <Shot key={t.id} run={run} m={t} />
-          ))}
-        </div>
-      )}
+      {!live && gallery}
     </div>
   );
 }
 
+/** Pictures shown before the rest is folded away. */
+const ONE_ROW = 3;
 const isPicture = (m: Message) => m.tool === 'look' && m.ok === true;
 
 const Tool = React.memo(function Tool({ t }: { t: Message }) {
@@ -692,13 +703,13 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
           {ev?.summary && (
             <div>
               <Point icon={Sparkles} tone="blue">What changed</Point>
-              <p>{ev.summary}</p>
+              <Md text={ev.summary} />
             </div>
           )}
           {ev?.verification && (
             <div>
               <Point icon={ClipboardCheck} tone="violet">Checked, says the agent</Point>
-              <p>{ev.verification}</p>
+              <Md text={ev.verification} />
             </div>
           )}
           <div>

@@ -450,6 +450,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .shots { display: flex; flex-wrap: wrap; gap: 14px; }
 .report .shots { margin-top: 12px; }
 .tools .shots { margin: 6px 0 8px 26px; }
+.shots-all { flex-basis: 100%; justify-content: flex-start; }
 .shot { margin: 0; width: 232px; max-width: 100%; }
 .shot > button { display: block; width: 100%; height: 145px; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 9px; background: var(--subtle); cursor: zoom-in; transition: border-color 0.15s, box-shadow 0.15s; }
 .shot > button:hover { border-color: var(--ink-3); box-shadow: 0 3px 12px rgb(0 0 0 / 0.08); }
@@ -1251,6 +1252,7 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .flow-step.now .flow-note { color: var(--accent-ink); }
 .flow-held { display: flex; gap: 7px; margin: 12px 0 0; font-size: 13px; color: var(--ink-2); }
 .flow-held > svg { flex: none; margin-top: 3px; color: var(--amber); }
+.flow-held > .btn { flex: none; align-self: flex-start; margin: -4px 0 -4px auto; }
 .flow-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
 .flow-more { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
 .flow-more:hover { color: var(--ink); }
