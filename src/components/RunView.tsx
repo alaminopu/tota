@@ -30,8 +30,8 @@ import { planIn } from '../lib/plan';
 import Picker from './Picker';
 import { modelOptions } from './ProjectSettings';
 import ProposalCard from './ProposalCard';
-import { PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
-import ReportView from './Report';
+import { Moved, PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
+import ReportView, { openPoints } from './Report';
 import Pages, { PageCard } from './Page';
 import { isPage, pagesOf } from '../lib/page';
 import { putAway } from './Today';
@@ -211,7 +211,7 @@ export default function RunView({
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
               <SearchCheck size={14} className="ink-sage" />
               Review
-              {report.findings.length > 0 && <span className="count">{report.findings.length}</span>}
+              {openPoints(report) > 0 && <span className="count">{openPoints(report)}</span>}
             </button>
           )}
           {pages.length > 0 && (
@@ -248,6 +248,7 @@ export default function RunView({
       <div key={tab} className="tab-body">
       {tab === 'report' && report ? (
         <>
+          {prUrl && <Moved run={run} pr={pr.pr} tota={tota} onOpen={onStarted} />}
           <ReportView report={report} onGo={prUrl ? goTo : undefined} pictures={pictures.length > 0 && pictures.map((m) => <Shot key={m.id} run={run.id} m={m} />)} />
           {proposals}
         </>
@@ -258,7 +259,7 @@ export default function RunView({
           <TaskTerminal run={run} tota={tota} />
         </Suspense>
       ) : tab === 'changes' && prUrl ? (
-        <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
+        <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} onOpen={onStarted} />
       ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (

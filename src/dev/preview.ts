@@ -1,9 +1,10 @@
 /** Sample data for viewing the UI in a browser and for the website's demo. Never part of the app itself. */
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { Boot, Changes, Desk, DeskItem, FlowGoal, FlowStep, Integration, Message, Report, Run } from '../lib/types';
+import type { Boot, Changes, Desk, DeskItem, FlowGoal, FlowStep, Integration, Message, Run } from '../lib/types';
 import { dayKey } from '../lib/desk';
 import { HEAD, prFile, prView } from './pr';
+import { firstReview, secondReview, secondText, reviewText } from './reviews';
 import { simulate } from './sim';
 
 const now = Date.now();
@@ -62,27 +63,6 @@ const changes: Changes = {
   ],
 };
 
-const report: Report = {
-  verdict: 'changes',
-  summary: 'Adds carts that signed-in shoppers can save and reopen later. The storage and the page are solid, but any signed-in user can open someone else’s cart.',
-  walkthrough: [
-    { title: 'A new table holds saved carts', text: 'Each row keeps the owner, the items as JSON and a name. There is an index on the owner, which the list page needs.', files: ['migrations/0042_saved_carts.sql'] },
-    { title: 'Saving and loading', text: '`saveCart()` copies the open cart and `loadCart()` puts it back. **Prices are looked up again** when a cart is loaded, so an old cart never sells at an old price.', files: ['src/cart/save.ts', 'src/cart/price.ts'] },
-    { title: 'The page', text: 'A list with rename and delete. Deleting asks first.', files: ['src/pages/saved-carts.tsx'] },
-  ],
-  tried: 'Installed it, ran the cart tests (**31 passed**) and saved a cart in the running app.\n\n- Signed in as a second shopper and opened `/saved-carts/1`: it showed the first shopper’s cart.\n- Removed a product that was in a saved cart: the page showed an error.',
-  findings: [
-    { severity: 'critical', title: 'Anyone signed in can open any saved cart', file: 'src/cart/save.ts', line: 42, detail: '`loadCart(id)` looks the cart up by id alone. Ids count up from 1, so trying the next number shows another shopper’s cart.', fix: 'Look it up by owner too:\n\n```ts\ndb.carts.find({ id, ownerId: user.id })\n```' },
-    { severity: 'warning', title: 'A deleted product breaks the whole cart', file: 'src/cart/price.ts', line: 18, detail: '`priceOf()` throws when the product is gone, so the page shows an error instead of the other items.', fix: 'Skip the missing item and tell the shopper it is no longer sold.' },
-    { severity: 'nit', title: 'The list is not sorted', file: 'src/pages/saved-carts.tsx', line: 31, detail: 'Carts come back in whatever order the database likes.', fix: 'Sort by when they were saved, newest first.' },
-  ],
-};
-const reviewText = `Adds carts that signed-in shoppers can save and reopen later. The storage and the page are solid, but any signed-in user can open someone else’s cart.
-
-**Critical** \`src/cart/save.ts:42\` Anyone signed in can open any saved cart. Look it up by owner too.
-
-**Warning** \`src/cart/price.ts:18\` A deleted product breaks the whole cart. Skip the missing item and tell the shopper.`;
-
 const runs: Run[] = [
   run({ id: 'plan', title: 'ENG-103 Offset file race in the resume path', status: 'waiting', worktree: '/w', updatedAt: now - 12e4,
     source: { kind: 'linear', id: 'i1', label: 'ENG-103', url: 'https://linear.app' },
@@ -99,7 +79,7 @@ const runs: Run[] = [
   run({ id: 'go', title: 'Move the image pipeline to sharp', status: 'running', worktree: '/w', updatedAt: now }),
   run({ id: 'pr', title: 'Retry failed webhooks with backoff', outcome: 'pr', care: true, watch: { at: now - 6e4, text: 'Waits for reviewers to resolve 2 comments.', trouble: false }, worktree: '/w', filesChanged: 2, additions: 88, deletions: 12,
     pr: { url: 'https://github.com/you/storefront/pull/212', number: 212, state: 'OPEN', isDraft: true, checks: 'pass', review: 'REVIEW_REQUIRED' } }),
-  run({ id: 'rv', routineId: 'r', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' }, reviewedSha: HEAD, report,
+  run({ id: 'rv', routineId: 'r', title: 'Review PR #209: Add saved carts', mode: 'review', updatedAt: now - 24e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' }, reviewedSha: HEAD, report: firstReview,
     proposals: [{ id: 'p2', kind: 'pr_review', target: 'PR #209', title: '', state: 'ready', url: '', body: reviewText }] }),
   ...(import.meta.env.MODE === 'site' || new URLSearchParams(location.search).has('page') ? [run({ id: 'ex', title: 'Explain PR #209: Add saved carts', mode: 'ask', updatedAt: now - 9e5, source: { kind: 'github', id: '209', label: 'PR #209', url: 'https://github.com/you/storefront/pull/209' } })] : []),
 ];
@@ -162,6 +142,13 @@ if (new URLSearchParams(location.search).has('flow')) {
   ];
   const rev = boot.runs.find((r) => r.id === 'rev')!;
   rev.flow = { kind: 'bug', round: 0, held: '', goals: [goal('The total takes each line’s discount into account', 'yes', '3 × $9.99 with 10% off gives $26.97.'), goal('Totals without a discount stay the same', 'yes', 'The 11 older tests pass.')], steps: [step('reproduce', 'Reproduce', 'done', 'Test failed first'), step('fix', 'Fix', 'done', '2 files'), step('test', 'Test', 'done', '12 passed'), step('review', 'Review', 'done', 'No problems'), step('pr', 'Pull request', 'now', 'Your turn')] };
+}
+// A pull request that was reviewed before: the new review goes through what was said then.
+if (new URLSearchParams(location.search).has('again')) {
+  const rv = boot.runs.find((r) => r.id === 'rv')!;
+  boot.runs.push({ ...rv, id: 'rv-old', routineId: undefined, reviewedSha: 'b0d2'.repeat(10), createdAt: now - 26 * 36e5, updatedAt: now - 25 * 36e5, proposals: [{ ...rv.proposals![0], state: 'sent' }] });
+  Object.assign(rv, { report: secondReview, proposals: [{ ...rv.proposals![0], body: secondText }] });
+  transcript.rv = [msg('1', 'user', 'Review pull request #209.'), msg('2', 'info', 'This review goes through 3 earlier findings and 3 open review comments.'), msg('3', 'tool', '#209 diff', { tool: 'pr_read', ok: true }), msg('4', 'assistant', 'The review is ready. Two findings and one comment are still open.')];
 }
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
 // The agent changes Tota itself.

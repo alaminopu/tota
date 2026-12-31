@@ -188,6 +188,47 @@ pub struct WalkStep {
     pub files: Vec<String>,
 }
 
+/// Something short a review says about the change, with its place in the code if there is one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Point {
+    pub text: String,
+    pub file: String,
+    pub line: Option<u32>,
+}
+
+/// Something said about a pull request before this review, and what became of it. See `again`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Earlier {
+    pub id: String,
+    /// finding | comment
+    pub kind: String,
+    pub severity: String,
+    pub title: String,
+    pub file: String,
+    pub line: Option<u32>,
+    pub detail: String,
+    pub fix: String,
+    /// Who wrote the comment, and where it is.
+    pub by: String,
+    pub url: String,
+    /// open | fixed | gone. Empty: nobody has looked yet.
+    pub state: String,
+    pub proof: String,
+}
+
+/// What a review has to go through.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Before {
+    pub items: Vec<Earlier>,
+    /// The agent has this list.
+    pub told: bool,
+    /// What is missing from the list, and why.
+    pub miss: String,
+}
+
 /// What a review found, in a form the app can lay out.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -200,6 +241,15 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// What was run to try the change, and what came of it. Empty: nothing.
     pub tried: String,
+    /// What changes for users and other code, what could break for them, and what is missing. An empty list means there
+    /// is nothing. Unset on reports from older versions.
+    pub impact: Option<Vec<Point>>,
+    pub breaking: Option<Vec<Point>>,
+    pub gaps: Option<Vec<Point>>,
+    /// Earlier findings and open review comments, the open ones first.
+    pub earlier: Vec<Earlier>,
+    /// What this review could not go through.
+    pub missed: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -760,6 +810,8 @@ pub struct Run {
     #[serde(default)]
     pub report: Option<Report>,
     #[serde(default)]
+    pub before: Before,
+    #[serde(default)]
     pub plan_first: bool,
     #[serde(default)]
     pub include_uncommitted: bool,
@@ -907,9 +959,9 @@ impl Run {
 
     /// List entry: the run without its transcript.
     pub fn summary(&mut self) -> Run {
-        let messages = std::mem::take(&mut self.messages);
+        let (messages, before) = (std::mem::take(&mut self.messages), std::mem::take(&mut self.before));
         let copy = self.clone();
-        self.messages = messages;
+        (self.messages, self.before) = (messages, before);
         copy
     }
 

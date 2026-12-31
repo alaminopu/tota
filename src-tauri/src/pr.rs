@@ -127,6 +127,36 @@ pub async fn view(e: &Engine, url: &str, cwd: &Path) -> Result<PrView, String> {
     Ok(out)
 }
 
+/// The review threads and reviews of a pull request on GitHub, all pages of them.
+pub(crate) async fn threads(url: &str, cwd: &Path) -> Result<Value, String> {
+    let at = place(url)?;
+    let (owner, name) = at.repo.split_once('/').unwrap_or_default();
+    let who = "id url body createdAt authorAssociation author { login __typename }";
+    let query = format!(
+        "query=query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {{ repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{ latestReviews(first: 50) {{ nodes {{ {who} state }} }} \
+reviewThreads(first: 50, after: $endCursor) {{ nodes {{ id isResolved path line comments(first: 50) {{ nodes {{ {who} }} }} }} pageInfo {{ hasNextPage endCursor }} }} }} }} }}"
+    );
+    let (owner, name, number) = (format!("owner={owner}"), format!("name={name}"), format!("number={}", at.number));
+    let raw = api(&at, &["graphql", "--paginate", "-f", &query, "-f", &owner, "-f", &name, "-F", &number], cwd).await?;
+    let bad = || "GitHub's answer could not be read.".to_string();
+    // One JSON document for each page.
+    let mut all: Option<Value> = None;
+    for page in serde_json::Deserializer::from_str(&raw).into_iter::<Value>() {
+        let mut pr = page.map_err(|_| bad())?["data"]["repository"]["pullRequest"].take();
+        if !pr["reviewThreads"]["nodes"].is_array() {
+            return Err(bad());
+        }
+        match &mut all {
+            None => all = Some(pr),
+            Some(all) => {
+                let more = pr["reviewThreads"]["nodes"].as_array_mut().map(std::mem::take).unwrap_or_default();
+                all["reviewThreads"]["nodes"].as_array_mut().ok_or_else(bad)?.extend(more);
+            }
+        }
+    }
+    all.ok_or_else(bad)
+}
+
 /// GitHub gives one JSON object per line and file.
 fn read_files(out: &mut PrView, raw: &str) -> Result<(), String> {
     for line in raw.lines().filter(|l| !l.trim().is_empty()) {

@@ -1021,7 +1021,7 @@ fn review_prompt(f: &Found) -> String {
 2. Read the code around each change: callers, edge cases, error handling, security, and whether tests cover the new behavior.
 3. Keep only problems you confirmed in the code. For each, give the file and line, what goes wrong and when, and a fix. Leave out taste and formatting. If it is sound, say so.
 
-A great review lets the user decide in two minutes: a clear verdict, what the change does and why in plain words, a walkthrough in the order that is easiest to follow, and only real findings, worst first. Hand it in with submit_review if available, otherwise answer in that order.
+A great review lets the user decide in two minutes: a clear verdict, what the change does and why in plain words, what it means for users and other code, what could break and what is missing, a walkthrough in the order that is easiest to follow, and only real findings, worst first. Hand it in with submit_review if available, otherwise answer in that order.
 
 {ALONE}
 
