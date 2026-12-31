@@ -5,7 +5,7 @@ use crate::engine::Engine;
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,14 +21,25 @@ const EVERY: Duration = Duration::from_millis(12);
 const LINE: usize = 4096;
 
 #[derive(Default)]
-pub struct Terms(Mutex<HashMap<String, Term>>, AtomicU64, Mutex<HashSet<String>>);
+pub struct Terms(Mutex<HashMap<String, Term>>, AtomicU64, Mutex<HashMap<String, usize>>);
 
-/// While this is held, the task gets no new terminal.
+/// While this is held, the task gets no new terminal. Several can hold it, and the last one to let go opens it up.
 pub(crate) struct Closed<'a>(&'a Engine, String);
+
+impl<'a> Closed<'a> {
+    fn new(e: &'a Engine, id: &str) -> Self {
+        *e.terms.2.lock().unwrap().entry(id.into()).or_default() += 1;
+        Self(e, id.into())
+    }
+}
 
 impl Drop for Closed<'_> {
     fn drop(&mut self) {
-        self.0.terms.2.lock().unwrap().remove(&self.1);
+        let mut held = self.0.terms.2.lock().unwrap();
+        match held.get_mut(&self.1) {
+            Some(n) if *n > 1 => *n -= 1,
+            _ => _ = held.remove(&self.1),
+        }
     }
 }
 
@@ -140,7 +151,7 @@ impl Engine {
     pub fn term_open(self: &Arc<Self>, id: &str, cols: u16, rows: u16, again: bool) -> Result<Shown, String> {
         // Held throughout, so the task can't be deleted in between.
         let mut terms = self.terms.0.lock().unwrap();
-        if self.terms.2.lock().unwrap().contains(id) {
+        if self.terms.2.lock().unwrap().contains_key(id) {
             return Err("This task's folder is being cleaned up. Try again in a moment.".into());
         }
         let r = self.get_run(id)?;
@@ -249,16 +260,14 @@ impl Engine {
         if terms.get(id).is_some_and(|t| !t.has_ended() || t.shells.iter().any(|s| !left_of(*s, true).is_empty())) {
             return None;
         }
-        self.terms.2.lock().unwrap().insert(id.into());
-        Some(Closed(self, id.into()))
+        Some(Closed::new(self, id))
     }
 
     /// End the task's terminal and what runs in it, before its folder goes.
     pub(crate) async fn term_close(&self, id: &str) -> Closed<'_> {
         let (term, closed) = {
             let mut terms = self.terms.0.lock().unwrap();
-            self.terms.2.lock().unwrap().insert(id.into());
-            (terms.remove(id), Closed(self, id.into()))
+            (terms.remove(id), Closed::new(self, id))
         };
         let Some(mut t) = term else { return closed };
         t.hang_up();
@@ -381,6 +390,20 @@ fn wait(mut child: Box<dyn Child + Send + Sync>, master: Arc<Mutex<Option<Box<dy
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_task_stays_closed_until_the_last_one_lets_go() {
+        let home = std::env::temp_dir().join(format!("tota-closed-{}", std::process::id()));
+        let e = Engine::new(home.clone(), Arc::new(|_, _| {}));
+        let shut = |id: &str| e.terms.2.lock().unwrap().contains_key(id);
+        let (one, two) = (Closed::new(&e, "a"), e.term_bar("a"));
+        assert!(two.is_some() && shut("a") && !shut("b"));
+        drop(two);
+        assert!(shut("a"));
+        drop(one);
+        assert!(!shut("a"));
+        _ = std::fs::remove_dir_all(home);
+    }
 
     #[test]
     fn a_letter_in_two_parts_stays_one() {
