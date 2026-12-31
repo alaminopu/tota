@@ -4,7 +4,7 @@ import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { planFor, planning, stepsOf, type Step } from '../lib/plan';
 import { clock } from '../lib/desk';
-import { needsYou } from '../lib/format';
+import { kindOf, needsYou } from '../lib/format';
 import { DeskRow } from './DeskList';
 import NeedBody, { hasMore } from './NeedBody';
 import { Act, Bits, Head, ProjectBit } from './marks';
@@ -114,7 +114,7 @@ function StepRow({ s, n, here, tota, onOpen, onPr }: { s: Step; here?: boolean; 
     <div className={picked ? 'picked' : ''} data-need={here && needsYou(run) ? run.id : undefined} aria-current={picked || undefined}>
       <div className="desk-row">
         {lead}
-        <ModeIcon mode={run.mode} />
+        <ModeIcon mode={kindOf(run)} />
         <button className="desk-main" title="Open the task" onClick={() => onOpen(run.id)}>
           <span className="run-title">{run.title}</span>
           {s.why && <span className="step-why">{s.why}</span>}

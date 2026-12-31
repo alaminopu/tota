@@ -23,7 +23,7 @@ const FRESH_MS: u64 = 180_000;
 
 /// A question of the user, in a task that can't change files: the day is full of other people's words.
 pub fn may(r: &Run) -> bool {
-    r.mode == "ask" && !r.edits() && !r.sets_up && r.tries.is_none() && r.source.is_none() && r.desk_key.is_none() && r.parent.is_none() && (!r.untrusted || r.read_day)
+    r.mode == "ask" && !r.research && !r.edits() && !r.sets_up && r.tries.is_none() && r.source.is_none() && r.desk_key.is_none() && r.parent.is_none() && (!r.untrusted || r.read_day)
 }
 
 /// It was started to look at the day, which is not work of its own. A question that got there later is.

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 
 export interface Option<T extends string> {
@@ -34,6 +34,17 @@ export default function Picker<T extends string>({
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const now = options.find((o) => o.value === value) ?? empty;
+
+  // On the other side when it only fits there, and never higher than the window.
+  const [room, setRoom] = useState({ below: !!below, max: 320 });
+  useLayoutEffect(() => {
+    if (!open || !button.current || !list.current) return;
+    const { top, bottom } = button.current.getBoundingClientRect();
+    const [over, under] = [top - 15, window.innerHeight - bottom - 15];
+    const needs = Math.min(list.current.scrollHeight, 320);
+    const goes = below ? under >= needs || under >= over : over < needs && under > over;
+    setRoom({ below: goes, max: Math.min(320, Math.max(goes ? under : over, 120)) });
+  }, [open, below]);
 
   useEffect(() => {
     if (!open) return;
@@ -75,7 +86,7 @@ export default function Picker<T extends string>({
         <ChevronDown size={12} className="picker-arrow" />
       </button>
       {open && (
-        <div className={`picker-list ${below ? 'below' : ''}`} role="menu" aria-label={label} ref={list}>
+        <div className={`picker-list ${room.below ? 'below' : ''}`} style={{ maxHeight: room.max }} role="menu" aria-label={label} ref={list}>
           {options.map((o) => (
             <button
               key={o.value}

@@ -3,6 +3,7 @@
 //! So it can be stopped, and hears what the user adds. The queue is kept over a restart.
 
 use crate::engine::Engine;
+use crate::research::blocked;
 use crate::store::{Run, Status};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,8 +16,13 @@ pub fn last(runs: &HashMap<String, Run>) -> u64 {
 
 /// Why it is not this task's turn. Empty when others are before it.
 pub(crate) fn holds(runs: &HashMap<String, Run>, r: &Run) -> Option<String> {
+    let why = blocked(runs, r);
+    if why.is_some() {
+        return why;
+    }
     let here = || runs.values().filter(|x| x.workspace == r.workspace && x.id != r.id);
-    if here().any(|x| x.lined() && (x.line, &x.id) < (r.line, &r.id)) {
+    // One that waits for another part of its work lets the others by.
+    if here().any(|x| x.lined() && (x.line, &x.id) < (r.line, &r.id) && blocked(runs, x).is_none()) {
         return Some(String::new());
     }
     // One that waits for the user may wait all night. It has its own copy, so the others go on.

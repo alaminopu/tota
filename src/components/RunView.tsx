@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, HeartHandshake, Image, Images, Lightbulb, ListTree, MessageSquareWarning, MessagesSquare, Plug, Plus, Presentation, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, type LucideIcon, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, HeartHandshake, Image, Images, Lightbulb, ListChecks, ListTree, MessageSquareWarning, MessagesSquare, Plug, Plus, Presentation, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, type LucideIcon, Undo2, X } from 'lucide-react';
 import { inLine } from '../lib/queue';
 import { InQueue } from './Queue';
 import type { Changes, FileChange, Message, PrTarget, Run } from '../lib/types';
@@ -9,7 +9,7 @@ import { Sent } from './Pictures';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { saysNo } from '../lib/steps';
-import { agoShort, fullTime, baseName, shortNames, canEdit, isActive, money, plural } from '../lib/format';
+import { agoShort, fullTime, baseName, shortNames, canEdit, isActive, kindOf, money, plural } from '../lib/format';
 import { checksIn } from '../lib/checks';
 import { languageOf } from '../lib/highlight';
 import { isPull, quote } from '../lib/inbox';
@@ -31,6 +31,8 @@ import ProposalCard from './ProposalCard';
 import { Moved, PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
 import ReportView, { openPoints } from './Report';
 import Pages, { PageCard } from './Page';
+import Parts, { PartsCard } from './Parts';
+import { partsIn, type Ticks } from '../lib/parts';
 import { isPage, pagesOf } from '../lib/page';
 import { putAway } from './Today';
 import { FlowBar, FlowMark, Goals } from './Flow';
@@ -42,7 +44,7 @@ import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMar
 // It is large, and most visits don't need it.
 const TaskTerminal = lazy(() => import('./Terminal'));
 
-type Tab = 'report' | 'page' | 'chat' | 'changes' | 'term';
+type Tab = 'report' | 'page' | 'parts' | 'chat' | 'changes' | 'term';
 
 export default function RunView({
   run,
@@ -65,7 +67,8 @@ export default function RunView({
   const messages = useMessages(run.id);
   useSeen(run.status === 'error' && !run.seen ? [run.id] : []);
   const tabs = useMarker<HTMLDivElement>();
-  const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : run.report && !isActive(run.status) ? 'report' : 'chat');
+  const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : run.report && !isActive(run.status) ? 'report' : run.parts?.some((p) => p.run) ? 'parts' : 'chat');
+  const [ticks, setTicks] = useState<Ticks>({});
   const active = isActive(run.status);
   // A follow-up replaces the review, so the old one steps aside while it works.
   const report = active ? null : run.report;
@@ -82,7 +85,7 @@ export default function RunView({
   const newest = messages && (pages[pages.length - 1]?.id ?? null);
   useEffect(() => {
     if (newest === null && !messages) return;
-    if (newest && newest !== known.current && tab !== 'term' && run.status !== 'review' && !run.report) {
+    if (newest && newest !== known.current && tab !== 'term' && tab !== 'parts' && run.status !== 'review' && !run.report) {
       setPage(newest);
       setTab('page');
     }
@@ -162,7 +165,7 @@ export default function RunView({
         <button className="btn icon" aria-label="Back" onClick={onBack}>
           <ArrowLeft size={15} />
         </button>
-        <ModeIcon mode={run.mode} />
+        <ModeIcon mode={kindOf(run)} />
         <div className="run-head-text">
           <h1>{run.title}</h1>
           <Bits className="run-meta">
@@ -203,7 +206,7 @@ export default function RunView({
 
       <FlowBar run={run} tota={tota} />
 
-      {(hasFolder || report || prUrl || pages.length > 0) && (
+      {(hasFolder || report || prUrl || pages.length > 0 || !!run.parts?.length) && (
       <div className="tabs" role="tablist" ref={tabs}>
           {report && (
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
@@ -217,6 +220,13 @@ export default function RunView({
               <Presentation size={14} className="ink-blue" />
               {pages.length > 1 ? 'Pages' : 'Page'}
               {pages.length > 1 && <span className="count">{pages.length}</span>}
+            </button>
+          )}
+          {!!run.parts?.length && (
+            <button role="tab" aria-selected={tab === 'parts'} onClick={() => setTab('parts')}>
+              <ListChecks size={14} className="ink-amber" />
+              Parts
+              <span className="count">{run.parts.length}</span>
             </button>
           )}
           <button role="tab" aria-selected={tab === 'chat'} onClick={() => setTab('chat')}>
@@ -250,8 +260,13 @@ export default function RunView({
           <ReportView report={report} onGo={prUrl ? goTo : undefined} pictures={pictures.length > 0 && pictures.map((m) => <Shot key={m.id} run={run.id} m={m} />)} />
           {proposals}
         </>
+      ) : tab === 'parts' && run.parts?.length ? (
+        <Parts run={run} tota={tota} ticks={ticks} setTicks={setTicks} onOpen={onStarted} />
       ) : tab === 'page' && pages.length > 0 ? (
-        <Pages run={run.id} pages={pages} chosen={page} onChoose={setPage} onFix={active ? undefined : async (text) => (await tota.attempt(() => api.send(run.id, text))) && setTab('chat')} />
+        <>
+          <Pages run={run.id} pages={pages} chosen={page} onChoose={setPage} onFix={active ? undefined : async (text) => (await tota.attempt(() => api.send(run.id, text))) && setTab('chat')} />
+          <PartsCard run={run} runs={tota.runs} onOpen={() => setTab('parts')} />
+        </>
       ) : tab === 'term' && hasFolder ? (
         <Suspense fallback={null}>
           <TaskTerminal run={run} tota={tota} />
@@ -262,7 +277,7 @@ export default function RunView({
         <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (
         <>
-          {messages === null ? null : <Transcript run={run} tota={tota} messages={messages} waits={waits} onPage={showPage} onOpen={onStarted} onPr={onPr} onSettings={onSettings} />}
+          {messages === null ? null : <Transcript run={run} tota={tota} messages={messages} waits={waits} onPage={showPage} onParts={() => setTab('parts')} onOpen={onStarted} onPr={onPr} onSettings={onSettings} />}
           {run.gates.map((g) => (
             <GateCard key={g.id} run={run} gate={g} tota={tota} />
           ))}
@@ -348,7 +363,7 @@ function PrBar({ run, tota }: { run: Run; tota: Tota }) {
 
 // ---- conversation -----------------------------------------------------------
 
-function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettings }: { onPr: (pr: PrPageOf) => void; onPage: (m: Message) => void; run: Run; tota: Tota; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
+function Transcript({ run, tota, messages, waits, onPage, onParts, onOpen, onPr, onSettings }: { onParts: () => void; onPr: (pr: PrPageOf) => void; onPage: (m: Message) => void; run: Run; tota: Tota; messages: Message[]; /** Threads it still waits for. */ waits: number; onOpen: (id: string) => void; onSettings: () => void }) {
   const end = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -367,6 +382,7 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
     if (stick.current && box) box.scrollTop = box.scrollHeight;
   }, [messages, run.gates.length]);
 
+  const parts = run.parts?.length ? partsIn(messages) : undefined;
   const planned = planIn(messages, tota.desk?.plan, run.id);
   // Fold runs of tool calls together so the conversation stays readable.
   const blocks = useMemo(() => {
@@ -375,12 +391,12 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
       if (m.role === 'tool' && (m.tool === 'submit_plan' || m.tool === 'ask_user')) continue;
       if (m.role === 'assistant' && !m.text.trim()) continue;
       const last = out[out.length - 1];
-      if (threadOf(m) || isPage(m) || m === planned) out.push(m);
+      if (threadOf(m) || isPage(m) || m === planned || m === parts) out.push(m);
       else if (m.role === 'tool' && Array.isArray(last)) last.push(m);
       else out.push(m.role === 'tool' ? [m] : m);
     }
     return out;
-  }, [messages, planned]);
+  }, [messages, planned, parts]);
 
   // Counted from your last message or decision, not from any earlier turn.
   const since = [...messages].reverse().find((m) => m.role === 'user' || (m.role === 'info' && DECISION.test(m.text)))?.at ?? run.createdAt;
@@ -396,6 +412,8 @@ function Transcript({ run, tota, messages, waits, onPage, onOpen, onPr, onSettin
           <ThreadCard key={b.id} m={b} thread={tota.runs.find((r) => r.id === threadOf(b))} onOpen={onOpen} />
         ) : isPage(b) ? (
           <PageCard key={b.id} m={b} onOpen={() => onPage(b)} />
+        ) : b === parts ? (
+          <PartsCard key={b.id} run={run} runs={tota.runs} onOpen={onParts} />
         ) : b === planned ? (
           <DayPlan key={b.id} tota={tota} onOpen={onOpen} onPr={onPr} />
         ) : b.change ? (
@@ -514,12 +532,12 @@ const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run:
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', github: 'GitHub:', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', submit_verdict: 'Handed in the result', show_bug: 'Showed the bug', check: 'Checked the project', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opened pull request',
+  git_read: 'Read git', pr_read: 'Read pull request', github: 'GitHub:', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', submit_parts: 'Split the work', submit_verdict: 'Handed in the result', show_bug: 'Showed the bug', check: 'Checked the project', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opened pull request',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', submit_verdict: 'Handing in the result', show_bug: 'Showing the bug', check: 'Checking the project', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opening pull request',
+  git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', submit_parts: 'Splitting the work', submit_verdict: 'Handing in the result', show_bug: 'Showing the bug', check: 'Checking the project', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opening pull request',
 };
 
 export function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {

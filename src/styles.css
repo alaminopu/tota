@@ -185,6 +185,7 @@ button.stop-all { display: inline-flex; align-items: center; gap: 4px; font-size
 .tile { width: 30px; height: 30px; border-radius: 8px; }
 .tile.code { background: var(--accent-bg); color: var(--accent-ink); }
 .tile.review { background: var(--sage-bg); color: var(--sage); }
+.tile.research { background: var(--amber-bg); color: var(--amber); }
 .tile.ask, .tile.clock { background: var(--violet-bg); color: var(--violet); }
 .with-logo, .form-title { display: flex; align-items: center; gap: 9px; }
 
@@ -424,7 +425,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 .tool-dot.ok { background: var(--hover); color: var(--ink-3); }
 .tool-dot.ok:is(.did-edit, .did-write) { background: var(--accent-bg); color: var(--accent-ink); }
 .tool-dot.ok:is(.did-bash, .did-setup) { background: var(--amber-bg); color: var(--amber); }
-.tool-dot.ok:is(.did-serve, .did-look, .did-submit_evidence, .did-submit_review, .did-open_pull_request) { background: var(--sage-bg); color: var(--sage); }
+.tool-dot.ok:is(.did-serve, .did-look, .did-submit_evidence, .did-submit_review, .did-submit_parts, .did-open_pull_request) { background: var(--sage-bg); color: var(--sage); }
 .tool-dot.ok:is(.did-propose, .did-save_project_notes) { background: var(--violet-bg); color: var(--violet); }
 .tool-dot.bad { background: var(--coral-bg); color: var(--coral); }
 .tool-arg { font: 12px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -1195,6 +1196,31 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
   .run-body.with-family { display: block; }
   .family { position: static; max-height: 190px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 }
+
+/* What a research split the work into. */
+.parts ol { margin: 0; padding: 0; list-style: none; border-radius: 12px; box-shadow: var(--lift); }
+.part + .part { border-top: 1px solid var(--line); }
+.part-line { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 0; }
+.part-tick { display: grid; place-items: center; flex: none; align-self: stretch; width: 41px; margin-right: -4px; }
+.part-line > .part-main:first-child { margin-left: 6px; }
+.part-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 8px; }
+.part-main:hover { background: var(--subtle); }
+.part-title { font-weight: 550; overflow-wrap: anywhere; }
+.part .run-meta { white-space: normal; }
+.part-why { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.part-why.stuck { color: var(--amber); }
+.part-why svg { flex: none; transform: translateY(1.5px); }
+.part-fold { border-color: transparent; background: none; }
+.part-more { padding: 2px 20px 16px 67px; }
+.part-more h3 { margin-top: 12px; }
+.part-edit { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.part-edit > label:not(.check), .part-flow { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); }
+.part-edit .field { font-size: 13.5px; font-weight: 400; color: var(--ink); }
+.part-edit fieldset { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.part-edit legend { padding: 0; margin-bottom: 5px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); }
+.part-edit .check { white-space: normal; }
+.parts-foot { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 16px; }
+.parts-card { margin-top: 4px; }
 
 /* What the agent changed about Tota itself, or would like to. */
 .change-card { display: flex; flex-direction: column; gap: 10px; padding: 11px 13px 12px; border-radius: 12px; box-shadow: var(--lift); }

@@ -95,6 +95,14 @@ pub struct StartRequest {
     pub queue: bool,
     /// The workflow for a Code task, by its id. `usual`: the project's. Empty: none. See `workflow`.
     pub flow: String,
+    /// For Ask: end with a design and a split into parts. See `research`.
+    pub research: bool,
+    /// The part of a research it does.
+    #[serde(skip)]
+    pub part: Option<PartOf>,
+    /// Others had a say in the prompt, which says so itself.
+    #[serde(skip)]
+    pub heard_others: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -141,6 +149,8 @@ pub struct Engine {
     pub(crate) desk: crate::desk::State,
     pub calendar: crate::day::Calendar,
     pub(crate) howto: crate::howto::Notes,
+    /// Held while the parts of a research change or start.
+    pub(crate) parting: tokio::sync::Mutex<()>,
 }
 
 enum Owner {
@@ -226,6 +236,7 @@ impl Engine {
             desk: crate::desk::State::load(&paths),
             calendar: Default::default(),
             howto: crate::howto::Notes::load(&paths.howto()),
+            parting: Default::default(),
             emit,
             paths,
         })
@@ -486,7 +497,10 @@ impl Engine {
         if !ws.exists {
             return Err(format!("Folder not found: {}", req.workspace));
         }
-        let edits = req.can_edit.unwrap_or(req.mode == "code");
+        if req.research && req.mode != "ask" {
+            return Err("Research only reads.".into());
+        }
+        let edits = !req.research && req.can_edit.unwrap_or(req.mode == "code");
         if edits {
             can_branch(&ws)?;
         }
@@ -532,7 +546,7 @@ impl Engine {
             reviewed_sha: req.reviewed_sha,
             onto: req.onto.clone(),
             tries: req.tries.filter(|_| !edits),
-            heard_others: false,
+            heard_others: req.heard_others,
             read_day: false,
             day_started: 0,
             desk_key: req.desk_key,
@@ -575,6 +589,9 @@ impl Engine {
             depth: req.parent.as_deref().and_then(|p| self.get_run(p).ok()).map_or(0, |p| p.depth + 1),
             parent: req.parent.filter(|p| self.get_run(p).is_ok()),
             report_to: req.report_to,
+            research: req.research,
+            parts: vec![],
+            part: req.part,
             relays: 0,
             unsent: vec![prompt.clone()],
             unsent_pictures: vec![],
@@ -649,6 +666,9 @@ impl Engine {
         let r = self.get_run(id)?;
         if r.edits() {
             return Ok(());
+        }
+        if r.research {
+            return Err("Research never changes files. Start its parts, or a new task.".into());
         }
         self.check_task(id)?;
         can_branch(&git::inspect(&r.workspace).await)?;
@@ -1165,7 +1185,7 @@ impl Engine {
         let branch = format!("tota/{}-{}", slug(&r.title), &short[short.len().saturating_sub(6)..]);
         let wt = match &r.onto {
             Some(o) => git::create_worktree_onto(&repo, &dest, &branch, &o.branch, &o.sha).await?,
-            None => git::create_worktree(&repo, &dest, &branch, r.include_uncommitted).await?,
+            None => git::create_worktree(&repo, &dest, &branch, r.include_uncommitted || crate::research::needs_files(self, &r)).await?,
         };
         // Resolve links (/tmp, /var) so paths match what the sandbox sees.
         let dest = real_path(&dest).unwrap_or(dest);
@@ -1475,6 +1495,7 @@ impl Engine {
                 "earlier": !r.before.items.is_empty(),
                 "shots": self.paths.shots(&r.id),
                 "pages": crate::pages::may(r),
+                "research": r.research,
                 "notes": crate::howto::may_write(r),
                 "threads": threads::may(r),
                 "own": own::may(self, r) && !reviewing,
@@ -1514,6 +1535,9 @@ impl Engine {
         if !reviewing && crate::pages::may(r) {
             tools += &format!(",{}", crate::pages::TOOL);
         }
+        if r.research {
+            tools += &format!(",{}", crate::research::TOOL);
+        }
         if !reviewing && threads::may(r) {
             tools += ",threads";
         }
@@ -1539,7 +1563,7 @@ impl Engine {
         let prompt = if reviewing {
             crate::flow::reviewer(r, &(user_rules(r, &cfg) + &crate::howto::guidance(&Run { messages: r.messages.clone(), allow_edits: Some(true), caring: true, ..r.clone() }, &howto)))
         } else {
-            system_prompt(r, &cfg, &services, offers) + &crate::flow::guidance(r) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::plan::guidance(r) + &crate::care::guidance(r) + &crate::howto::guidance(r, &howto)
+            system_prompt(r, &cfg, &services, offers) + &crate::flow::guidance(r) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::research::guidance(self, r) + &crate::plan::guidance(r) + &crate::care::guidance(r) + &crate::howto::guidance(r, &howto)
         };
         let session = r.session_file.as_deref().filter(|_| !reviewing).filter(|f| Path::new(f).exists());
         let own = model_of(r, reviewing);
@@ -2921,7 +2945,7 @@ impl Worker<'_> {
             Some(p) if p["kind"] == "day_do" => return Flow::Day(id, p["args"].clone()),
             Some(p) if p["kind"] == "own_ask" || p["kind"] == "own_do" => return Flow::Own(id, p["kind"] == "own_do", p["args"].clone()),
             Some(p) if p["kind"] == "thread_do" => return Flow::Thread(id, p["args"].clone()),
-            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "day_ask", "care_do", "flow_plan", "flow_judge"].iter().any(|k| p["kind"] == *k) => {
+            Some(p) if ["propose", "review", "howto", "thread_ask", "thread_look", "day_ask", "care_do", "flow_plan", "flow_judge", "parts"].iter().any(|k| p["kind"] == *k) => {
                 let e = self.engine;
                 let answer = match p["kind"].as_str() {
                     Some("review") => proposals::report(e, self.id, &p["args"]),
@@ -2931,6 +2955,7 @@ impl Worker<'_> {
                     Some("thread_look") => threads::look(e, self.id, &p["args"]),
                     Some("flow_plan") => proposals::reply(crate::flow::plan(e, self.id, &p["args"])),
                     Some("flow_judge") if self.reviewing => proposals::reply(crate::flow::judge(e, self.id, &p["args"])),
+                    Some("parts") => proposals::reply(crate::research::submit(e, self.id, &p["args"])),
                     Some("howto") => proposals::reply(crate::howto::learn(e, self.id, &p["args"])),
                     _ => proposals::propose(e, self.id, &self.offers, &p["args"]),
                 };
@@ -3207,6 +3232,7 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "github" => args["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).collect::<Vec<_>>().join(" "),
         "ask_user" => s("question"),
         "submit_plan" => s("plan"),
+        "submit_parts" => args["parts"].as_array().into_iter().flatten().filter_map(|p| p["title"].as_str()).collect::<Vec<_>>().join("\n"),
         "integration_tools" => format!("{} {}", s("server"), s("query")),
         "integration_call" => format!("{}: {}\n{}", s("server"), s("tool"), s("arguments")),
         "submit_evidence" | "submit_review" | "submit_verdict" => s("summary"),
@@ -3338,6 +3364,7 @@ Report only real problems.\n";
             }
         }
         (_, true) => p += "Answer the user's question directly, citing file paths. Change files only when the user asks for a change.\n",
+        (_, false) if r.research => p += crate::research::HOW,
         (_, false) => p += "This is a read-only investigation. Answer the question directly, citing file paths.\n",
     }
     if r.edits() {

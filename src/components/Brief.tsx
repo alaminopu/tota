@@ -1,20 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CircleX, ClipboardCheck, Clock, Code2, ExternalLink, GitMerge, GitPullRequest, History, ListChecks, ListTodo, MessageCircleQuestion, MessageSquareReply, SearchCheck, User, X } from 'lucide-react';
+import { CircleX, ClipboardCheck, Clock, ExternalLink, GitMerge, GitPullRequest, History, ListChecks, ListTodo, MessageSquareReply, User, X } from 'lucide-react';
 import type { Note } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { dayName, openOnes } from '../lib/brief';
 import { dayKey } from '../lib/desk';
-import { plural } from '../lib/format';
+import { kindOf, plural } from '../lib/format';
 import { isPr, pullOf } from '../lib/pr';
 import { prPage, SERVICES } from './DeskList';
 import Logo from './Logo';
 import { Bit, Bits, Head } from './marks';
 import type { PrPageOf } from './PullRequest';
-import { leave, openLink } from './ui';
+import { leave, MODE_ICONS, openLink } from './ui';
 
 const FEW = 5;
-const MODES = { code: Code2, review: SearchCheck, ask: MessageCircleQuestion };
 type Go = { onOpen: (id: string) => void; onPr: (pr: PrPageOf) => void };
 
 /** The last day you worked, before you plan the new one: what came of it, what was decided and what you still have to get back to. */
@@ -102,7 +101,7 @@ function Row({ n, day, tota, ...go }: { n: Note; day: string; tota: Tota } & Go)
       <Bits className="run-meta">
         {n.who && <Bit icon={User} name="With">{n.who}</Bit>}
         {!n.from.source ? (
-          <Bit icon={run && MODES[run.mode]} name={way ? 'From the task' : 'From a task that was deleted'}>{run?.title ?? n.from.title}</Bit>
+          <Bit icon={run && MODE_ICONS[kindOf(run)]} name={way ? 'From the task' : 'From a task that was deleted'}>{run?.title ?? n.from.title}</Bit>
         ) : (
           <span className="bit" title={run?.title ?? n.from.title}>
             <Logo id={n.from.source.kind} name={n.from.source.kind} size={14} />

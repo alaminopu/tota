@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Bug, Sparkles, CheckCheck, Workflow as WorkflowIcon, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, ListPlus, Pencil, Rocket, Zap } from 'lucide-react';
-import type { Access, Mode, Run, Workflow } from '../lib/types';
+import type { Access, Kind, Mode, Run, Workflow } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plansDay } from '../lib/plan';
@@ -11,10 +11,14 @@ import Picker from './Picker';
 import { Waiting } from './Pictures';
 import { ModeIcon } from './ui';
 
-const HINTS: Record<Mode, string> = {
+/** Not the id of a workflow, which can have any other name. */
+const RESEARCH = 'ask:research';
+
+const HINTS: Record<Kind, string> = {
   code: 'Describe a change to make',
   review: 'What should be reviewed? For example: my uncommitted changes, or PR 12',
   ask: 'Ask about the code',
+  research: 'Find out and decide how to do something',
 };
 
 export const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note: Record<Mode, string> }> = {
@@ -76,7 +80,7 @@ export function FlowPicker({ tota, label, value, onChange, usual }: { tota: Tota
 export function useDrafts() {
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [pictures, setPictures] = useState<Record<string, Picture[]>>({});
-  const [options, setOptions] = useState({ /** ask, review, a workflow, or none. Unset: what the project starts with. */ kind: null as string | null, withLocal: null as boolean | null });
+  const [options, setOptions] = useState({ /** ask, review, research, a workflow, or none. Unset: what the project starts with. */ kind: null as string | null, withLocal: null as boolean | null });
   /** What the task may do, by task id or kind of new task. Unset means the default. */
   const [access, setAccess] = useState<Record<string, Access | undefined>>({});
   /** Drafts being sent, by task id or `new`. */
@@ -120,8 +124,9 @@ export default function Composer({
   const flows = workflowsOf(tota.config);
   const chosen = drafts.options.kind;
   // A workflow can be gone by now.
-  const kind = chosen && (['ask', 'review', NONE].includes(chosen) || flows.some((w) => w.id === chosen)) ? chosen : usualOf(tota.config, ws?.path);
-  const mode: Mode = kind === 'ask' || kind === 'review' ? kind : 'code';
+  const kind = chosen && (['ask', 'review', RESEARCH, NONE].includes(chosen) || flows.some((w) => w.id === chosen)) ? chosen : usualOf(tota.config, ws?.path);
+  const research = run ? !!run.research : kind === RESEARCH;
+  const mode: Mode = kind === RESEARCH ? 'ask' : kind === 'ask' || kind === 'review' ? kind : 'code';
   const projects = tota.config?.recentWorkspaces ?? [];
   const blind = pictures.length > 0 && blindModel(tota, run, ws?.path);
   const setPictures = (change: (now: Picture[]) => Picture[]) => drafts.setPictures((d) => ({ ...d, [key]: change(d[key] ?? []) }));
@@ -159,12 +164,12 @@ export default function Composer({
   }, [slim]);
   const small = slim && !using && !text && !pictures.length && !busy;
   // Only Code starts with edits on. A read-only task can be switched once it has finished.
-  const canSwitch = !run || !isActive(run.status);
+  const canSwitch = !research && (!run || !isActive(run.status));
   // A task that edits already has its copy. How much it asks can change while it works.
   const edits = !!run && canEdit(run);
   const slot = run?.id ?? `${ws?.path}:${mode}`;
   const usual = (ws && tota.config?.workspaces[ws.path]?.access) || 'edit';
-  const access = edits ? (run.autopilot ? 'auto' : run.noAsk ? 'free' : 'edit') : drafts.access[slot] ?? (!run && mode === 'code' ? usual : 'read');
+  const access = edits ? (run.autopilot ? 'auto' : run.noAsk ? 'free' : 'edit') : research ? 'read' : drafts.access[slot] ?? (!run && mode === 'code' ? usual : 'read');
   /** Sending this makes a new copy of the project. */
   const copies = canSwitch && !edits && access !== 'read';
   const canAddLocal = copies && !!ws?.changedFiles && (!run || run.workspace === ws.path);
@@ -202,6 +207,7 @@ export default function Composer({
         canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
         parent: parent ?? undefined,
+        research: research || undefined,
         flow: mode === 'code' && copies && kind !== NONE ? kind : undefined,
         queue,
       });
@@ -243,7 +249,7 @@ export default function Composer({
           disabled={!ws?.exists}
           readOnly={busy}
           aria-label={run ? 'Reply to this task' : 'New task'}
-          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : canEdit(run) ? 'Ask for a change or follow up…' : 'Ask a question…') : `${HINTS[mode]}${mode !== 'review' ? `${project ? ` in ${baseName(project)}` : ''}…` : ''}`}
+          placeholder={run ? (isActive(run.status) ? 'Steer this task…' : canEdit(run) ? 'Ask for a change or follow up…' : 'Ask a question…') : `${HINTS[research ? 'research' : mode]}${mode !== 'review' ? `${project ? ` in ${baseName(project)}` : ''}…` : ''}`}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             const images = picturesIn(e.clipboardData);
@@ -270,6 +276,7 @@ export default function Composer({
                 { value: NONE, label: 'Quick change', icon: <Zap size={14} />, note: 'One agent, no review. Faster and cheaper' },
                 { value: 'review', label: 'Review', icon: <ModeIcon mode="review" bare />, note: 'Finds problems in a pull request or your changes' },
                 { value: 'ask', label: 'Ask', icon: <ModeIcon mode="ask" bare />, note: 'Answers a question. Also about your day' },
+                { value: RESEARCH, label: 'Research', icon: <ModeIcon mode="research" bare />, note: 'Compares ways, writes a design, ends with tasks to start' },
               ]}
               onChange={(kind) => choose({ kind })}
             />

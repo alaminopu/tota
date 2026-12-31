@@ -169,7 +169,7 @@ pub fn delist(e: &Engine, path: &str) -> Result<(), String> {
 // ---- tasks ------------------------------------------------------------------
 
 /// What a new Code task may do in a project, as the user set it, and how that is said.
-fn may_do(e: &Engine, workspace: &str) -> (&'static str, StartRequest) {
+pub(crate) fn may_do(e: &Engine, workspace: &str) -> (&'static str, StartRequest) {
     let to = |edits: bool, plan_first: bool, autopilot: bool, no_ask: bool| StartRequest { can_edit: Some(edits), plan_first, autopilot, no_ask, ..Default::default() };
     match e.config().workspaces.get(workspace).map_or("", |w| w.access.as_str()) {
         "read" => ("Code, only reads", to(false, false, false, false)),

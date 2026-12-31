@@ -6,6 +6,7 @@ import { dayKey } from '../lib/desk';
 import { briefFor, lastDay } from './brief';
 import { HEAD, prFile, prView } from './pr';
 import { firstReview, secondReview, secondText, reviewText } from './reviews';
+import { RESEARCH_PAGE, researchFor } from './research';
 import { simulate } from './sim';
 
 const now = Date.now();
@@ -157,6 +158,12 @@ if (new URLSearchParams(location.search).has('again')) {
   boot.runs.push({ ...rv, id: 'rv-old', routineId: undefined, reviewedSha: 'b0d2'.repeat(10), createdAt: now - 26 * 36e5, updatedAt: now - 25 * 36e5, proposals: [{ ...rv.proposals![0], state: 'sent' }] });
   Object.assign(rv, { report: secondReview, proposals: [{ ...rv.proposals![0], body: secondText }] });
   transcript.rv = [msg('1', 'user', 'Review pull request #209.'), msg('2', 'info', 'This review goes through 3 earlier findings and 3 open review comments.'), msg('3', 'tool', '#209 diff', { tool: 'pr_read', ok: true }), msg('4', 'assistant', 'The review is ready. Two findings and one comment are still open.')];
+}
+const research = new URLSearchParams(location.search).get('research');
+if (research !== null) {
+  const { runs, said } = researchFor(research, run, msg);
+  boot.runs.push(...runs);
+  transcript.share = said;
 }
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
 // The agent changes Tota itself.
@@ -316,7 +323,7 @@ mockIPC(
       case 'boot': return structuredClone(boot);
       case 'wanted': return null;
       case 'quick_keys': return { keys: 'Ctrl+Alt+T', taken: false };
-      case 'get_page': return args.message === 'pg2' ? '<p class="lead">Two ways to keep a cart.</p><table><tr><th></th><th>Browser</th><th>Database</th></tr><tr><td>Survives closing</td><td><span class="tag bad">No</span></td><td><span class="tag good">Yes</span></td></tr></table><pre class="mermaid">flowchart LR\n A --> [</pre>' : PAGE;
+      case 'get_page': return args.message.startsWith('design') ? RESEARCH_PAGE : args.message === 'pg2' ? '<p class="lead">Two ways to keep a cart.</p><table><tr><th></th><th>Browser</th><th>Database</th></tr><tr><td>Survives closing</td><td><span class="tag bad">No</span></td><td><span class="tag good">Yes</span></td></tr></table><pre class="mermaid">flowchart LR\n A --> [</pre>' : PAGE;
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
       case 'pick_folder': return '/Users/you/projects/website';
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });
