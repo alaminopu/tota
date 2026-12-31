@@ -60,14 +60,14 @@ pub struct ReviewPost {
 }
 
 #[derive(Debug, PartialEq)]
-struct Place {
-    host: String,
-    repo: String,
-    number: u64,
+pub struct Place {
+    pub host: String,
+    pub repo: String,
+    pub number: u64,
 }
 
 /// Where a pull request's address points, if it is one.
-fn place(url: &str) -> Result<Place, String> {
+pub fn place(url: &str) -> Result<Place, String> {
     let bad = || "That is not a pull request on GitHub.".to_string();
     let mut parts = url.strip_prefix("https://").ok_or_else(bad)?.split('/');
     let (Some(host), Some(owner), Some(name), Some("pull"), Some(n)) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else {

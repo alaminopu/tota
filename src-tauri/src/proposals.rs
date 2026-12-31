@@ -78,7 +78,7 @@ fn is_issue(kind: &str) -> bool {
 }
 
 /// `owner/name` from a remote's address, with the host in front when it is not github.com.
-fn github_repo(remote: &str) -> Option<String> {
+pub fn github_repo(remote: &str) -> Option<String> {
     let rest = remote.trim().split_once("://").map_or(remote.trim(), |(_, r)| r);
     let end = rest.find('/').unwrap_or(rest.len());
     let rest = rest[..end].rfind('@').map_or(rest, |i| &rest[i + 1..]);

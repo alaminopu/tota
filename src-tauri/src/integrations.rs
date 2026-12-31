@@ -1102,6 +1102,23 @@ pub async fn open_pr(e: &Engine, title: &str, body: &str, base: &str, branch: &s
     Ok(out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or(out.trim()).trim().to_string())
 }
 
+/// Replace the description of a pull request that is open.
+pub async fn describe_pr(e: &Engine, url: &str, body: &str, cwd: &Path) -> Result<(), String> {
+    if let Some(mr) = gitlab::at(e, url)? {
+        return mr.describe(body).await;
+    }
+    let at = crate::pr::place(url)?;
+    let path = format!("repos/{}/pulls/{}", at.repo, at.number);
+    gh(&["api", "--hostname", &at.host, "-X", "PATCH", &path, "-f", &format!("body={body}")], cwd).await.map(|_| ())
+}
+
+/// What the description of a pull request on GitHub says now.
+pub async fn pr_body(url: &str, cwd: &Path) -> Result<String, String> {
+    let raw = gh(&["pr", "view", url, "--json", "body"], cwd).await?;
+    let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    v["body"].as_str().map(String::from).ok_or_else(|| "GitHub gave no description.".into())
+}
+
 pub async fn review_pr(e: &Engine, src: &Source, body: &str, cwd: &Path) -> Result<(), String> {
     if let Some(mr) = gitlab::at(e, &src.url)? {
         return mr.comment(body).await;

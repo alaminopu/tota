@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use reqwest::Method;
+use reqwest::{Method, multipart::{Form, Part}};
 use serde_json::{Value, json};
 
 use crate::engine::Engine;
@@ -130,11 +130,15 @@ fn base(l: &GitlabLogin) -> String {
 }
 
 async fn send(l: &GitlabLogin, method: Method, path: &str, body: Option<Value>) -> Result<reqwest::Response, String> {
-    let mut req = client().request(method, format!("{}/api/{path}", base(l))).bearer_auth(&l.token);
+    let mut req = client().request(method, format!("{}/api/{path}", base(l)));
     if let Some(b) = &body {
         req = req.json(b);
     }
-    let res = req.send().await.map_err(|e| net_error("GitLab", e))?;
+    ask(l, req).await
+}
+
+async fn ask(l: &GitlabLogin, req: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    let res = req.bearer_auth(&l.token).send().await.map_err(|e| net_error("GitLab", e))?;
     let code = res.status().as_u16();
     if (200..300).contains(&code) {
         return Ok(res);
@@ -246,6 +250,14 @@ impl Repo {
         let title = if draft { format!("Draft: {title}") } else { title.to_string() };
         let mr = json!({ "title": title, "description": body, "target_branch": base, "source_branch": branch });
         Ok(self.url(&call(&self.login, Method::POST, &self.api("merge_requests"), Some(mr)).await?))
+    }
+
+    /// Add a picture to the project's uploads. Gives the address to show it by in a description there.
+    pub async fn upload(&self, png: Vec<u8>) -> Result<String, String> {
+        let part = Part::bytes(png).file_name("picture.png").mime_str("image/png").map_err(|e| e.to_string())?;
+        let req = client().post(format!("{}/api/v4/{}", base(&self.login), self.api("uploads"))).multipart(Form::new().part("file", part));
+        let v: Value = ask(&self.login, req).await?.json().await.map_err(|_| "GitLab's answer could not be read.")?;
+        Some(text(&v["url"])).filter(|u| !u.is_empty()).ok_or("GitLab did not say where the picture is.".into())
     }
 
     pub async fn issue(&self, title: &str, body: &str) -> Result<String, String> {
@@ -527,6 +539,10 @@ impl Request {
     pub async fn file(&self, sha: &str, path: &str) -> Result<String, String> {
         let at = format!("v4/{}", self.repo.api(&format!("repository/files/{}/raw?ref={sha}", encode(path))));
         send(&self.repo.login, Method::GET, &at, None).await?.text().await.map_err(|e| net_error("GitLab", e))
+    }
+
+    pub async fn describe(&self, body: &str) -> Result<(), String> {
+        self.ask(Method::PUT, "", Some(json!({ "description": body }))).await.map(|_| ())
     }
 
     pub async fn comment(&self, body: &str) -> Result<(), String> {

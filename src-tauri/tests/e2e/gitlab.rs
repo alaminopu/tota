@@ -94,7 +94,11 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
             f.opened = Some(body.clone());
             Some((201, JSON, json!({ "iid": 10 }).to_string()))
         }
+        ("POST", "uploads") => ok(json!({ "url": format!("/uploads/{}/picture.png", f.calls.iter().filter(|(c, _)| c == "POST uploads").count()) })),
         ("PUT", "merge_requests/10") => {
+            if body["description"].is_string() {
+                return ok(json!({}));
+            }
             f.opened.as_mut().unwrap()["title"] = body["title"].clone();
             if let Some(sha) = f.push_next.take() {
                 f.opened_sha = sha;
@@ -225,9 +229,13 @@ async fn merge_requests_work_like_pull_requests() {
     let id = t.start(&tools(&[("write", json!({ "path": "x.txt", "content": "x" }))]), "code").await;
     t.done(&id).await;
     let tree = e.changes(&id, false).await.unwrap().tree;
-    let (pr, _) = e.publish(PublishRequest { run_id: id.clone(), tree, title: "Add x".into(), body: "Why".into(), draft: true, ..Default::default() }).await.unwrap();
+    let pictures = took_pictures(&t, &id, &["Cart", "Paid"]);
+    let (pr, warning) = e.publish(PublishRequest { run_id: id.clone(), tree, title: "Add x".into(), body: "Why".into(), draft: true, pictures, ..Default::default() }).await.unwrap();
+    assert_eq!(warning, None);
     assert_eq!(pr.url, "https://gitlab.com/acme/web/shop/-/merge_requests/10");
     let opened = sent("POST merge_requests")[0].clone();
+    assert_eq!(opened["description"], "Why");
+    assert_eq!(sent("PUT merge_requests/10")[0]["description"], "Why\n\n**What it looks like**\n\n_Cart_\n\n![Cart](/uploads/1/picture.png)\n\n_Paid_\n\n![Paid](/uploads/2/picture.png)");
     let r = e.get_run(&id).unwrap();
     let pushed = r.published_sha.clone().unwrap();
     assert_eq!((opened["title"].as_str(), opened["target_branch"].as_str(), opened["source_branch"].as_str()), (Some("Draft: Add x"), Some("main"), r.branch.as_deref()));
@@ -254,6 +262,6 @@ async fn merge_requests_work_like_pull_requests() {
     assert_eq!((status().await.review.as_str(), status().await.is_draft), ("APPROVED", true));
     integrations::merge(e, &pr, &pushed, cwd).await.unwrap();
     assert_eq!(sent("PUT merge_requests/10/merge"), [json!({ "sha": pushed })]);
-    let titles: Vec<_> = sent("PUT merge_requests/10").iter().map(|b| b["title"].as_str().unwrap().to_string()).collect();
+    let titles: Vec<_> = sent("PUT merge_requests/10").iter().filter_map(|b| b["title"].as_str().map(String::from)).collect();
     assert_eq!(titles, ["Add x", "Draft: Add x", "Add x", "Draft: Add x", "Add x"]);
 }

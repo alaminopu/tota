@@ -18,6 +18,7 @@ pub mod manage;
 pub mod mcp;
 pub mod pi_config;
 pub mod pr;
+pub mod proof;
 pub mod proposals;
 pub mod research;
 pub mod routines;

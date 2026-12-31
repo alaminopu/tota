@@ -16,7 +16,7 @@ import { isPull, quote } from '../lib/inbox';
 import { hostOf, isMr, isPr } from '../lib/pr';
 import type { Draft } from '../lib/comments';
 import { Code } from './Code';
-import Shot from './Shot';
+import Shot, { PickShot } from './Shot';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { type Focus } from './Diff';
 import GateCard from './GateCard';
@@ -743,7 +743,8 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
   }
 
   const checks = checksIn(messages);
-  const pictures = messages.filter(isPicture).slice(-4);
+  const taken = messages.filter(isPicture);
+  const pictures = taken.slice(-4);
   const ev = run.evidence;
   const applied = run.appliedTree === changes.tree;
   const published = run.outcome === 'pr' && run.settledTree === changes.tree;
@@ -834,6 +835,7 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
             <PrForm
               target={target}
               run={run}
+              pictures={taken.slice(-8)}
               tota={tota}
               busy={busy === 'pr'}
               onCancel={() => setForm(false)}
@@ -914,9 +916,10 @@ function List({ icon, tone, title, items }: { icon: LucideIcon; tone?: Tone; tit
   );
 }
 
-function PrForm({
+export function PrForm({
   target,
   run,
+  pictures,
   tota,
   busy,
   onCancel,
@@ -924,10 +927,12 @@ function PrForm({
 }: {
   target: PrTarget | null | undefined;
   run: Run;
+  /** What the agent saw. The user chooses which of them others get to see. */
+  pictures: Message[];
   tota: Tota;
   busy: boolean;
   onCancel: () => void;
-  onSubmit: (f: { title: string; body: string; draft: boolean; reportBack: boolean }) => void;
+  onSubmit: (f: { title: string; body: string; draft: boolean; reportBack: boolean; pictures: string[] }) => void;
 }) {
   const ev = run.evidence;
   const src = run.source && !isPull(run.source.kind) ? run.source : null;
@@ -947,13 +952,14 @@ function PrForm({
   );
   const [draft, setDraft] = useState(tota.config?.githubDraftDefault ?? true);
   const [reportBack, setReportBack] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const update = run.pr?.state === 'OPEN';
   return (
     <form
       className="pr-form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit({ title, body, draft, reportBack: reportBack && !update });
+        onSubmit({ title, body, draft, reportBack: reportBack && !update, pictures: update ? [] : pictures.filter((m) => picked.includes(m.id)).map((m) => m.id) });
       }}
     >
       <input
@@ -966,6 +972,20 @@ function PrForm({
       />
       {!update && (
         <textarea className="field" aria-label="Description" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+      )}
+      {!update && pictures.length > 0 && (
+        <fieldset className="picks">
+          <legend>
+            <Image size={14} className="ink-blue" aria-hidden />
+            Pictures to show in it
+            <span className="dim">{picked.length ? `${picked.length} chosen. Everyone who can see the pull request sees them.` : 'None chosen'}</span>
+          </legend>
+          <div className="shots">
+            {pictures.map((m) => (
+              <PickShot key={m.id} run={run.id} m={m} on={picked.includes(m.id)} onChange={(on) => setPicked((p) => (on ? [...p, m.id] : p.filter((x) => x !== m.id)))} />
+            ))}
+          </div>
+        </fieldset>
       )}
       {target && <Going to={target} from={run.baseBranch} />}
       <div className="pr-form-foot">
