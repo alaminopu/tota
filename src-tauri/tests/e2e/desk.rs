@@ -614,6 +614,7 @@ async fn live_pr() {
     let v = tota_lib::pr::view(&e, &url, &here).await.unwrap();
     println!("{} files, {} KB of changes, {:?}, {} at {}", v.files.len(), v.diff.len() / 1000, t.elapsed(), v.state, &v.head[..7]);
     assert_eq!(v.diff.lines().filter(|l| l.starts_with("diff --git ")).count(), v.files.len());
+    println!("{} open review comments", tota_lib::integrations::review_talks(&e, &url, &here).await.unwrap().len());
     let f = v.files.iter().find(|f| f.status != "D" && f.additions > 0).unwrap();
     println!("{}: {} characters", f.path, tota_lib::pr::file(&e, &url, &v.head, &f.path, &here).await.unwrap().len());
 }

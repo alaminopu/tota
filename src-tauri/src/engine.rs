@@ -539,6 +539,7 @@ impl Engine {
             auto_send: req.auto_send,
             proposals: vec![],
             report: None,
+            before: Default::default(),
             include_uncommitted: req.include_uncommitted,
             // Anyone who uses the product can cause an error with words of their choosing.
             untrusted: req.untrusted || req.source.as_ref().is_some_and(|s| s.kind == "sentry") || req.parent.as_deref().is_some_and(|p| self.get_run(p).is_ok_and(|p| p.untrusted)),
@@ -1140,6 +1141,7 @@ impl Engine {
         if r.session_file.is_none() {
             self.note_commit(&r).await;
         }
+        crate::again::gather(self, &r).await;
         if let Some(sha) = &r.tries {
             return self.prepare_tryout(&r, sha, rx).await;
         }
@@ -1470,6 +1472,7 @@ impl Engine {
                 "integrations": services,
                 "gitlab": gitlab.is_some(),
                 "review": r.mode == "review",
+                "earlier": !r.before.items.is_empty(),
                 "shots": self.paths.shots(&r.id),
                 "pages": crate::pages::may(r),
                 "notes": crate::howto::may_write(r),
@@ -1671,14 +1674,20 @@ impl Engine {
             let resuming = r.session_file.as_deref().is_some_and(|f| Path::new(f).exists());
             self.update(id, |r| {
                 let (unsent, pictures) = (std::mem::take(&mut r.unsent), std::mem::take(&mut r.unsent_pictures));
-                if resuming && !unsent.is_empty() {
+                let known = resuming && r.before.told;
+                let (mut text, pictures) = if resuming && !unsent.is_empty() {
                     (unsent.join("\n\n"), pictures)
                 } else {
                     // Nothing reached the agent before, so give it everything. Of the pictures the newest, as models take only so many.
                     let said: Vec<&Message> = r.messages.iter().filter(|m| m.role == "user").collect();
                     let all: Vec<String> = said.iter().flat_map(|m| m.pictures.clone()).collect();
                     (said.into_iter().map(threads::as_told).collect::<Vec<_>>().join("\n\n"), all[all.len().saturating_sub(2 * MAX_PICTURES)..].to_vec())
+                };
+                if !known && !r.before.items.is_empty() {
+                    text += &format!("\n\n{}", crate::again::told(&r.before));
+                    r.before.told = true;
                 }
+                (text, pictures)
             })
             .unwrap_or_default()
             }

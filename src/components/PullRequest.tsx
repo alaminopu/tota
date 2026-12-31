@@ -1,18 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ExternalLink, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, RefreshCw, Presentation, SearchCheck, User } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, Folder, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, History, RefreshCw, Presentation, SearchCheck, User } from 'lucide-react';
 import type { FileChange, Finding, Proposal, PrView, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
 import { canComment, useComments, type Draft } from '../lib/comments';
 import { baseName, isActive, plural } from '../lib/format';
-import { explainRequest } from '../lib/inbox';
+import { explainRequest, reviewRequest } from '../lib/inbox';
 import { fileLink, findFile, hostOf, isMr, isPr, explainedBy, reviewOf } from '../lib/pr';
 import CodeFile, { type OpenFile } from './CodeFile';
 import Diff, { parseDiff, type Focus, type Note, type Row } from './Diff';
 import Logo from './Logo';
 import { Act, Bit, Bits } from './marks';
 import LineComment, { ReviewBar } from './LineComment';
-import { asComment, FindingNote } from './Report';
+import { asComment, FindingNote, stillThere } from './Report';
 import { Empty, Md, openLink, Reveal } from './ui';
 
 /** A pull request from GitHub or GitLab, read when it is first needed and again on request. */
@@ -70,12 +70,37 @@ export async function postReview(from: Pr, tota: Tota, workspace: string, body: 
 /** The review a task wrote and nobody has sent yet. */
 export const readyReview = (run?: Run): Proposal | undefined => (run && !isActive(run.status) ? run.proposals?.find((p) => p.kind === 'pr_review' && p.state === 'ready') : undefined);
 
+/** Says that a review is no longer about the newest commit, and offers the next one. */
+export function Moved({ run, pr, tota, onOpen }: { run: Run; pr: PrView | null; tota: Tota; onOpen?: (id: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!pr || !run.report || !run.reviewedSha || run.reviewedSha === pr.head) return null;
+  const newest = reviewOf(tota.runs, run.source?.url ?? pr.url);
+  const newer = newest && newest.id !== run.id ? newest : null;
+  const again = async () => {
+    if (newer) return onOpen?.(newer.id);
+    setBusy(true);
+    // From Today it runs the way the project's settings say.
+    const item = tota.desk?.items.find((i) => i.kind === 'review' && i.url === pr.url);
+    await tota.attempt(async () => onOpen?.((await (item ? api.startDeskItem(item.key) : api.start({ ...reviewRequest(String(pr.number), pr.title, pr.url), workspace: run.workspace }))).id));
+    setBusy(false);
+  };
+  return (
+    <div className="warn">
+      <span>New commits were pushed after this review, so a finding may be fixed already or point to the wrong line.</span>
+      {onOpen && (
+        <button className="btn" disabled={busy} title={newer ? undefined : 'A new review goes through every finding and open comment, and says what became of it'} onClick={() => void again()}>
+          {newer ? 'Open the newer review' : busy ? 'Starting…' : 'Review again'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** What a pull request changes, with findings next to the code they are about. */
-export function PrChanges({ from, tota, workspace, run, label, focus, onAsk }: { from: Pr; tota: Tota; workspace: string; run?: Run; label: string; focus?: Focus | null; onAsk?: (d: Draft) => Promise<boolean> }) {
+export function PrChanges({ from, tota, workspace, run, label, focus, onAsk, onOpen }: { onOpen?: (id: string) => void; from: Pr; tota: Tota; workspace: string; run?: Run; label: string; focus?: Focus | null; onAsk?: (d: Draft) => Promise<boolean> }) {
   const { pr, error, loading, load, rowsOf, comments } = from;
   const report = run && !isActive(run.status) ? run.report : null;
-  const findings = report?.findings ?? NONE;
-  const readAt = report ? run!.reviewedSha : null;
+  const findings = useMemo(() => (report ? [...stillThere(report), ...report.findings] : NONE), [report]);
   const [file, setFile] = useState<OpenFile | null>(null);
   const [jump, setJump] = useState<Focus | null>(null);
   // One download per file, however often it is asked for.
@@ -128,13 +153,10 @@ export function PrChanges({ from, tota, workspace, run, label, focus, onAsk }: {
       <PrLoading />
     );
   }
-  const moved = !!readAt && readAt !== pr.head;
   const sum = (k: 'additions' | 'deletions') => pr.files.reduce((n, f) => n + f[k], 0);
   return (
     <div className="changes">
-      {moved && (
-        <div className="warn">New commits were pushed after this review, so a finding may be fixed already or point to the wrong line.</div>
-      )}
+      {report && <Moved run={run!} pr={pr} tota={tota} onOpen={onOpen} />}
       {error && <div className="warn">{error}</div>}
       <div className="pr-sum">
         <span>
@@ -282,6 +304,12 @@ export default function PullRequest({ of, tota, onBack, onOpen }: { of: PrPageOf
           <Presentation size={14} className="ink-blue" />
           {told ? 'Explanation' : 'Explain'}
         </button>
+        {run?.report && !isActive(run.status) && (
+          <button className={`btn ${run.reviewedSha && pr && run.reviewedSha !== pr.head ? 'primary' : ''}`} disabled={busy} title="A new review goes through every finding and open comment, and says what became of it" onClick={() => void review()}>
+            <History size={14} />
+            {busy ? 'Starting…' : 'Review again'}
+          </button>
+        )}
         {run ? (
           <button className="btn" onClick={() => onOpen(run.id)}>
             <SearchCheck size={14} className="ink-sage" />

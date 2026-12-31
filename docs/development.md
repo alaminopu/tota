@@ -58,6 +58,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 | `src-tauri/src/line.rs` | The queue of each project |
 | `src-tauri/src/routines.rs`, `integrations.rs`, `jira.rs`, `gitlab.rs`, `sentry.rs` | Triggers; Slack, Linear, GitHub, Jira, GitLab and Sentry |
 | `src-tauri/src/desk.rs` | The user's work from every service and project, and the tasks started for it |
+| `src-tauri/src/again.rs` | What a review of a pull request has to go through from before: earlier findings and open comments |
 | `src-tauri/src/mcp.rs`, `src/lib/catalog.ts` | MCP client and sign-in; the services offered |
 | `src/lib/useTota.ts` | UI state, mirrored from engine events |
 | `src/dev/` | Sample data, and the scripted agent behind the browser preview and the website's demo |
@@ -65,7 +66,7 @@ Set `TOTA_HOME` to keep development data out of `~/.tota`.
 
 ## The browser preview
 
-`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?cc` (Claude Code in use), `?claude=none` or `?claude=out` (not installed, not signed in), `?nested` (a project inside another, and a missing one), `?tour` (the website's walkthrough).
+`bun run dev` opens the UI with sample data. Add these to the address to see other states: `?fresh` (first launch), `?inbox=all` or `?inbox=none`, `?oldpi`, `?cc` (Claude Code in use), `?claude=none` or `?claude=out` (not installed, not signed in), `?nested` (a project inside another, and a missing one), `?again` (a second review of a pull request, and the first one), `?tour` (the website's walkthrough).
 
 The Mac app draws with WebKit, so check UI changes in Safari as well as Chrome.
 

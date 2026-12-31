@@ -32,6 +32,8 @@ interface Policy {
 	integrations: string[];
 	/** This is a code review, which ends with a report. */
 	review: boolean;
+	/** The review was given points from before that it has to answer. */
+	earlier: boolean;
 	/** It may write down how this project runs, for later tasks. */
 	notes: boolean;
 	/** It may start threads and message them. */
@@ -826,6 +828,15 @@ A good page starts with the answer in one or two sentences, then the one diagram
 	}
 
 	if (policy.review) {
+		const points = (description: string) =>
+			Type.Array(
+				Type.Object({
+					text: Type.String({ description: "One plain sentence" }),
+					file: Type.Optional(Type.String({ description: "Where to see it, if that helps" })),
+					line: Type.Optional(Type.Integer({ description: "Line in the new version of the file" })),
+				}),
+				{ description },
+			);
 		pi.registerTool({
 			name: "submit_review",
 			label: "Submit review",
@@ -849,9 +860,26 @@ A good page starts with the answer in one or two sentences, then the one diagram
 						line: Type.Optional(Type.Integer({ description: "Line in the new version of the file" })),
 						detail: Type.String({ description: "Markdown: what goes wrong, when, and how you know" }),
 						fix: Type.String({ description: "Markdown: the concrete change to make" }),
+						...(policy.earlier ? { differs: Type.Optional(Type.String({ description: "Only if it is close to an earlier point but another problem: how it differs, naming the id, such as: Not f2, that is about reading" })) } : {}),
 					}),
-					{ description: "Real problems only. Empty is fine" },
+					{ description: policy.earlier ? "Real problems that are new, so none of the earlier points. Empty is fine" : "Real problems only. Empty is fine" },
 				),
+				impact: points("What changes for users and for other code, at most 5. Empty if nothing does"),
+				breaking: points("What could break for whoever depends on this, at most 5. Empty means that you looked and there are no breaking changes"),
+				gaps: points("What is missing, such as tests, docs or cases that are not handled, at most 5. Empty if nothing is"),
+				...(policy.earlier
+					? {
+							earlier: Type.Array(
+								Type.Object({
+									id: Type.String({ description: "As in the list you were given, such as f1 or c2" }),
+									state: Type.Union(["fixed", "open", "gone"].map((v) => Type.Literal(v)), { description: "fixed, open (still there) or gone (no longer applies)" }),
+									proof: Type.String({ description: "One line: what the code does now, and where" }),
+									line: Type.Optional(Type.Integer({ description: "Where it is now, in the new version of its file" })),
+								}),
+								{ description: "Every point from the list of earlier findings and open review comments. None may be left out" },
+							),
+						}
+					: {}),
 				...(policy.tryout ? { tried: Type.String({ description: "Markdown, short: what you ran to try the change and what came of it, and what could not be run" }) } : {}),
 			}),
 			execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "review", p),

@@ -28,8 +28,8 @@ import { planIn } from '../lib/plan';
 import Picker from './Picker';
 import { modelOptions } from './ProjectSettings';
 import ProposalCard from './ProposalCard';
-import { PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
-import ReportView from './Report';
+import { Moved, PrChanges, postReview, usePr, type PrPageOf } from './PullRequest';
+import ReportView, { openPoints } from './Report';
 import Pages, { PageCard } from './Page';
 import { isPage, pagesOf } from '../lib/page';
 import { putAway } from './Today';
@@ -169,7 +169,7 @@ export default function RunView({
             {parent && <Under title={parent.title} onOpen={() => onStarted(parent.id)} />}
             <Bit icon={Folder} name="Project">{baseName(run.workspace)}</Bit>
             {run.autopilot && (run.autoHeld ? <Bit icon={Rocket} tone="amber" name="Autopilot goes on with your next message">Waits for you</Bit> : <Bit icon={Rocket} tone="violet" name="Autopilot" />)}
-            {run.model && <Bit icon={Cpu} name="Model">{run.model}</Bit>}
+            {run.model && <Bit icon={Cpu} name={`Model: ${run.model}`}>{run.model.split('/').pop()}</Bit>}
             {run.steps > 0 && <Bit icon={Footprints} name={plural(run.steps, 'step')}>{run.steps}</Bit>}
             {run.costUsd > 0 && <Bit icon={Coins} name="Cost">{money(run.costUsd)}</Bit>}
           </Bits>
@@ -194,9 +194,9 @@ export default function RunView({
             {run.pr?.state === 'OPEN' ? 'Update pull request' : 'Open pull request'}
           </button>
         )}
-        <button className="btn" title="Work on something on the side, below this task" onClick={onSub}>
+        <button className="btn" aria-label="Sub-thread" title="Sub-thread: work on something on the side, below this task" onClick={onSub}>
           <ListTree size={14} className="ink-violet" />
-          Sub-thread
+          <span className="if-room">Sub-thread</span>
         </button>
         <Menu items={menu} />
       </header>
@@ -209,7 +209,7 @@ export default function RunView({
             <button role="tab" aria-selected={tab === 'report'} onClick={() => setTab('report')}>
               <SearchCheck size={14} className="ink-sage" />
               Review
-              {report.findings.length > 0 && <span className="count">{report.findings.length}</span>}
+              {openPoints(report) > 0 && <span className="count">{openPoints(report)}</span>}
             </button>
           )}
           {pages.length > 0 && (
@@ -246,6 +246,7 @@ export default function RunView({
       <div key={tab} className="tab-body">
       {tab === 'report' && report ? (
         <>
+          {prUrl && <Moved run={run} pr={pr.pr} tota={tota} onOpen={onStarted} />}
           <ReportView report={report} onGo={prUrl ? goTo : undefined} pictures={pictures.length > 0 && pictures.map((m) => <Shot key={m.id} run={run.id} m={m} />)} />
           {proposals}
         </>
@@ -256,7 +257,7 @@ export default function RunView({
           <TaskTerminal run={run} tota={tota} />
         </Suspense>
       ) : tab === 'changes' && prUrl ? (
-        <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} />
+        <PrChanges from={pr} tota={tota} workspace={run.workspace} run={run} label={run.source!.label} focus={focus} onAsk={ask} onOpen={onStarted} />
       ) : tab === 'changes' && canEdit(run) ? (
         <ChangesTab run={run} tota={tota} messages={messages ?? []} form={prForm} setForm={setPrForm} />
       ) : (

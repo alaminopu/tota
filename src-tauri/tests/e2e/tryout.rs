@@ -46,7 +46,7 @@ async fn a_review_runs_the_code_out_of_reach_of_everything_else() {
         ("serve", json!({ "op": "start", "command": app, "port": port })),
         ("look", json!({ "url": "http://localhost:1/", "caption": "Someone else's app" })),
         ("look", json!({ "url": format!("http://localhost:{port}/"), "caption": "The app" })),
-        ("submit_review", json!({ "verdict": "approve", "summary": "Fine.", "walkthrough": [], "findings": [], "tried": "Ran it." })),
+        ("submit_review", json!({ "verdict": "approve", "summary": "Fine.", "walkthrough": [], "findings": [], "impact": [], "breaking": [], "gaps": [], "tried": "Ran it." })),
     ]);
     let id = t.start_with(&steps, "review", |r| (r.untrusted, r.tries) = (true, Some(sha.clone()))).await;
     let r = t.done(&id).await;
