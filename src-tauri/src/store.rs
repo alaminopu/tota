@@ -235,6 +235,8 @@ pub struct Before {
     pub told: bool,
     /// What is missing from the list, and why.
     pub miss: String,
+    /// The newest commit when the list was made. Empty: not known.
+    pub sha: String,
 }
 
 /// What a review found, in a form the app can lay out.

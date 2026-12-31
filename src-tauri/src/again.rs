@@ -29,17 +29,18 @@ pub async fn gather(e: &Engine, r: &Run) {
     // Its own report is an earlier one too, once there are new commits. One that ran the code stays with its commit.
     let moved = async {
         if r.report.is_none() || r.tries.is_some() {
-            return Some(false);
+            return Some((false, e.get_run(&r.id).ok()?.reviewed_sha.unwrap_or_default()));
         }
-        integrations::pr_head(e, &src.url, repo).await.map(|h| r.reviewed_sha.as_ref() != Some(&h))
+        integrations::pr_head(e, &src.url, repo).await.map(|h| (r.reviewed_sha.as_ref() != Some(&h), h))
     };
     let (talks, moved) = tokio::join!(talks, moved);
     let known = |kind: &str| r.before.items.iter().filter(|i| i.kind == kind).cloned().collect::<Vec<_>>();
     let others = e.runs_where(|o| o.id != r.id && o.mode == "review" && o.report.is_some() && o.source.as_ref().is_some_and(|s| s.url == src.url));
     // About the same commit its own findings are not from before, and what it was given then still is. If it can't be told
     // whether it is the same, they count as from before, so that none gets lost. Once it can, they don't any more.
-    let same_commit = moved == Some(false);
-    let own = r.report.clone().map(|own| if same_commit { Report { earlier: known("finding"), at: own.at, ..Default::default() } } else { own });
+    let same_commit = moved.as_ref().is_some_and(|(moved, _)| !moved);
+    let sha = moved.map(|(_, head)| head).unwrap_or_default();
+    let own = r.report.clone().map(|own| if same_commit { Report { earlier: corrected(known("finding"), &own.earlier), at: own.at, ..Default::default() } } else { own });
     // Of what several say about one thing the newest counts, whichever task it is from.
     let mut reports: Vec<&Report> = own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())).collect();
     reports.sort_by_key(|r| std::cmp::Reverse(r.at));
@@ -67,7 +68,7 @@ pub async fn gather(e: &Engine, r: &Run) {
     let all: Vec<String> = [count("finding", "earlier finding"), count("comment", "open review comment")].into_iter().flatten().collect();
     e.update(&r.id, |r| {
         r.heard_others |= items.iter().any(|i| i.kind == "comment");
-        r.before = Before { told: r.before.told && !new, items, miss: miss.clone() };
+        r.before = Before { told: r.before.told && !new, items, miss: miss.clone(), sha };
     });
     if new && !all.is_empty() {
         e.say(&r.id, "info", format!("This review goes through {}.", all.join(" and ")));
@@ -119,6 +120,21 @@ fn earlier<'a>(reports: impl Iterator<Item = &'a Report>) -> Vec<Earlier> {
         out.extend(here);
     }
     out.into_iter().map(|(_, i)| Earlier { proof: String::new(), ..i }).collect()
+}
+
+/// What it was given, at the lines where it found them.
+fn corrected(mut given: Vec<Earlier>, answered: &[Earlier]) -> Vec<Earlier> {
+    for i in &mut given {
+        if let Some(a) = answered.iter().find(|a| a.id == i.id && a.line.is_some() && same(a, i) && a.detail == i.detail) {
+            (i.line, i.sha) = (a.line, a.sha.clone());
+        }
+    }
+    given
+}
+
+/// The commit a review is about, if the list and what the agent read since agree on it.
+pub fn commit(read: Option<&str>, before: &Before) -> String {
+    read.filter(|sha| *sha == before.sha).unwrap_or_default().into()
 }
 
 /// How many lines are between two places. Without a line it can't be told.
@@ -342,6 +358,16 @@ mod tests {
         let line = |sha: &str| answers(&items, sha, &done).unwrap()[0].line;
         assert!(items[0].line.is_some() && line("a") == items[0].line);
         assert_eq!((line("b"), line("")), (None, None));
+
+        // Where the agent found it counts from then on, for that one only.
+        let two = vec![items[0].clone(), Earlier { id: "f2".into(), detail: "Another place".into(), ..items[0].clone() }];
+        let moved = answers(&items, "a", &json!({ "earlier": [{ "id": "f1", "state": "open", "proof": "It moved.", "line": 77 }] })).unwrap();
+        let now = corrected(two, &moved);
+        assert_eq!((now[0].line, now[0].sha.as_str(), now[1].line), (Some(77), "a", items[0].line));
+
+        // When the pull request went on and the agent may have read either commit, nobody can say.
+        let run = |read: &str, newest: &str| commit(Some(read), &Before { sha: newest.into(), ..Default::default() });
+        assert_eq!((run("a", "a").as_str(), run("a", "b").as_str(), run("a", "").as_str()), ("a", "", ""));
     }
 
     #[test]
