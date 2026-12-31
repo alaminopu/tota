@@ -454,10 +454,11 @@ async fn a_second_review_goes_through_what_was_said_before() {
 
     // The first task goes on again. What another review found meanwhile counts, also on the same commit.
     std::fs::write(dir.join("api-graphql"), page(json!([]))).unwrap();
-    for sha in ["a", "b"] {
+    // Its own finding, which that one took over, only does with new commits.
+    for (sha, n) in [("a", 1), ("b", 2)] {
         head(sha);
         let points = goes_on().await;
-        assert!(points.len() == 2 && points.contains(&"New".to_string()), "{sha}: {points:?}");
+        assert!(points.len() == n && points.contains(&"New".to_string()), "{sha}: {points:?}");
     }
 
     let log = std::fs::read_to_string(t.repo.join("../gh.log")).unwrap();

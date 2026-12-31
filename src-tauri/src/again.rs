@@ -38,14 +38,14 @@ pub async fn gather(e: &Engine, r: &Run) {
     let others = e.runs_where(|o| o.id != r.id && o.mode == "review" && o.report.is_some() && o.source.as_ref().is_some_and(|s| s.url == src.url));
     // About the same commit its own findings are not from before, and what it was given then still is. If it can't be told
     // whether it is the same, they count as from before, so that none gets lost. Once it can, they don't any more.
-    let own = r.report.clone().map(|own| {
-        if moved != Some(false) {
-            return own;
-        }
-        let mine = |i: &Earlier| own.findings.iter().any(|f| f.file == i.file && f.line == i.line && f.title == i.title && f.detail == i.detail);
-        Report { earlier: known("finding").into_iter().filter(|i| !mine(i)).collect(), ..Default::default() }
-    });
-    let findings = earlier(own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())));
+    let same_commit = moved == Some(false);
+    let own = r.report.clone().map(|own| if same_commit { Report { earlier: known("finding"), ..Default::default() } } else { own });
+    let mut findings = earlier(own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())));
+    if same_commit {
+        // Also not when another review took one over. Its words stay, and its line may be left out.
+        let mine: Vec<&Finding> = r.report.iter().flat_map(|own| &own.findings).collect();
+        findings.retain(|i| !mine.iter().any(|f| f.file == i.file && f.title == i.title && f.detail == i.detail && (i.line.is_none() || i.line == f.line)));
+    }
     let (comments, mut miss) = match talks {
         Ok(talks) => (talks.iter().map(comment).collect(), String::new()),
         Err(why) => (known("comment"), format!("The open review comments could not be read, so this review does not go through them. {}", line(&why, 300))),
