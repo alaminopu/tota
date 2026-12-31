@@ -14,7 +14,7 @@ import RoutineHistory from './RoutineHistory';
 import { Act, Bit, Bits, Hint } from './marks';
 import { Empty, Menu, ModeIcon, Toggle } from './ui';
 
-const blank = (workspace: string): Routine => ({
+export const blank = (workspace: string): Routine => ({
   id: '',
   title: '',
   enabled: true,
@@ -29,7 +29,7 @@ const WEEKDAYS = [1, 2, 3, 4, 5];
 /** Only such a routine can start other work, so only there it is a question. */
 export const plans = (r: Pick<Routine, 'startsWork' | 'title' | 'instruction'>) => !!r.startsWork || r.title === PLAN_TITLE || r.instruction.includes(planFor(false).prompt.split('?')[0]) || /\byour_day\b|\bplan (my|the|your) day\b/i.test(`${r.title} ${r.instruction}`);
 
-const TEMPLATES: { name: string; title: string; mode: Mode; workflow?: string; instruction: string; trigger: Partial<Trigger> }[] = [
+export const TEMPLATES: { name: string; title: string; mode: Mode; workflow?: string; instruction: string; trigger: Partial<Trigger> }[] = [
   {
     name: 'Review new pull requests',
     title: 'Review new pull requests',
@@ -76,7 +76,7 @@ const TEMPLATES: { name: string; title: string; mode: Mode; workflow?: string; i
 ];
 
 /** The routine as the template has it, in the project already chosen. */
-const fill = (r: Routine, { title, mode, instruction, trigger }: (typeof TEMPLATES)[number]): Routine => ({ ...blank(r.workspace), title, mode, instruction, trigger: { ...blank('').trigger, ...trigger } });
+export const fill = (r: Routine, { name: _, trigger, ...rest }: (typeof TEMPLATES)[number]): Routine => ({ ...blank(r.workspace), ...rest, trigger: { ...blank('').trigger, ...trigger } });
 
 const Templates = ({ onPick }: { onPick: (t: (typeof TEMPLATES)[number]) => void }) =>
   TEMPLATES.map((t) => (
