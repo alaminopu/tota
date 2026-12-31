@@ -1213,6 +1213,7 @@ pub fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn a_jira_project_typed_twice_is_one() {
@@ -1245,5 +1246,29 @@ mod tests {
         // Settings saved before projects had their own.
         let old: WorkspaceConfig = serde_json::from_str(r#"{"setupCommand":"x","autoMerge":true}"#).unwrap();
         assert!(old.levels.is_none() && old.auto_merge && old.model.is_empty());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..Default::default() })]
+
+        /// The day view leaves nothing out of a long log, also when the clock went back a little.
+        #[test]
+        fn a_log_is_read_whole(steps in proptest::collection::vec(-1_200_000i64..3_000_000, 1..60), wide in 1usize..6_000, from in 0u64..60_000_000, len in 0u64..60_000_000) {
+            let file = std::env::temp_dir().join(format!("tota-log-{}-{:?}", std::process::id(), std::thread::current().id()));
+            let (mut at, mut text, mut all) = (5_000_000i64, String::new(), vec![]);
+            for s in steps {
+                at = (at + s).max(0);
+                all.push(at as u64);
+                text += &format!("{}\n", serde_json::json!({ "at": at, "action": "a", "detail": "x".repeat(wide) }));
+            }
+            std::fs::write(&file, text).unwrap();
+            let got: Vec<u64> = audit_between(&file, from, from + len).unwrap().iter().map(|a| a.at).collect();
+            let mut want: Vec<u64> = all.iter().copied().filter(|a| (from..from + len).contains(a)).collect();
+            want.sort_unstable();
+            // Only if the clock never went back by more than what is allowed for.
+            let back = all.iter().scan(0, |top, a| { *top = (*top).max(*a); Some(*top - a) }).max().unwrap_or(0);
+            prop_assume!(back < CLOCK_SLACK);
+            prop_assert_eq!(got, want);
+        }
     }
 }

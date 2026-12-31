@@ -360,6 +360,7 @@ fn wait(mut child: Box<dyn Child + Send + Sync>, master: Arc<Mutex<Option<Box<dy
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn a_letter_in_two_parts_stays_one() {
@@ -407,5 +408,26 @@ mod tests {
         let mut short = "one\n".to_string();
         trim(&mut short);
         assert_eq!(short, "one\n");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2_000, failure_persistence: None, ..Default::default() })]
+
+        /// However it is cut in pieces, the text stays the same.
+        #[test]
+        fn letters_stay_whole(text in "([a-z]|\\PC){0,60}", cuts in proptest::collection::vec(1usize..9, 1..40)) {
+            let (bytes, mut fresh, mut out, mut at) = (text.as_bytes(), vec![], String::new(), 0);
+            for n in cuts {
+                let to = (at + n).min(bytes.len());
+                fresh.extend_from_slice(&bytes[at..to]);
+                at = to;
+                out += &text_of(&mut fresh, false);
+            }
+            fresh.extend_from_slice(&bytes[at..]);
+            while !fresh.is_empty() {
+                out += &text_of(&mut fresh, true);
+            }
+            prop_assert_eq!(out, text);
+        }
     }
 }

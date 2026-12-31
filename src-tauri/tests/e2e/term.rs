@@ -20,9 +20,15 @@ fn open(name: &str) -> Option<(T, Heard)> {
 }
 
 async fn until(what: &str, mut f: impl FnMut() -> bool) {
-    for _ in 0..600 {
+    // A busy machine can take long to say much. That is fine as long as more comes.
+    let (start, mut last, mut heard) = (std::time::Instant::now(), std::time::Instant::now(), 0);
+    while last.elapsed() < Duration::from_secs(30) && start.elapsed() < Duration::from_secs(180) {
         if f() {
             return;
+        }
+        let now = SAID.lock().unwrap().len();
+        if now != heard {
+            (last, heard) = (std::time::Instant::now(), now);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
