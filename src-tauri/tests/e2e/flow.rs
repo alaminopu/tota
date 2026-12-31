@@ -187,7 +187,7 @@ async fn a_failing_check_goes_back_before_anyone_reviews() {
     assert_eq!((r.status, state(&r, "test"), state(&r, "review"), reviews("check")), (Status::Review, State::Done, State::Done, 1), "{r:#?}");
     assert_eq!(marks(&r).iter().map(|m| m.1).collect::<Vec<_>>(), [State::Done, State::Failed, State::Done, State::Now, State::Done], "{r:#?}");
     // Where the sandbox holds it, Tota runs the check itself.
-    assert_eq!(tool(&r, "check").len(), if cfg!(target_os = "macos") { 2 } else { 0 });
+    assert_eq!(tool(&r, "check").len(), if boxed() { 2 } else { 0 });
 
     // Each command of a task that goes by others' words is the user's to allow. So Tota runs none, but wants to have seen it.
     let work = json!([[plan(), write("good.txt", "x\n")], [bash("cat good.txt")]]);
@@ -324,7 +324,7 @@ async fn the_user_can_step_in_during_the_review() {
 
     // Clicked twice, it skips the check alone. The second click is not for the reviewer, and doesn't end the task.
     // Only in the sandbox does Tota run the check itself.
-    if cfg!(target_os = "macos") {
+    if boxed() {
         t.checks_with("sleep 60").await;
         let id = t.flows(&flow("twice", json!([[plan(), write("d.txt", "x\n")]]), json!([fine()])), |_| {}).await;
         t.until(&id, "the check", |r| state(r, "test") == State::Now).await;

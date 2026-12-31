@@ -826,7 +826,7 @@ pub async fn pr_status(e: &Engine, url: &str, cwd: &Path) -> Result<PullRequest,
     if let Some(mr) = gitlab::at(e, url)? {
         return mr.status().await;
     }
-    let raw = run("gh", &["pr", "view", url, "--json", "url,number,state,isDraft,statusCheckRollup,reviewDecision,mergeable,baseRefName"], cwd).await?;
+    let raw = run("gh", &["pr", "view", url, "--json", "url,number,state,isDraft,statusCheckRollup,reviewDecision,mergeable,baseRefName,mergedAt"], cwd).await?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     Ok(PullRequest {
         url: text(&v["url"]),
@@ -839,6 +839,7 @@ pub async fn pr_status(e: &Engine, url: &str, cwd: &Path) -> Result<PullRequest,
         conflicts: v["mergeable"] == "CONFLICTING",
         base: text(&v["baseRefName"]),
         checked_at: now_ms(),
+        merged_at: crate::desk::iso_time(&text(&v["mergedAt"])),
     })
 }
 

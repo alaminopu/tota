@@ -10,6 +10,7 @@ import { nested, settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
 import { useDay, useSeen } from '../lib/useTota';
 import { AutomationCard } from './Automation';
+import Brief from './Brief';
 import DayPlan, { PlanButton } from './DayPlan';
 import DayStrip from './DayStrip';
 import DeskList from './DeskList';
@@ -226,6 +227,7 @@ export function Board({
         </div>
       )}
 
+      {!project && <Brief tota={tota} onOpen={onOpen} onPr={onPr} />}
       {!project && <DayPlan tota={tota} onOpen={onOpen} onPr={onPr} onAgain keys={keys} reviewing={!!review.at} />}
 
       {needs.length > 0 && (

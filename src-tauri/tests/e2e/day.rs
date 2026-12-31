@@ -28,7 +28,7 @@ fn link(name: &str) -> String {
 }
 
 /// Noon, so that a test never straddles a change of the clock.
-fn noon(date: &str) -> u64 {
+pub fn noon(date: &str) -> u64 {
     let at = date.parse::<NaiveDate>().unwrap().and_hms_opt(12, 0, 0).unwrap();
     Local.from_local_datetime(&at).earliest().unwrap().timestamp_millis() as u64
 }
