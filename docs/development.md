@@ -19,9 +19,11 @@ just install        # the latest main from GitHub; your branch and files are lef
 just install here   # this folder as it is, with changes you have not committed
 ```
 
-Build files are in `src-tauri/target`. If that folder grows, `just tidy` removes what older versions and other copies of the code left there. The next build takes about half a minute longer.
-
 This closes Tota and any development version, replaces the app in Applications and removes the leftover build, so only one Tota shows up. Settings and tasks stay. It stops if tasks are running or waiting for you; `--force` goes ahead anyway. Without just, run `scripts/install.sh`.
+
+## The build folder
+
+Build files are in `src-tauri/target`, and add up over time. `just tidy` removes those of development builds. The next build then starts from nothing, which takes a minute or two.
 
 ## Tests inside a Tota task
 

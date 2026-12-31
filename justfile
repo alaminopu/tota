@@ -19,6 +19,6 @@ test:
     bun test tests
     cargo test --manifest-path src-tauri/Cargo.toml
 
-# Free the space that builds of older versions and other copies of the code left behind.
+# Remove all development builds, to free their space.
 tidy:
-    cargo clean --manifest-path src-tauri/Cargo.toml --package tota
+    cargo clean --manifest-path src-tauri/Cargo.toml --profile dev
