@@ -4,6 +4,10 @@ export type Access = 'read' | 'plan' | 'edit' | 'free' | 'auto';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
 
 export interface Message {
+  /** A step of the workflow that began or ended here. */
+  step?: FlowStep;
+  /** From the agent that checks the change, not the one that made it. */
+  reviewer?: boolean;
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'change';
   text: string;
@@ -121,6 +125,8 @@ export interface DeskConfig {
   projects: Record<string, string>;
   /** Your instructions for each kind of work. */
   notes?: Partial<Record<keyof WorkLevels, string>>;
+  /** The workflow of the tasks for issues and errors. Unset: the project's, and Bug fix. */
+  workflows?: { issues?: string; errors?: string };
   slackUser: string;
 }
 
@@ -166,6 +172,31 @@ export interface PlanStep {
   source?: Source | null;
 }
 
+/** A decision, or something you still have to get back to, that an agent kept from your last days. */
+export interface Note {
+  id: string;
+  kind: 'decision' | 'follow_up';
+  text: string;
+  who: string;
+  /** Where it came from: a task by its id, or a desk item by its key. */
+  from: Omit<PlanStep, 'why'>;
+  /** The local date it is from. */
+  day: string;
+  at: number;
+  /** When you ticked it off. */
+  doneAt?: number | null;
+}
+
+/** The last day you worked, in short. */
+export interface Brief {
+  /** Local date. Empty if there is none. */
+  day: string;
+  recap: string;
+  facts: { finished: number; failed: number; opened: number; merged: number; sent: number };
+  decisions: Note[];
+  followUps: Note[];
+}
+
 export interface Desk {
   checkedAt: number;
   items: DeskItem[];
@@ -177,6 +208,8 @@ export interface Desk {
   teamNote: string;
   /** Today's order, if you asked for one. */
   plan?: { at: number; runId: string; intro: string; steps: PlanStep[] } | null;
+  /** Missing when there is nothing to show. */
+  brief?: Brief | null;
 }
 
 export interface CalEvent {
@@ -198,7 +231,61 @@ export interface Day {
   spentUsd: number;
 }
 
+export interface FlowStep {
+  /** plan, reproduce, code, test, fix or pr. Anything else is a review. */
+  id: string;
+  name: string;
+  state: 'done' | 'now' | 'todo' | 'failed' | 'skipped';
+  note?: string;
+}
+
+/** Something that has to be true when the task is done. */
+export interface FlowGoal {
+  text: string;
+  /** Empty until the reviewer looked. */
+  met: 'yes' | 'no' | 'unsure' | '';
+  proof: string;
+}
+
+/** What a task goes through before its pull request. */
+export interface Workflow {
+  id: string;
+  name: string;
+  /** bug: it is shown with a failing test before the fix. plan: it starts with a plan. */
+  start: 'plan' | 'bug';
+  /** For the agent that does the work. */
+  notes: string;
+  /** Run the project's check. */
+  test: boolean;
+  /** Each by a fresh agent, one after the other. */
+  reviews: FlowReview[];
+  /** How often it goes back before you are asked. */
+  rounds: number;
+}
+
+export interface FlowReview {
+  id: string;
+  name: string;
+  notes: string;
+  /** Empty: the task's own. */
+  model: string;
+}
+
+export interface Flow {
+  kind: 'feature' | 'bug';
+  by?: Workflow;
+  steps: FlowStep[];
+  goals: FlowGoal[];
+  round: number;
+  /** Why it waits for you. */
+  held: string;
+  /** The step that found the last problem. */
+  failedAt?: string;
+}
+
 export interface Run {
+  /** The steps it goes through, if it has a workflow. */
+  flow?: Flow;
   /** Its place in the project's queue, lowest first, until its turn. */
   line?: number | null;
   /** What the first one in the queue waits for. */
@@ -340,6 +427,8 @@ export interface ProjectConfig {
   model?: string;
   /** What a new Code task may do. Empty: edit. */
   access?: Access | '';
+  /** The workflow of a new Code task. Empty: Feature. `none`: none. */
+  workflow?: string;
   /** Reviews of pull requests from this repository run their code. */
   runReviews?: boolean;
   /** It was just added, and waits to be set up. */
@@ -380,6 +469,8 @@ export interface Config {
   agent: string;
   claudeModel: string;
   claudeEffort: string;
+  /** The ones you made or changed. */
+  workflows?: Workflow[];
   desk: DeskConfig;
   /** Inbox items the user put away, and when. Newer activity brings them back. */
   inboxDismissed: Record<string, number>;
@@ -420,6 +511,8 @@ export interface Routine {
   instruction: string;
   mode: Mode;
   autopilot?: boolean;
+  /** For Code: a workflow. Empty: none. */
+  workflow?: string;
   /** For Ask: what it picks from the user's day starts without asking. */
   startsWork?: boolean;
   createdAt: number;
@@ -576,6 +669,8 @@ export interface StartRequest {
   noAsk?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
+  /** The id of the workflow of a Code task, or `usual` for the project's. Unset: none. */
+  flow?: string;
   /** Makes it a sub-thread of that task. */
   parent?: string;
 }

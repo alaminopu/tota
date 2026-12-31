@@ -1,0 +1,20 @@
+[
+  {
+    "id": "feature",
+    "name": "Feature",
+    "start": "plan",
+    "notes": "",
+    "test": true,
+    "reviews": [{ "id": "review", "name": "Review", "notes": "", "model": "" }],
+    "rounds": 3
+  },
+  {
+    "id": "bug",
+    "name": "Bug fix",
+    "start": "bug",
+    "notes": "",
+    "test": true,
+    "reviews": [{ "id": "review", "name": "Review", "notes": "", "model": "" }],
+    "rounds": 3
+  }
+]

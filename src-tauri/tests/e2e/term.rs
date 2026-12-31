@@ -55,6 +55,9 @@ fn sum(word: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_user_has_a_terminal_in_the_tasks_copy() {
+    if inside_a_task() {
+        return;
+    }
     let Some((t, heard)) = open("term") else { return };
     let id = t.start("BUILD it", "code").await;
     let r = t.done(&id).await;

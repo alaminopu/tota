@@ -29,6 +29,8 @@ export const api = {
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   /** `now` and `remove` take one task, `order` a project's whole queue. */
   changeQueue: (op: 'now' | 'remove' | 'order', ids: string[]) => invoke<void>('change_queue', { op, ids }),
+  /** Goes on without waiting for the tests or the review. */
+  skipStep: (id: string) => invoke<void>('skip_step', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),
   send: (id: string, text: string, edits?: { planFirst: boolean; autopilot: boolean; noAsk: boolean; includeUncommitted: boolean }, pictures: string[] = []) => invoke<void>('send_message', { id, text, edits, pictures }),
   tryAgain: (id: string, model?: string) => invoke<void>('try_again', { id, model }),
@@ -70,6 +72,8 @@ export const api = {
   desk: () => invoke<T.Desk>('get_desk'),
   refreshDesk: () => invoke<void>('refresh_desk'),
   clearPlan: () => invoke<void>('clear_plan'),
+  /** Ticks a follow-up off, takes that back, or takes a decision or follow-up away. */
+  changeNote: (id: string, op: 'done' | 'open' | 'remove') => invoke<void>('change_note', { id, op }),
   startDeskItem: (key: string) => invoke<T.Run>('start_desk_item', { key }),
   dismissDeskItem: (key: string, away: boolean) => invoke<void>('dismiss_desk_item', { key, away }),
   slackChannels: () => invoke<{ id: string; name: string }[]>('slack_channels'),

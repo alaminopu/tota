@@ -45,6 +45,8 @@ pub struct Config {
     /// For Claude Code. Empty: its own choice.
     pub claude_model: String,
     pub claude_effort: String,
+    /// Workflows the user made or changed. See `workflow`.
+    pub workflows: Vec<crate::workflow::Workflow>,
     /// What Tota does by itself with the user's work.
     pub desk: DeskConfig,
     /// Inbox items the user put away, and when. Newer activity brings them back.
@@ -82,6 +84,7 @@ impl Default for Config {
             agent: String::new(),
             claude_model: String::new(),
             claude_effort: String::new(),
+            workflows: vec![],
             desk: DeskConfig::default(),
             inbox_dismissed: BTreeMap::new(),
         }
@@ -122,6 +125,8 @@ pub struct DeskConfig {
     pub projects: BTreeMap<String, String>,
     /// What the user wants done for each kind of work, by the names of the levels (`reviews`, `errors`).
     pub notes: BTreeMap<String, String>,
+    /// The workflow of the tasks for issues and errors, by those names. Unset: the project's for issues, Bug fix for errors.
+    pub workflows: BTreeMap<String, String>,
     /// The user's own Slack member id.
     pub slack_user: String,
     /// List direct messages too, and new replies in threads the user wrote in. They never start a task by themselves.
@@ -141,6 +146,7 @@ impl Default for DeskConfig {
             per_day: 12,
             projects: BTreeMap::new(),
             notes: BTreeMap::new(),
+            workflows: BTreeMap::new(),
             slack_user: String::new(),
             slack_direct: true,
             slack_threads: true,
@@ -219,6 +225,8 @@ pub struct WorkspaceConfig {
     pub model: String,
     /// What a new Code task may do, as the task box calls it. Empty: edit.
     pub access: String,
+    /// The workflow of a new Code task. Empty: Feature. `none`: none.
+    pub workflow: String,
     /// Reviews of pull requests from this repository run their code. See `tryout`.
     pub run_reviews: bool,
     /// It was just added, and waits to be set up.
@@ -415,6 +423,8 @@ pub struct Routine {
     pub mode: String,
     /// For Code: open and look after the pull request without asking.
     pub autopilot: bool,
+    /// For Code: a workflow. Empty: none.
+    pub workflow: String,
     /// For Ask: what it picks from the user's day starts without asking.
     pub starts_work: bool,
     pub created_at: u64,
@@ -507,6 +517,12 @@ pub struct Message {
     /// What the agent changed about Tota itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<Change>,
+    /// A step of the task's workflow that began or ended here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<crate::flow::Step>,
+    /// Said or done by the one that checks the change, not by the one that made it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reviewer: bool,
 }
 
 /// A review comment the agent was given.
@@ -664,6 +680,8 @@ pub struct PullRequest {
     /// The branch it goes to.
     pub base: String,
     pub checked_at: u64,
+    /// 0 while it isn't, and for those merged before this was noted.
+    pub merged_at: u64,
 }
 
 /// The newest commits of the branch a pull request goes to, brought into the task's copy.
@@ -842,6 +860,9 @@ pub struct Run {
     /// When it started from the queue.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_at: Option<u64>,
+    /// The steps it goes through before its pull request. See `flow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<crate::flow::Flow>,
     /// The user put this task out of sight. It comes back when it goes on.
     #[serde(default)]
     pub archived: bool,
@@ -925,6 +946,9 @@ pub struct AuditEntry {
     pub detail: String,
     #[serde(default)]
     pub run_id: Option<String>,
+    /// What the user wrote with an answer. `detail` ends with it too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback: String,
 }
 
 pub struct Paths {

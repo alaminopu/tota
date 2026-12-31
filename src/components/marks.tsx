@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { AlertTriangle, AtSign, CalendarCheck, CornerDownRight, ListTree, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderCog, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, ListOrdered, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, HeartHandshake, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
+import { FlaskConical, AlertTriangle, AtSign, CalendarCheck, CornerDownRight, ListTree, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderCog, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, ListOrdered, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, HeartHandshake, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
 import type { DeskItem, PrTarget, Run } from '../lib/types';
 import { itemState, type BriefKind, type BriefPart } from '../lib/desk';
 import { baseName, isActive, plural, statusText } from '../lib/format';
@@ -179,7 +179,7 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, github: GitPullRequest, setup: Hammer,
-  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, show_page: Presentation, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: ListTree, your_day: CalendarCheck, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText, tota_projects: FolderCog, tota_tasks: ListOrdered, tota_connections: Plug,
+  submit_evidence: ClipboardCheck, submit_review: SearchCheck, submit_verdict: SearchCheck, show_bug: Bug, check: FlaskConical, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, show_page: Presentation, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: ListTree, your_day: CalendarCheck, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText, tota_projects: FolderCog, tota_tasks: ListOrdered, tota_connections: Plug,
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
@@ -188,7 +188,7 @@ const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
   look_after: [HeartHandshake, 'sage'], look_after_off: [HeartHandshake, ''], answer_comments: [MessageSquareReply, 'sage'],
   autopilot_fix: [Wrench, 'amber'], autopilot_stopped: [Ban, 'coral'], post_review: [SearchCheck, 'sage'], report_back: [Link2, 'blue'], slack_reply: [MessageSquareReply, 'violet'],
   linear_issue: [CirclePlus, 'amber'], jira_issue: [CirclePlus, 'amber'], github_issue: [CirclePlus, 'amber'], gitlab_issue: [CirclePlus, 'amber'],
-  linear_comment: [MessageSquareText, 'violet'], jira_comment: [MessageSquareText, 'violet'], sentry_comment: [MessageSquareText, 'violet'],
+  linear_comment: [MessageSquareText, 'violet'], jira_comment: [MessageSquareText, 'violet'], sentry_comment: [MessageSquareText, 'violet'], github_comment: [MessageSquareText, 'violet'],
   discard: [Trash2, ''], pause_all: [Pause, 'coral'], resume_all: [Play, 'sage'],
 };
 export function ActionIcon({ action }: { action: string }) {

@@ -4,9 +4,10 @@ mod ics;
 mod zones;
 
 use crate::engine::Engine;
+use crate::plan::only_plans;
 use crate::store::{AuditEntry, Run, read_audit_between};
 use crate::util::now_ms;
-use chrono::{Local, NaiveDate};
+use chrono::{Local, NaiveDate, TimeZone};
 use ics::Feed;
 use reqwest::{StatusCode, Url};
 use serde::Serialize;
@@ -59,8 +60,7 @@ pub struct Day {
 
 pub async fn day(e: &Engine, date: &str) -> Result<Day, String> {
     let when = parse_date(date)?;
-    let (from, to) = ics::bounds(when, &Local).ok_or("Tota can't show that date.")?;
-    let (from, to) = (from.max(0) as u64, to.max(0) as u64);
+    let (from, to) = span(when).ok_or("Tota can't show that date.")?;
 
     let log = read_audit_between(&e.paths, from, to);
     let touched: HashSet<&str> = log.iter().filter_map(|a| a.run_id.as_deref()).collect();
@@ -77,6 +77,42 @@ pub async fn day(e: &Engine, date: &str) -> Result<Day, String> {
         moments: moments(log),
         spent_usd: e.spend_by_day().get(date).copied().unwrap_or(0.0),
     })
+}
+
+/// When a day starts here, and when the next one does.
+pub(crate) fn span(date: NaiveDate) -> Option<(u64, u64)> {
+    let (from, to) = ics::bounds(date, &Local)?;
+    Some((from.max(0) as u64, to.max(0) as u64))
+}
+
+/// The latest day before `before` on which something happened, which on a Monday is usually Friday.
+pub(crate) fn last_worked(e: &Engine, before: NaiveDate) -> Option<NaiveDate> {
+    let until = span(before)?.0;
+    let mut planned = HashSet::new();
+    let newest = e.pick_runs(|r| {
+        if only_plans(r) {
+            planned.insert(r.id.clone());
+        }
+        worked_at(r).filter(|at| *at < until).max()
+    });
+    let newest = newest.into_iter().max().unwrap_or(0);
+    // The log can be long, and only what is newer still matters.
+    let log = read_audit_between(&e.paths, newest, until);
+    let done = |a: &&AuditEntry| !matches!(a.action.as_str(), "pause_all" | "resume_all") && !a.run_id.as_ref().is_some_and(|id| planned.contains(id));
+    let last = log.iter().filter(done).map(|a| a.at).max().unwrap_or(0).max(newest);
+    Local.timestamp_millis_opt(last as i64).single().filter(|_| last > 0).map(|t| t.date_naive())
+}
+
+/// When something was done in a task. Planning a day is not working on it: a routine does that on a free day too.
+fn worked_at(r: &Run) -> impl Iterator<Item = u64> {
+    let plans = only_plans(r);
+    let mut asked = 0;
+    let later = r.messages.iter().filter(move |m| {
+        let said = m.role == "user" && m.from.is_none();
+        asked += usize::from(said);
+        !plans || (said && asked > 1)
+    });
+    (!plans).then_some(r.created_at).into_iter().chain(later.map(|m| m.at))
 }
 
 fn parse_date(date: &str) -> Result<NaiveDate, String> {
@@ -270,7 +306,7 @@ mod tests {
 
     #[test]
     fn moments_leave_out_what_nobody_misses() {
-        let entry = |at, action: &str, run: &str| AuditEntry { at, action: action.into(), detail: String::new(), run_id: Some(run.into()) };
+        let entry = |at, action: &str, run: &str| AuditEntry { at, action: action.into(), detail: String::new(), run_id: Some(run.into()), feedback: String::new() };
         let log = vec![entry(3, "open_pr", "a"), entry(1, "command", "a"), entry(2, "push", "a"), entry(4, "push", "b"), entry(5, "pause_all", "a")];
         let all: Vec<_> = moments(log).into_iter().map(|m| (m.at, m.action)).collect();
         assert_eq!(all, [(3, "open_pr".to_string()), (4, "push".to_string())]);

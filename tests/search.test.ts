@@ -30,6 +30,9 @@ test('every setting can be found, under the name on its row and on the right tab
   const rows = Object.entries(tabs).flatMap(([tab, src]) =>
     [...src.matchAll(/<Setting\b(?:(?!<Setting\b)[\s\S])*?\btitle=(?:"([^"]+)"|\{\w+ \? '([^']+)' : '([^']+)'\})/g)].flatMap((m) => m.slice(1).filter(Boolean).map((name) => `${tab}: ${name}`)),
   );
+  // They are cards, and what is in them has the same name in each.
+  expect(await read('Workflows')).toContain('data-setting="Workflows"');
+  rows.push('workflows: Workflows');
   expect(rows.length).toBeGreaterThan(18);
   expect(SETTINGS.map(([name, tab]) => `${tab}: ${name}`).sort()).toEqual([...new Set(rows)].sort());
   // Names that come from data need a list of their own in Search.tsx. These have one, or are not settings to look for.

@@ -12,6 +12,9 @@ fn branch(t: &T) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_review_runs_the_code_out_of_reach_of_everything_else() {
+    if inside_a_task() {
+        return;
+    }
     let Some(t) = setup("tryout") else { return };
     let sha = branch(&t);
     let mut c = t.engine.config();

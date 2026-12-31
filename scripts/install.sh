@@ -182,4 +182,5 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/C
 say "Installed Tota $version in $apps"
 others=$(other_copies)
 [ -z "$others" ] || printf 'There are other copies of Tota on this Mac. Delete them if you do not need them:\n%s\n' "$others"
-[ -n "${TOTA_NO_OPEN:-}" ] || open "$app"
+# What is set in this terminal, such as where Rust builds go, is not for the app and every task in it.
+[ -n "${TOTA_NO_OPEN:-}" ] || env -i HOME="$HOME" USER="${USER:-}" PATH=/usr/bin:/bin open "$app"

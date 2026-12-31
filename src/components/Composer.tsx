@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, CheckCheck, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, ListPlus, Pencil, Rocket } from 'lucide-react';
-import type { Access, Mode, Run } from '../lib/types';
+import { ArrowUp, Bug, Sparkles, CheckCheck, Workflow as WorkflowIcon, Eye, EyeOff, Folder, GitBranch, ImagePlus, Hand, ListChecks, ListPlus, Pencil, Rocket, Zap } from 'lucide-react';
+import type { Access, Mode, Run, Workflow } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { plansDay } from '../lib/plan';
+import { NONE, stepsOf, TOTAS, USUAL, usualOf, workflowsOf } from '../lib/flow';
 import { baseName, canEdit, isActive, plural } from '../lib/format';
 import { blindModel, MAX_PICTURES, ONLY_PICTURES, picturesIn, readPicture, type Picture } from '../lib/pictures';
 import Picker from './Picker';
 import { Waiting } from './Pictures';
-import { ModeIcon, useMarker, radio, radioKeys } from './ui';
+import { ModeIcon } from './ui';
 
 const HINTS: Record<Mode, string> = {
   code: 'Describe a change to make',
@@ -44,11 +45,38 @@ export const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note
   },
 };
 
+export const FlowIcon = ({ w, size = 14 }: { w: Workflow; size?: number }) => (w.id === 'feature' ? <Sparkles size={size} /> : w.start === 'bug' ? <Bug size={size} /> : <WorkflowIcon size={size} />);
+
+/** In a line: its own steps between the start and the pull request. */
+export function noteOf(w: Workflow): string {
+  const names = stepsOf(w).filter((s) => !['pr', ...(w.start === 'bug' ? [] : ['fix'])].includes(s.id)).map((s, i) => (i ? s.name.toLowerCase() : s.name));
+  return names.join(', ');
+}
+
+/** The workflows to choose from, for a setting. */
+export function FlowPicker({ tota, label, value, onChange, usual }: { tota: Tota; label: string; value: string; onChange: (id: string) => void; /** Offer the project's own as well. */ usual?: boolean }) {
+  const all = workflowsOf(tota.config);
+  const known = [NONE, ...(usual ? [USUAL] : [])].includes(value) || all.some((w) => w.id === value);
+  return (
+    <Picker
+      below
+      label={label}
+      value={known ? value : TOTAS[0].id}
+      options={[
+        ...(usual ? [{ value: USUAL, label: 'As the project', icon: <Folder size={14} />, note: 'What new tasks there start with' }] : []),
+        ...all.map((w) => ({ value: w.id, label: w.name, icon: <FlowIcon w={w} />, note: noteOf(w) })),
+        { value: NONE, label: 'None', icon: <Zap size={14} />, note: 'One agent, no review' },
+      ]}
+      onChange={onChange}
+    />
+  );
+}
+
 /** Unsent text and choices. Kept by the app, so every box shows the same draft and closing one loses nothing. */
 export function useDrafts() {
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [pictures, setPictures] = useState<Record<string, Picture[]>>({});
-  const [options, setOptions] = useState({ mode: 'code' as Mode, withLocal: null as boolean | null });
+  const [options, setOptions] = useState({ /** ask, review, a workflow, or none. Unset: what the project starts with. */ kind: null as string | null, withLocal: null as boolean | null });
   /** What the task may do, by task id or kind of new task. Unset means the default. */
   const [access, setAccess] = useState<Record<string, Access | undefined>>({});
   /** Drafts being sent, by task id or `new`. */
@@ -79,7 +107,6 @@ export default function Composer({
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const { mode } = drafts.options;
   const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
   const key = run?.id ?? (parent ? `sub:${parent}` : project ? `new:${project}` : 'new');
   const text = drafts.texts[key] ?? '';
@@ -90,6 +117,11 @@ export default function Composer({
   const [over, setOver] = useState(0);
   const setText = (v: string) => drafts.setTexts((d) => ({ ...d, [key]: v }));
   const ws = run || !project || tota.workspace?.path === project ? tota.workspace : null;
+  const flows = workflowsOf(tota.config);
+  const chosen = drafts.options.kind;
+  // A workflow can be gone by now.
+  const kind = chosen && (['ask', 'review', NONE].includes(chosen) || flows.some((w) => w.id === chosen)) ? chosen : usualOf(tota.config, ws?.path);
+  const mode: Mode = kind === 'ask' || kind === 'review' ? kind : 'code';
   const projects = tota.config?.recentWorkspaces ?? [];
   const blind = pictures.length > 0 && blindModel(tota, run, ws?.path);
   const setPictures = (change: (now: Picture[]) => Picture[]) => drafts.setPictures((d) => ({ ...d, [key]: change(d[key] ?? []) }));
@@ -126,7 +158,6 @@ export default function Composer({
     };
   }, [slim]);
   const small = slim && !using && !text && !pictures.length && !busy;
-  const modes = useMarker<HTMLDivElement>();
   // Only Code starts with edits on. A read-only task can be switched once it has finished.
   const canSwitch = !run || !isActive(run.status);
   // A task that edits already has its copy. How much it asks can change while it works.
@@ -171,6 +202,7 @@ export default function Composer({
         canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
         parent: parent ?? undefined,
+        flow: mode === 'code' && copies && kind !== NONE ? kind : undefined,
         queue,
       });
       if (queue) tota.say(`Added to the queue in ${baseName(ws!.path)}`);
@@ -228,16 +260,19 @@ export default function Composer({
         />
         <div className="composer-bar">
           {!run && !small && (
-            <>
-              <div className="segmented" role="radiogroup" aria-label="Task type" ref={modes} onKeyDown={radioKeys}>
-                {(['code', 'review', 'ask'] as Mode[]).map((m) => (
-                  <button key={m} {...radio(mode === m)} onClick={() => choose({ mode: m })}>
-                    <ModeIcon mode={m} bare />
-                    {m[0].toUpperCase() + m.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </>
+            <Picker
+              label="What it is"
+              className="kind"
+              value={kind}
+              disabled={busy}
+              options={[
+                ...flows.map((w) => ({ value: w.id, label: w.name, icon: <FlowIcon w={w} />, note: noteOf(w) })),
+                { value: NONE, label: 'Quick change', icon: <Zap size={14} />, note: 'One agent, no review. Faster and cheaper' },
+                { value: 'review', label: 'Review', icon: <ModeIcon mode="review" bare />, note: 'Finds problems in a pull request or your changes' },
+                { value: 'ask', label: 'Ask', icon: <ModeIcon mode="ask" bare />, note: 'Answers a question. Also about your day' },
+              ]}
+              onChange={(kind) => choose({ kind })}
+            />
           )}
           {(canSwitch || edits) && (
             <Picker

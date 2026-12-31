@@ -204,23 +204,19 @@ fn line(s: &str, max: usize) -> String {
     clip(&s.split_whitespace().collect::<Vec<_>>().join(" "), max)
 }
 
-fn parse_report(v: &Value) -> Result<Report, String> {
+fn one_of(given: String, known: [&str; 3], other: &str) -> String {
+    let given = given.trim().to_lowercase();
+    if known.contains(&given.as_str()) { given } else { other.to_string() }
+}
+
+/// A path as the agent gave it.
+fn file(f: &str) -> String {
+    line(f.trim().trim_start_matches("./"), 300).replace('`', "")
+}
+
+/// The problems in a review, the serious ones first.
+pub(crate) fn findings(v: &Value) -> Vec<Finding> {
     let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
-    let one_of = |given: String, known: [&str; 3], other: &str| {
-        let given = given.trim().to_lowercase();
-        if known.contains(&given.as_str()) { given } else { other.to_string() }
-    };
-    let file = |f: &str| line(f.trim().trim_start_matches("./"), 300).replace('`', "");
-    let summary = clip(&s(v, "summary"), 1500);
-    if summary.is_empty() {
-        return Err("The report needs a summary.".into());
-    }
-    let walkthrough = v["walkthrough"].as_array().into_iter().flatten().map(|w| WalkStep {
-        title: line(&s(w, "title"), 160),
-        text: clip(&s(w, "text"), 3000),
-        files: w["files"].as_array().into_iter().flatten().filter_map(Value::as_str).map(file).filter(|f| !f.is_empty()).take(20).collect(),
-    });
-    let tried = clip(&s(v, "tried"), 3000);
     let mut findings: Vec<Finding> = v["findings"]
         .as_array()
         .into_iter()
@@ -241,6 +237,22 @@ fn parse_report(v: &Value) -> Result<Report, String> {
     // Sorted before cutting, so the serious ones are never cut.
     findings.sort_by_key(|f| SEVERITIES.iter().position(|(id, _)| *id == f.severity));
     findings.truncate(MAX_FINDINGS);
+    findings
+}
+
+fn parse_report(v: &Value) -> Result<Report, String> {
+    let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+    let summary = clip(&s(v, "summary"), 1500);
+    if summary.is_empty() {
+        return Err("The report needs a summary.".into());
+    }
+    let walkthrough = v["walkthrough"].as_array().into_iter().flatten().map(|w| WalkStep {
+        title: line(&s(w, "title"), 160),
+        text: clip(&s(w, "text"), 3000),
+        files: w["files"].as_array().into_iter().flatten().filter_map(Value::as_str).map(file).filter(|f| !f.is_empty()).take(20).collect(),
+    });
+    let tried = clip(&s(v, "tried"), 3000);
+    let findings = findings(v);
     Ok(Report {
         verdict: one_of(s(v, "verdict"), ["approve", "comment", "changes"], "comment"),
         summary,

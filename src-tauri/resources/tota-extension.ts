@@ -40,6 +40,8 @@ interface Policy {
 	own: boolean;
 	/** Whether it may see and plan the user's day. */
 	day: boolean;
+	/** The steps this task goes through, if it has a workflow. */
+	flow: { bug: boolean; /** What has to be true in the end is agreed. */ listed: boolean; /** This agent checks what another one made. */ reviewing: boolean } | null;
 	/** There are review comments to answer. */
 	care: boolean;
 	/** Where pictures of the running app are kept for the user. */
@@ -58,21 +60,33 @@ const home = os.homedir();
 
 /** Command patterns that always belong to the human, through Tota's own buttons. */
 const PUBLISHING: [RegExp, string][] = [
-	[/\bgit\b[^|;&\n]*\spush\b/, "Call open_pull_request instead: Tota pushes the result once the user agrees."],
+	// The options of git itself can have a value of their own. `git stash push` stays here.
+	[/\bgit(?:\s+-\S+(?:\s+(?!push\b)[^-\s;&|]\S*)?)*\s+(?:subtree\s+|lfs\s+)?push\b/, "Call open_pull_request instead: Tota pushes the result once the user agrees."],
 	[/\bgh\s+(pr\s+(create|merge|close|comment|review|edit)|release|repo\s+(delete|edit)|workflow\s+run)\b/, "To open or update a pull request, call open_pull_request. For the rest use the github tool. The user merges."],
 ];
+
+/** What to do instead, if this command publishes something. Without the sandbox the text alone is enough, wherever in it the words are. */
+function publishes(command: string, sandbox: boolean): string | undefined {
+	// A stash stays here, whatever its message says. Only up to the end of its line: the next one is another command.
+	const said = command.replace(/\\\r?\n/g, " ").replace(/\bstash[ \t]+push\b(?:[ \t]+(?:"[^"$`]*"|'[^']*'|[^\s"'`$;&|]+))*/g, "stash");
+	const inText = (re: RegExp, i: number) => re.test(said) || (i === 0 && /\bgit\b[^\n;&|]*[\s,]["']?push\b/.test(said));
+	return PUBLISHING.find(([re], i) => runs(command, re) || (!sandbox && inText(re, i)))?.[1];
+}
 
 const SENDS = "Sends data to another server";
 const DELETES = "Deletes files recursively";
 const FETCHES = "Runs a script from the internet";
 const CREDENTIALS = "Reads stored credentials";
+const GIT_OWN = "Rewrites git state";
 /** The sandbox keeps what these do inside the task's copy, so someone who asked not to be asked is not. */
-const HELD = [DELETES, FETCHES];
+const HELD = [DELETES, FETCHES, GIT_OWN];
 const OUTSIDE = "This task goes by what other people wrote, so each command needs your OK";
 const RISKY: [RegExp, string][] = [
 	[/\bsudo\b/, "Runs with administrator rights"],
 	[/\brm\s+(-\w*[rR]\w*|--recursive)/, DELETES],
-	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|branch\s+-D|config|remote)\b/, "Rewrites git state"],
+	// The copy shares its branches with the user's own folder, so the sandbox can't hold this one.
+	[/\bgit\b[^|;&\n]*\sbranch\s+(-\w*[dDfmM]|--(delete|force|move))/, "Deletes or moves branches of your project"],
+	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|config|remote)\b/, GIT_OWN],
 	[/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry)\s+(publish|push)\b/, "Publishes a package"],
 	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, FETCHES],
 	[/\b(curl|wget)\b.*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--?d(ata\S*)?\b|\s-F\b|\s-T\b|--upload)/i, SENDS],
@@ -86,8 +100,8 @@ const RISKY: [RegExp, string][] = [
 /** gh as a shell command, also after another one. */
 const SHELL_GH = /((?:^|[;&|(`\n])\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
 
-/** Whether a shell command runs gh, not counting text it only writes down. It is read the way a shell reads it. */
-function runsGh(command: string): boolean {
+/** Whether a shell command runs `what`, not counting text it only writes down. It is read the way a shell reads it. */
+function runs(command: string, what: RegExp): boolean {
 	const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
 	let at = 0;
 	let found = false;
@@ -115,7 +129,7 @@ function runsGh(command: string): boolean {
 				// The $ is part of the quote.
 				if (dollar) code = code.slice(0, -1);
 				// A script given to another shell runs too.
-				if (script) found ||= runsGh(text.slice(from, at - 1));
+				if (script) found ||= runs(text.slice(from, at - 1), what);
 				word = true;
 				// A plain word is the same with and without quotes, except the ones that are part of the language.
 				const plain = text.slice(from, at - 1);
@@ -143,13 +157,13 @@ function runsGh(command: string): boolean {
 				if (c === "$") at++;
 				const code = commands(c === "`" ? "`" : ")");
 				at++;
-				if (look) found ||= SHELL_GH.test(code);
+				if (look) found ||= what.test(code);
 			}
 		}
 		at++;
 	};
 	const code = commands();
-	return found || SHELL_GH.test(code);
+	return found || what.test(code);
 }
 
 const GH_READS: Record<string, string[]> = {
@@ -262,6 +276,9 @@ function globToRegex(glob: string): RegExp {
 }
 const sensitive = policy.sensitive.filter((s) => s.trim()).map(globToRegex);
 
+/** Tools such as Swift and Chromium start a sandbox of their own, which macOS refuses inside another. */
+const NESTED = "Commands here run in a sandbox already, and macOS allows none inside another. Run this without its own sandbox, if it has an option for that, such as --disable-sandbox. Otherwise leave it out and say so.";
+
 /** Resolve symlinks through the closest existing parent, so links can't hide the target. */
 function resolveReal(p: string): string {
 	let target = p.replace(/^@/, "");
@@ -292,9 +309,9 @@ function exposesCredentials(p: string, search: boolean): boolean {
 	});
 }
 
-/** Commands that only read, so naming a sensitive file in them is fine. */
+/** Commands that only read, so naming a sensitive file in them is fine. So is asking an installed program for its version. */
 const READS =
-	/^(cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n\s+['"]?[\d,$]+p['"]?(?=(\s+[^\s'"\\$-]\S*)*$)|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
+	/^(?:time\s+)?([\w.-]+\s+(-v|-V|--version)$|set\s+-o\s+pipefail$|command\s+-v|which|type|sleep|tr|nl|uname|cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n\s+['"]?[\d,$]+p['"]?(?=(\s+[^\s'"\\$-]\S*)*$)|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
 
 /** The sensitive file a shell command may change, judging by the paths it names. */
 function sensitiveTarget(command: string): string | undefined {
@@ -316,6 +333,7 @@ export default function (pi: any) {
 	let steps = 0;
 	let limit = policy.maxSteps;
 	let planApproved = !policy.planFirst;
+	let listed = !policy.flow || policy.flow.listed || policy.flow.reviewing;
 	let shellUsed = false;
 
 	async function ask(ctx: any, payload: Record<string, unknown>): Promise<any> {
@@ -394,6 +412,10 @@ export default function (pi: any) {
 		if (changes && policy.mode !== "code" && !(policy.tryout && shell)) return { block: true, reason: "This is a read-only task." };
 		// Paths are checked against `root`, so tools working anywhere else must not run.
 		if (ctx.cwd && resolveReal(ctx.cwd) !== root) return { block: true, reason: "This task is not running in its own folder. Start a new task." };
+		if (policy.flow?.reviewing && (toolName === "write" || toolName === "edit")) return { block: true, reason: "You check the change. Report what is wrong instead of fixing it." };
+		if ((toolName === "write" || toolName === "edit") && planApproved && !listed) {
+			return { block: true, reason: "First call submit_plan with a short plan and what has to be true when this is done (doneWhen)." };
+		}
 		if (changes && !planApproved) {
 			return { block: true, reason: "The user wants to approve a plan first. Investigate with read, grep, find, ls and git_read, then call submit_plan." };
 		}
@@ -425,8 +447,10 @@ export default function (pi: any) {
 			shellUsed = true;
 			const command = String(input.command ?? "");
 			// In the sandbox it would only say that nobody is signed in. Without one it could write without anyone being asked.
-			if (!policy.gitlab && !policy.tryout && runsGh(command)) return { block: true, reason: "gh is not for the shell here. Use the github tool, which has the sign-in: the same arguments, without gh. To open a pull request, call open_pull_request." };
-			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
+			if (!policy.gitlab && !policy.tryout && runs(command, SHELL_GH)) return { block: true, reason: "gh is not for the shell here. Use the github tool, which has the sign-in: the same arguments, without gh. To open a pull request, call open_pull_request." };
+			// The sandbox has no sign-ins, so what a script does with such a text gets nowhere. Without it, the text alone is enough.
+			const why = publishes(command, !!policy.sandbox);
+			if (why) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
 			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);
@@ -457,15 +481,26 @@ export default function (pi: any) {
 	// pi's own tools, with everything they do on disk moved into the sandbox.
 	const use = (tool: any) =>
 		pi.registerTool({ ...tool, execute: (id: string, p: any, signal: any, onUpdate: any) => tool.execute(id, p, signal, onUpdate) });
-	use(
-		createBashTool(root, {
-			spawnHook: ({ command, cwd, env }: any) => ({
-				command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
-				cwd,
-				env: childEnv(env),
-			}),
+	const bash = createBashTool(root, {
+		spawnHook: ({ command, cwd, env }: any) => ({
+			command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
+			cwd,
+			env: childEnv(env),
 		}),
-	);
+	});
+	const nested = (said: unknown) => !!policy.sandbox && /sandbox_apply: Operation not permitted/.test(String(said));
+	use({
+		...bash,
+		// pi has told of a failed command in both ways.
+		execute: async (...a: any[]) => {
+			try {
+				const r = await (bash.execute as any)(...a);
+				return r?.content?.some((c: any) => nested(c.text)) ? { ...r, content: [...r.content, { type: "text", text: NESTED }] } : r;
+			} catch (e: any) {
+				throw nested(e?.message) ? new Error(`${e.message}\n\n${NESTED}`) : e;
+			}
+		},
+	});
 	if (policy.sandbox) {
 		const must = async (args: string[], input?: string) => {
 			const r = await run(args[0], args.slice(1), { input });
@@ -631,13 +666,40 @@ A good page starts with the answer in one or two sentences, then the one diagram
 	}
 
 	if (policy.day) {
+		/** How a note stands to those that were saved before. */
+		const others = {
+			replaces: Type.Optional(Type.String({ description: "The id of a saved one that this changes, such as a decision that was turned around. That one goes" })),
+			new: Type.Optional(Type.Boolean({ description: "Only after save said that it looks like another one: true if it is about something else, or came up again after it was ticked off or replaced" })),
+		};
 		pi.registerTool({
 			name: "your_day",
 			label: "Your day",
 			description:
-				"The user's day across all their projects and tools. 'look' gives today's calendar and everything that waits for them: reviews, their pull requests, issues, errors, messages, and Tota's own tasks. 'plan' shows them what to do in which order, at the top of Today, and replaces the plan before. 'start' has Tota work on some of it, once the user agrees.",
+				"The user's day across all their projects and tools. 'look' gives what happened since the last day they worked, what was saved before, today's calendar and everything that waits for them: reviews, their pull requests, issues, errors, messages, and Tota's own tasks. 'save' keeps a recap of that last day, decisions and follow-ups, at the top of Today and for later plans. It changes nothing else. 'plan' shows them what to do in which order, at the top of Today, and replaces the plan before. 'start' has Tota work on some of it, once the user agrees.",
 			parameters: Type.Object({
-				op: Type.Union(["look", "plan", "start"].map((v) => Type.Literal(v))),
+				op: Type.Union(["look", "save", "plan", "start"].map((v) => Type.Literal(v))),
+				recap: Type.Optional(Type.String({ description: "For save: one or two sentences on the last day the user worked: what got done and what is left open. Speak to the user, and don't name the day" })),
+				decisions: Type.Optional(
+					Type.Array(
+						Type.Object({
+							text: Type.String({ description: "What was settled, in one short sentence that makes sense without the rest" }),
+							item: Type.String({ description: "Where: the id that look gives in brackets" }),
+							...others,
+						}),
+						{ description: "For save: what the user decided or agreed to and is not saved yet. Not every approval is one: only what someone would want to look up later" },
+					),
+				),
+				followUps: Type.Optional(
+					Type.Array(
+						Type.Object({
+							text: Type.String({ description: "What the user still has to do, in one short sentence that starts with a verb" }),
+							who: Type.Optional(Type.String({ description: "The person they have to get back to, if look names one" })),
+							item: Type.String({ description: "Where it comes from: the id that look gives in brackets" }),
+							...others,
+						}),
+						{ description: "For save: what the user still has to get back to and is not saved yet" },
+					),
+				),
 				intro: Type.Optional(Type.String({ description: "For plan: one sentence on what today is about. Leave it out if it says nothing new" })),
 				steps: Type.Optional(
 					Type.Array(
@@ -996,11 +1058,19 @@ A good page starts with the answer in one or two sentences, then the one diagram
 		pi.registerTool({
 			name: "submit_plan",
 			label: "Submit plan",
-			description: "Send a short implementation plan to the user for approval before changing anything.",
-			parameters: Type.Object({ plan: Type.String({ description: "Markdown: steps, files you will touch, how you will verify, risks" }) }),
+			description: policy.flow ? "Say how you will do this and what has to be true when it is done. A reviewer checks each point. Calling it again replaces the list." : "Send a short implementation plan to the user for approval before changing anything.",
+			parameters: Type.Object({
+				plan: Type.String({ description: "Markdown: steps, files you will touch, how you will verify, risks" }),
+				...(policy.flow ? { doneWhen: Type.Array(Type.String(), { description: "2 to 6 points, each one sentence about what someone can see or run in the end, such as: Opening another user's cart gives a 404. Not how it is built" }) } : {}),
+			}),
 			async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+				if (policy.flow) {
+					await handIn(ctx, "flow_plan", p);
+					listed = true;
+				}
 				if (planApproved) return text("No approval needed. Go ahead.");
-				const r = await ask(ctx, { kind: "plan", plan: p.plan });
+				const points = (p.doneWhen ?? []).map((d: string) => `- ${d}`).join("\n");
+				const r = await ask(ctx, { kind: "plan", plan: points ? `${p.plan}\n\n**Done when**\n${points}` : p.plan });
 				if (r.approved) {
 					planApproved = true;
 					return text("Plan approved." + (r.feedback ? ` Note from the user: ${r.feedback}` : "") + " Go ahead and implement it.");
@@ -1008,6 +1078,49 @@ A good page starts with the answer in one or two sentences, then the one diagram
 				return text(`Plan not approved. ${r.feedback ? `Feedback: ${r.feedback}` : ""} Revise it and call submit_plan again.`);
 			},
 		});
+
+		if (policy.flow?.bug && !policy.flow.reviewing) {
+			pi.registerTool({
+				name: "show_bug",
+				label: "Show the bug",
+				description: "Before fixing a bug: name the command that fails because of it. Run it with bash first, on its own. Tota checks that it failed, and later that it passes.",
+				parameters: Type.Object({
+					command: Type.Optional(Type.String({ description: "Exactly as you ran it" })),
+					whyNot: Type.Optional(Type.String({ description: "Only if no test can show it: why" })),
+				}),
+				execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "flow_show", p),
+			});
+		}
+		if (policy.flow?.reviewing) {
+			pi.registerTool({
+				name: "submit_verdict",
+				label: "Submit result",
+				description: "Hand in what you found, once at the end.",
+				parameters: Type.Object({
+					summary: Type.String({ description: "What you tried and whether the change is sound, 1-3 sentences" }),
+					points: Type.Array(
+						Type.Object({
+							number: Type.Integer({ description: "Of the point under Done when" }),
+							met: Type.Union(["yes", "no", "unsure"].map((v) => Type.Literal(v)), { description: "unsure if you could not check it" }),
+							proof: Type.String({ description: "One sentence: what you did and what you saw" }),
+						}),
+					),
+					findings: Type.Array(
+						Type.Object({
+							severity: Type.String({ description: "critical (breaks something or is unsafe), warning (wrong in some cases) or nit (can wait)" }),
+							title: Type.String({ description: "The problem in one line" }),
+							file: Type.Optional(Type.String()),
+							line: Type.Optional(Type.Integer()),
+							detail: Type.String({ description: "Markdown: what goes wrong, when, and how you know" }),
+							fix: Type.String({ description: "Markdown: the concrete change to make" }),
+							again: Type.Optional(Type.Boolean({ description: "An earlier review found the same, and it is still there" })),
+						}),
+						{ description: "Real problems only. Empty is fine. Don't repeat a point that is not met" },
+					),
+				}),
+				execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "flow_judge", p),
+			});
+		}
 
 		pi.registerTool({
 			name: "open_pull_request",

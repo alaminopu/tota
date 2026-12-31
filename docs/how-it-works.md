@@ -5,9 +5,23 @@
 3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
 4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
+**Workflows:** a new Code task goes through steps, which you see at the top of it. You choose what a task is in one list: **Feature**, **Bug fix**, your own workflows, **Quick change** (one agent, no review), **Review** or **Ask**.
+
+- **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. That has to come before the fix, or Tota doesn't accept it. If no test can show the bug, it has to say why.
+- **Test:** Tota runs the project's check command itself where the macOS sandbox holds it. Elsewhere, and in tasks that ask you before each command, Tota wants to have seen the agent run it successfully after its last edit. If no check command is known, the step is skipped and says so.
+- **Review:** a second agent, which has not seen the conversation, tries the change, looks for proof of each point, and reads the code. It can't change your files: what it leaves behind is taken back, and kept as a patch in case it was yours.
+- **Going back:** what fails goes back to the first agent, up to three times after each message from you, or as often as the workflow says. If the same problem is still there, or the agent changes nothing about it, Tota asks you right away.
+- **Pull request:** Autopilot opens only what has passed. The pull request says what was proven and what could not be checked. You can always open it yourself, or skip the tests or the review while they run.
+
+Changes to documentation only go through without tests or review. The second agent uses your model too, so a task takes longer and costs more. Rounds of **Look after it** go through no workflow.
+
+**Your own workflows:** in **Settings → Workflows** you change Feature and Bug fix, or make your own. Choose how it starts, what the agent should know, whether the project's check runs, and how often it goes back. Add up to five reviews, such as one for security, each with its own instructions and model. They run one after the other, each by a fresh agent, and all of them have to pass the same files. A task keeps the workflow it started with. No workflow lets a task do more than you allowed.
+
+Each project has a usual workflow, in its settings. New tasks start with it, and so do issues Tota takes up, queued tasks and threads that change code. Errors start with Bug fix. You change both in **Settings → Automation**. Routines you already had keep running without one until you choose it there.
+
 **Pull requests:** choose **Open pull request** on a finished task, or just write "open a pull request". The agent then shows you the title, where it goes and what is in it, and it opens once you agree. If the branch you started from is not on GitHub or GitLab, the pull request goes to the main branch instead. Earlier commits of yours that would be in it are listed first.
 
-**Your day:** on Today, **Plan my day** has an agent read your calendar and everything that waits for you, and put it in order with a reason for each. Things are ticked off as you get them done. You can also ask any read-only task "What should I work on?", or have a routine make the plan before you start. Ask it to start some of the work, and it shows you what it would hand to Tota first. Choose **Plan and start** next to the button to skip that question: Tota then also starts up to five things in the plan. A plan that is on its way, and a routine that plans your day, can be switched too. How far each piece of work goes by itself still follows **Settings → Automation**.
+**Your day:** on Today, **Plan my day** has an agent look at the last day you worked, your calendar and everything that waits for you, and put it in order with a reason for each. Things are ticked off as you get them done. What it keeps of that last day is in a card above the plan, see [The last day you worked](#the-last-day-you-worked). You can also ask any read-only task "What should I work on?", or have a routine make the plan before you start. Ask it to start some of the work, and it shows you what it would hand to Tota first. Choose **Plan and start** next to the button to skip that question: Tota then also starts up to five things in the plan. A plan that is on its way, and a routine that plans your day, can be switched too. How far each piece of work goes by itself still follows **Settings → Automation**.
 
 **Pages:** ask for an explanation, an overview or a comparison, and the agent can make a page with diagrams. It opens in the task's **Page** tab, and you can ask for changes to it like to anything else. On a pull request, **Explain** starts a task that makes one, to understand a change before you review it. Diagrams also show in answers and pull request descriptions that have Mermaid in them.
 
@@ -31,7 +45,7 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 You can run tasks in several projects at once. The sidebar lists your projects and what is waiting in each.
 
-Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. A task that edits always works in its own copy.
+Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. **Don't ask** still asks about what leaves its copy, such as deleting or moving a branch, because the copy shares its branches with your project. A task that edits always works in its own copy.
 
 ## Projects
 
@@ -66,6 +80,20 @@ A Slack routine starts from messages that mention you in the channels Tota reads
 ## Your day
 
 **Today** shows what needs you, what is in progress, and your work from every project and connected tool: pull requests waiting for your review, Slack messages for you, errors in Sentry, your own pull requests, Linear and Jira issues assigned to you, and every other open pull request. Pull requests that wait for your review have a section of their own, first the ones that ask for you by name, then the ones that ask your team. Below it, **Mine** shows your own work, and **Team** the pull requests of everyone in your GitHub teams, you included. On GitLab, Team is everyone else. Your calendar is next to it. **All, Mine and Team** show everything, your own work, or your teammates' pull requests. The project inbox has the same switch for GitHub and GitLab. Pick another day to see what was worked on, decided and sent.
+
+### The last day you worked
+
+Above the plan, a card shows the last day you worked. That is the latest earlier day on which something happened, so on a Monday it is usually Friday. Only having your day planned doesn't count. The numbers are there right away: tasks finished and failed, pull requests opened and merged, and replies, comments and reviews sent. The rest is written when you choose **Plan my day**:
+
+- **A recap** of what got done and what is still open.
+- **Decided:** what you settled, in your messages, your answers or the plans you approved.
+- **Follow up:** what you still have to get back to, and with whom.
+
+The agent gets what happened since the start of that day: your tasks and what came of them, what was sent, merged and decided, what you wrote in your tasks, and the steps of the last plan that are not done. Pull requests count when they come from a task in Tota, and comments when you sent them from Tota or a task posted them with its GitHub tool. It can only save something with a task or an item it was shown, and Tota adds the link itself. Click one to go there. If the task was deleted, the link goes to the issue, message or pull request it was about, if there is one.
+
+Tick a follow-up off when it is done. It stays until the end of the day, so you can untick it. Open ones stay on Today until you tick them off or remove them. Later plans know your open follow-ups and the decisions of the last two weeks. When you plan again, what is still open is not added twice, and what you removed does not come back in the same words. When a new one only looks like an old one, has the words of one that was ticked off or replaced, or the same words but another source, the agent has to say whether it is the same, takes the place of another, or is new. So a decision you turn around replaces the old one, also when you turn it back later, and a follow-up you ticked off can come up again. All of this stays on your computer, in `~/.tota/desk.json`, and sends nothing to anyone else. With nothing to show, the card is not there.
+
+### Work that starts by itself
 
 Tota can start on that work by itself. For each kind you choose how far it goes, on Today the first time and later in **Settings, Automation**. A project can have its own choices:
 

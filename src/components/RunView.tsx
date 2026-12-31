@@ -1,8 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed,
-  HeartHandshake, GitPullRequestDraft, Image, Lightbulb, Presentation, MessageSquareWarning, MessagesSquare, Plug, Plus, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, ListTree, Square, Terminal, ThumbsUp, Undo2, X, type LucideIcon,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, HeartHandshake, Image, Images, Lightbulb, ListTree, MessageSquareWarning, MessagesSquare, Plug, Plus, Presentation, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, type LucideIcon, Undo2, X } from 'lucide-react';
 import { inLine } from '../lib/queue';
 import { InQueue } from './Queue';
 import type { Changes, FileChange, Message, PrTarget, Run } from '../lib/types';
@@ -11,6 +8,7 @@ import { ONLY_PICTURES } from '../lib/pictures';
 import { Sent } from './Pictures';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
+import { saysNo } from '../lib/steps';
 import { agoShort, fullTime, baseName, shortNames, canEdit, isActive, money, plural } from '../lib/format';
 import { checksIn } from '../lib/checks';
 import { languageOf } from '../lib/highlight';
@@ -35,6 +33,8 @@ import ReportView from './Report';
 import Pages, { PageCard } from './Page';
 import { isPage, pagesOf } from '../lib/page';
 import { putAway } from './Today';
+import { FlowBar, FlowMark, Goals } from './Flow';
+import { proofOf } from '../lib/flow';
 import { FamilyTree, ThreadCard, threadOf } from './Family';
 import { awaited, family } from '../lib/tasks';
 import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
@@ -200,6 +200,8 @@ export default function RunView({
         </button>
         <Menu items={menu} />
       </header>
+
+      <FlowBar run={run} tota={tota} />
 
       {(hasFolder || report || prUrl || pages.length > 0) && (
       <div className="tabs" role="tablist" ref={tabs}>
@@ -468,6 +470,7 @@ function Note({ text }: { text: string }) {
 }
 
 const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run: string; m: Message; onOpen: (id: string) => void; onSettings: () => void }) {
+  if (m.step) return <FlowMark m={m} />;
   if (m.role === 'user' && m.from) {
     const { id, title, workspace } = m.from;
     return (
@@ -510,18 +513,34 @@ const Bubble = React.memo(function Bubble({ run, m, onOpen, onSettings }: { run:
 
 const VERBS: Record<string, string> = {
   read: 'Read', write: 'Wrote', edit: 'Edited', bash: 'Ran', grep: 'Searched', find: 'Looked for', ls: 'Listed',
-  git_read: 'Read git', pr_read: 'Read pull request', github: 'GitHub:', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opened pull request',
+  git_read: 'Read git', pr_read: 'Read pull request', github: 'GitHub:', setup: 'Set up workspace', submit_evidence: 'Wrote review notes', submit_review: 'Wrote the review', submit_verdict: 'Handed in the result', show_bug: 'Showed the bug', check: 'Checked the project', propose: 'Prepared', serve: 'Ran the app', look: 'Looked at', show_page: 'Made a page', save_project_notes: 'Saved project notes', threads: 'Used threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opened pull request',
 };
 
 const DOING: Record<string, string> = {
   read: 'Reading', write: 'Writing', edit: 'Editing', bash: 'Running', grep: 'Searching', find: 'Looking for', ls: 'Listing',
-  git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opening pull request',
+  git_read: 'Reading git', pr_read: 'Reading pull request', github: 'GitHub:', setup: 'Setting up workspace', submit_evidence: 'Writing review notes', submit_review: 'Writing the review', submit_verdict: 'Handing in the result', show_bug: 'Showing the bug', check: 'Checking the project', propose: 'Preparing', serve: 'Running the app', look: 'Looking at', show_page: 'Making a page', save_project_notes: 'Saving project notes', threads: 'Using threads', your_day: 'Your day:', tota_settings: 'Tota’s settings', tota_routines: 'Tota’s routines', tota_rules: 'Tota’s rules', tota_projects: 'Tota’s projects', tota_tasks: 'Tota’s tasks', tota_connections: 'Tota’s connections', open_pull_request: 'Opening pull request',
 };
 
-function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
+export function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
   const [open, setOpen] = useState(false);
-  const failed = tools.filter((t) => t.ok === false).length;
+  const failed = tools.filter((t) => t.ok === false && !saysNo(t)).length;
   const pictures = tools.filter(isPicture);
+  const [all, setAll] = useState(false);
+  // The newest show how it is now. Many of them would push everything else out of sight.
+  const seen = all || open || pictures.length <= ONE_ROW ? pictures : pictures.slice(-ONE_ROW);
+  const gallery = pictures.length > 0 && (
+    <div className="shots">
+      {seen.map((t) => (
+        <Shot key={t.id} run={run} m={t} />
+      ))}
+      {!open && pictures.length > ONE_ROW && (
+        <button className="link-btn shots-all" aria-expanded={all} onClick={() => setAll(!all)}>
+          <Images size={13} />
+          {all ? 'Show fewer' : `Show all ${pictures.length} pictures`}
+        </button>
+      )}
+    </div>
+  );
   const kinds = [...tools.reduce((all, t) => all.set(t.tool ?? '', (all.get(t.tool ?? '') ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 4);
   const shown = open || tools.length <= 3 ? tools : live ? tools.slice(-2) : [];
   return (
@@ -536,20 +555,18 @@ function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: str
           </Bits>
         </button>
       )}
+      {/* What it does right now stays at the end, where you look. */}
+      {live && gallery}
       {shown.map((t) => (
         <Tool key={t.id} t={t} />
       ))}
-      {pictures.length > 0 && (
-        <div className="shots">
-          {pictures.map((t) => (
-            <Shot key={t.id} run={run} m={t} />
-          ))}
-        </div>
-      )}
+      {!live && gallery}
     </div>
   );
 }
 
+/** Pictures shown before the rest is folded away. */
+const ONE_ROW = 3;
 const isPicture = (m: Message) => m.tool === 'look' && m.ok === true;
 
 const Tool = React.memo(function Tool({ t }: { t: Message }) {
@@ -559,14 +576,17 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
   const verb = (t.ok === undefined ? DOING : VERBS)[t.tool ?? ''] ?? t.tool;
   const says = t.text.split('\n')[0];
   const Icon = TOOL_ICONS[t.tool ?? ''] ?? Plug;
+  const no = saysNo(t);
+  const failed = t.ok === false && !no;
+  const how = failed ? ', failed' : no ? ', answered no' : '';
   return (
     <div className="tool">
       <button className="tool-line" disabled={!canOpen} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`tool-dot ${t.ok === undefined ? 'live' : t.ok ? 'ok' : 'bad'} did-${t.tool}`} title={t.ok === false ? `${verb}, failed` : verb}>
-          {t.ok === undefined ? <span className="pulse" /> : t.ok ? <Icon size={12} aria-hidden /> : <X size={12} aria-hidden />}
+        <span className={`tool-dot ${t.ok === undefined ? 'live' : failed ? 'bad' : no ? 'ok' : 'ok did-' + t.tool}`} title={`${verb}${how}`}>
+          {t.ok === undefined ? <span className="pulse" /> : failed ? <X size={12} aria-hidden /> : <Icon size={12} aria-hidden />}
         </span>
         {/* The icon and what it was done to say it all. The word is for a screen reader. */}
-        <span className={t.ok === undefined ? 'shimmer' : says ? 'sr' : undefined}>{verb}{t.ok === false && says && ', failed'}</span>
+        <span className={t.ok === undefined ? 'shimmer' : says ? 'sr' : undefined}>{verb}{says && how}</span>
         <span className="tool-arg">{says}</span>
       </button>
       <Reveal open={open}>
@@ -687,13 +707,13 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
           {ev?.summary && (
             <div>
               <Point icon={Sparkles} tone="blue">What changed</Point>
-              <p>{ev.summary}</p>
+              <Md text={ev.summary} />
             </div>
           )}
           {ev?.verification && (
             <div>
               <Point icon={ClipboardCheck} tone="violet">Checked, says the agent</Point>
-              <p>{ev.verification}</p>
+              <Md text={ev.verification} />
             </div>
           )}
           <div>
@@ -720,6 +740,12 @@ function ChangesTab({ run, tota, messages, form, setForm }: { run: Run; tota: To
                   <Shot key={m.id} run={run.id} m={m} />
                 ))}
               </div>
+            </div>
+          )}
+          {run.flow?.goals.some((g) => g.met) && (
+            <div className="wide">
+              <Point icon={SearchCheck} tone="sage">Checked by a second agent</Point>
+              <Goals goals={run.flow.goals} />
             </div>
           )}
           {!!ev?.assumptions?.length && <List icon={Lightbulb} title="Assumptions" items={ev.assumptions} />}
@@ -845,6 +871,7 @@ function PrForm({
     [
       ev?.summary,
       ev?.verification && `**Verification**\n${ev.verification}`,
+      proofOf(run.flow),
       ev?.untested?.length && `**Not tested**\n${ev.untested.map((u) => `- ${u}`).join('\n')}`,
       (src?.kind === 'linear' || src?.kind === 'jira' || src?.kind === 'sentry') && `${{ linear: 'Linear', jira: 'Jira', sentry: 'Sentry' }[src.kind]}: ${src.url || src.label}`,
       // Sentry looks for this, and marks the error resolved once it is merged.
@@ -964,6 +991,7 @@ function ReviewActions({
                   workspace: run.workspace,
                   title: `Fix: ${run.title}`,
                   includeUncommitted: true,
+                  flow: 'usual',
                   prompt: `Fix the real problems found in this review. Check each against the code first and skip any that are wrong, saying why.\n\n${review}`,
                 });
                 onStarted(next.id);

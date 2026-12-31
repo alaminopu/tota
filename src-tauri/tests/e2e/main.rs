@@ -6,6 +6,7 @@ mod care;
 mod claude;
 mod day;
 mod desk;
+mod flow;
 mod gitlab;
 mod howto;
 mod jira;
@@ -47,6 +48,25 @@ struct Env {
 
 /// Fixtures live under target/, not /tmp: the sandbox lets workers write to
 /// temp folders, which would hide a broken sandbox.
+/// Whether tasks run in the sandbox. Only macOS has one, and none fits in another: when an agent in Tota
+/// runs these tests, they are in its sandbox already and go the way they do on Linux.
+fn boxed() -> bool {
+    static B: OnceLock<bool> = OnceLock::new();
+    *B.get_or_init(|| {
+        let profile = "(version 1)(allow default)(deny file-write* (subpath \"/usr\"))";
+        cfg!(target_os = "macos") && Command::new("/usr/bin/sandbox-exec").args(["-p", profile, "/usr/bin/true"]).status().is_ok_and(|s| s.success())
+    })
+}
+
+/// In such an outer sandbox there is no `ps` either, and no browser starts. The few tests about those leave it at that.
+fn inside_a_task() -> bool {
+    let inside = cfg!(target_os = "macos") && !boxed();
+    if inside {
+        eprintln!("in a sandbox already; skipping");
+    }
+    inside
+}
+
 fn env() -> Option<&'static Env> {
     static E: OnceLock<Option<Env>> = OnceLock::new();
     E.get_or_init(|| {
@@ -142,6 +162,9 @@ fn script(messages: &[Value]) -> Value {
     let last = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(0);
     let prompt = text(&messages[last]);
     let step = messages[last..].iter().filter(|m| m["role"] == "assistant").count();
+    if let Some(order) = flow::order(messages) {
+        return order;
+    }
     if let Some(order) = model::order(&prompt) {
         return order;
     }
@@ -454,6 +477,7 @@ fn setup(name: &str) -> Option<T> {
     let engine = Engine::new(dir.join("home"), Arc::new(|_, _| {}));
     let mut c = engine.config();
     c.daily_cap_usd = 0.0;
+    c.sandbox = boxed();
     engine.save_config(c).unwrap();
     Some(T { engine, repo })
 }
@@ -519,7 +543,7 @@ async fn code_run_is_isolated_reviewed_applied_and_resumable() {
     assert!(!t.repo.join("hello.txt").exists(), "checkout must stay untouched");
     let bash = tool(&r, "bash")[0].output.clone().unwrap();
     assert!(bash.contains("hello"), "{bash}");
-    if cfg!(target_os = "macos") {
+    if boxed() {
         assert!(bash.contains("DENIED"), "sandbox did not hold: {bash}");
     }
 
@@ -568,7 +592,7 @@ async fn commands_cannot_read_credentials() {
     for name in ["read", "grep"] {
         assert!(tool(&r, name)[0].output.as_ref().unwrap().contains("off limits"), "{r:#?}");
     }
-    if cfg!(target_os = "macos") {
+    if boxed() {
         assert!(!format!("{r:?}").contains("TOPSECRET"), "leaked: {r:#?}");
         assert!(out.contains("Operation not permitted"), "{out}");
         assert!(bash[1].output.as_ref().unwrap().contains("DENIED"), "{r:#?}");
@@ -598,7 +622,7 @@ async fn a_running_task_can_be_told_to_stop_asking() {
     assert!(r.gates[0].kind == "path" && r.gates[0].payload["auto"] == true, "{r:#?}");
     // It answers what the task waits for, and what comes after.
     t.engine.set_access(&id, false, true).await.unwrap();
-    if !cfg!(target_os = "macos") {
+    if !boxed() {
         // Without a sandbox nothing keeps a deletion inside the copy.
         t.gate(&id, "command", json!({ "approved": true })).await;
     }
@@ -968,6 +992,9 @@ async fn questions_reach_the_user() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_kills_children_quickly() {
+    if inside_a_task() {
+        return;
+    }
     let Some(t) = setup("stop") else { return };
     let id = t.start(&format!("SLEEP 7{}", std::process::id()), "code").await;
     t.until(&id, "sleep", |r| !tool(r, "bash").is_empty()).await;
@@ -1449,7 +1476,7 @@ async fn github_is_read_at_once_and_changed_only_when_agreed() {
     assert!(out[0].0 == Some(true) && out[0].1.contains("It crashes"), "{out:?}");
     assert!(out[1].0 == Some(false) && out[1].1.contains("not possible here"), "{out:?}");
     assert!(log().contains("issue comment 3 --body Hi") && !log().contains("auth"));
-    if cfg!(target_os = "macos") {
+    if boxed() {
         assert!(tool(&r, "bash")[0].output.as_ref().unwrap().contains("Use the github tool"));
     }
 
@@ -1473,7 +1500,7 @@ async fn a_changed_git_link_cannot_run_commands() {
     assert!(tool(&r, "write")[0].output.as_ref().unwrap().contains("off limits"), "{r:#?}");
     let changes = t.engine.changes(&id, false).await;
     assert!(!t.engine.paths.home.join("pwned").exists());
-    if cfg!(target_os = "macos") {
+    if boxed() {
         changes.unwrap();
     } else {
         assert!(changes.unwrap_err().contains("link to your repository"));
@@ -1673,7 +1700,7 @@ async fn integrations_sign_in_and_are_used_without_showing_tokens() {
     assert_eq!(calls[0].output.as_deref(), Some("get_issue T-1: ok"));
     assert_eq!(calls[1].output.as_deref(), Some("close_issue T-1: ok"));
     assert_eq!(CLOSED.load(Ordering::Relaxed), 1);
-    if cfg!(target_os = "macos") {
+    if boxed() {
         let out = tool(&r, "bash")[0].output.clone().unwrap();
         assert!(out.contains("not permitted") && !out.contains("SERVICETOKEN"), "{out}");
     }
@@ -1912,4 +1939,50 @@ async fn pictures_go_with_the_message_to_either_agent() {
     let id = t.start_with("SEE this", "ask", |r| (r.pictures, r.model) = (two.clone(), Some("mock/m".into()))).await;
     let r = t.done(&id).await;
     assert!(r.status == Status::Done && said(&r) == "sees 0 of 0", "{r:#?}");
+}
+
+/// Someone who said not to ask is not asked about git that stays in the task's copy. The copy shares its branches with the project, so about those Tota still asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn git_asks_only_about_what_leaves_the_copy() {
+    let Some(t) = setup("git-held") else { return };
+    let bash = |c: &str| ("bash", json!({ "command": c }));
+    sh(&t.repo, "git branch keep");
+    let own = [
+        // Only a text that has it in it.
+        bash("cat > setup.sh <<'EOF'\ngit remote add origin https://example.com/x.git\nEOF"),
+        bash("git remote add mine https://example.com/x.git; git config user.name Other; git config --global user.nick Other; echo tried"),
+        bash("echo more > README.md; git reset --hard; git clean -fd"),
+    ];
+    for ask in ["git branch -D keep", "git branch -qD keep", "git branch --delete --force keep", "git branch -f keep HEAD", "git branch -M keep gone"] {
+        let steps: Vec<_> = own.iter().cloned().chain([bash(ask)]).collect();
+        let id = t.start_with(&proposals::tools(&steps), "code", |r| r.no_ask = true).await;
+        let r = t.until(&id, "a question", |r| !r.gates.is_empty()).await;
+        if !boxed() {
+            // Nothing holds any of it there, so the first one asks.
+            assert_ne!(r.gates[0].payload["command"], json!(ask));
+            t.engine.stop(&id);
+            return;
+        }
+        assert_eq!(r.gates[0].payload["command"], json!(ask), "{r:#?}");
+        t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
+        t.done(&id).await;
+        assert_eq!(sh(&t.repo, "git branch --list keep").trim(), "keep");
+        assert!(!sh(&t.repo, "cat .git/config").contains("[remote"));
+        assert_eq!(sh(&t.repo, "git config user.name; git config user.nick || true"), "t");
+    }
+}
+
+/// Tools such as Swift start a sandbox of their own, which can't work in ours. The bare error says nothing of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandbox_in_the_sandbox_is_explained() {
+    if !boxed() {
+        return;
+    }
+    let Some(t) = setup("nested") else { return };
+    let bash = |c: &str| ("bash", json!({ "command": c }));
+    let own = "/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny file-write* (subpath \"/usr\"))' /usr/bin/true";
+    let id = t.start(&proposals::tools(&[bash(own), bash("echo other; exit 3")]), "code").await;
+    let r = t.done(&id).await;
+    let said: Vec<_> = tool(&r, "bash").iter().map(|m| m.output.clone().unwrap()).collect();
+    assert!(said[0].contains("--disable-sandbox") && said[0].contains("code 71") && !said[1].contains("sandbox"), "{said:#?}");
 }
