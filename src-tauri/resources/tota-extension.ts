@@ -65,6 +65,12 @@ const PUBLISHING: [RegExp, string][] = [
 	[/\bgh\s+(pr\s+(create|merge|close|comment|review|edit)|release|repo\s+(delete|edit)|workflow\s+run)\b/, "To open or update a pull request, call open_pull_request. For the rest use the github tool. The user merges."],
 ];
 
+/** What to do instead, if this command publishes something. Without the sandbox the text alone is enough, wherever in it the words are. */
+function publishes(command: string, sandbox: boolean): string | undefined {
+	const text = !sandbox && /\bgit\b(?!\s+stash\b)[^\n;&|]*\bpush\b/.test(command.replace(/\\\r?\n/g, " "));
+	return PUBLISHING.find(([re], i) => runs(command, re) || (!sandbox && (re.test(command) || (i === 0 && text))))?.[1];
+}
+
 const SENDS = "Sends data to another server";
 const DELETES = "Deletes files recursively";
 const FETCHES = "Runs a script from the internet";
@@ -441,7 +447,8 @@ export default function (pi: any) {
 			// In the sandbox it would only say that nobody is signed in. Without one it could write without anyone being asked.
 			if (!policy.gitlab && !policy.tryout && runs(command, SHELL_GH)) return { block: true, reason: "gh is not for the shell here. Use the github tool, which has the sign-in: the same arguments, without gh. To open a pull request, call open_pull_request." };
 			// The sandbox has no sign-ins, so what a script does with such a text gets nowhere. Without it, the text alone is enough.
-			for (const [re, why] of PUBLISHING) if (policy.sandbox ? runs(command, re) : re.test(command)) return { block: true, reason: why };
+			const why = publishes(command, !!policy.sandbox);
+			if (why) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
 			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);

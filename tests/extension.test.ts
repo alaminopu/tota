@@ -9,9 +9,8 @@ const take = (from: string, to: string, name: string) => {
 };
 const staysHere = take('function staysHere', '\n}\n', 'staysHere') as (command: string) => boolean;
 const ghPlan = take('const GH_READS', '\n}\n', 'ghPlan') as (args: string[], own: string) => { deny?: string; write?: boolean; other?: boolean };
-const { runs, SHELL_GH } = take('const SHELL_GH', '\treturn found || what.test(code);\n}\n', '{ runs, SHELL_GH }') as { runs: (command: string, what: RegExp) => boolean; SHELL_GH: RegExp };
+const { runs, publishes, SHELL_GH } = take('const PUBLISHING', '\treturn found || what.test(code);\n}\n', '{ runs, publishes, SHELL_GH }') as { runs: (command: string, what: RegExp) => boolean; publishes: (command: string, sandbox: boolean) => string | undefined; SHELL_GH: RegExp };
 const runsGh = (command: string) => runs(command, SHELL_GH);
-const PUBLISHING = take('const PUBLISHING', '\n];\n', 'PUBLISHING') as [RegExp, string][];
 const reads = take('const READS =', '/;\n', 'READS') as RegExp;
 
 test('a command that only looks is not taken for a change', () => {
@@ -23,10 +22,13 @@ test('a command that only looks is not taken for a change', () => {
 });
 
 test('publishing is refused where it runs, not where it is only written down', () => {
-  const refused = (c: string) => PUBLISHING.some(([re]) => runs(c, re));
-  for (const c of ['git push', 'git push origin HEAD', 'cd a && git push -f', 'git -C ../app push', 'git -C "my app" push', 'git --no-pager -c a.b=c push', '/usr/bin/git push', "bash -c 'git push'", 'echo "$(git push)"', 'if true; then git push; fi', 'ls | xargs git push', 'git "push"', 'git \\\n push', 'git subtree push --prefix a origin b', 'gh pr merge 3', 'gh release create v1', "cat <<'EOF' > a\nx\nEOF\ngit push"]) expect([c, refused(c)]).toEqual([c, true]);
+  const refused = (c: string, sandbox = true) => !!publishes(c, sandbox);
+  for (const c of ['git push', 'git push origin HEAD', 'cd a && git push -f', 'git -C ../app push', 'git -C "my app" push', 'git --no-pager -c a.b=c push', '/usr/bin/git push', "bash -c 'git push'", 'echo "$(git push)"', 'if true; then git push; fi', 'ls | xargs git push', 'git "push"', 'git \\\n push', 'git subtree push --prefix a origin b', 'gh pr merge 3', 'gh release create v1', "cat <<'EOF' > a\nx\nEOF\ngit push"]) expect([c, refused(c), refused(c, false)]).toEqual([c, true, true]);
   // The first is what a reviewer ran on Tota itself: a test with such a command in its data.
   for (const c of [`python3 - <<'E'\ns = 'for d in ["Approved: gh pr comment 12"] {'\nE\ncargo test`, 'grep -rn "git push" docs', 'git commit -m "say when to git push"', "cat <<'EOF' > README.md\ngit push\nEOF", 'git stash push', 'git log --grep push', 'git diff push.ts', '# git push', "echo 'gh pr merge'", 'git status; ls push']) expect([c, refused(c)]).toEqual([c, false]);
+  // Without a sandbox nothing else holds a script, so there the words are enough.
+  for (const c of ['grep -rn "git push" docs', "python3 -c 'os.system(\"git push\")'", "echo 'gh pr merge 3' | sh"]) expect([c, refused(c, false)]).toEqual([c, true]);
+  for (const c of ['git stash push', 'git status; ls push', 'npm run push']) expect([c, refused(c, false)]).toEqual([c, false]);
 });
 
 test('only requests that surely stay on this computer count as local', () => {
