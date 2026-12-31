@@ -5,7 +5,7 @@
 3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
 4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
-**Workflows:** a new Code task goes through steps, which you see at the top of it. Choose **Feature**, **Bug fix** or **No workflow** next to the task type.
+**Workflows:** a new Code task goes through steps, which you see at the top of it. You choose what a task is in one list: **Feature**, **Bug fix**, your own workflows, **Quick change** (one agent, no review), **Review** or **Ask**.
 
 - **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. That has to come before the fix, or Tota doesn't accept it. If no test can show the bug, it has to say why.
 - **Test:** Tota runs the project's check command itself where the macOS sandbox holds it. Elsewhere, and in tasks that ask you before each command, Tota wants to have seen the agent run it successfully after its last edit. If no check command is known, the step is skipped and says so.

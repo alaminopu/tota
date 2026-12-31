@@ -66,11 +66,15 @@ async fn a_task_gets_an_answer_from_another_project() {
 async fn a_thread_may_do_no_more_than_the_one_that_starts_it() {
     let Some(t) = setup("threads-access") else { return };
     let dir = other(&t);
+    // The project it works in says which workflow its changes go through. Here that is none.
+    let mut c = t.engine.config();
+    c.workspaces.entry(dir.display().to_string()).or_default().workflow = "none".into();
+    t.engine.save_config(c).unwrap();
     // On Autopilot nobody is asked. The change in the other project still waits for the user there.
     let id = t.start_with("FAN_CODE", "code", |r| r.autopilot = true).await;
     let r = quiet(&t, &id).await;
     let kid = &below(&t, &id)[0];
-    assert!(kid.status == Status::Review && !kid.autopilot && kid.no_ask && kid.pr.is_none(), "{kid:#?}");
+    assert!(kid.status == Status::Review && !kid.autopilot && kid.no_ask && kid.pr.is_none() && kid.flow.is_none(), "{kid:#?}");
     assert!(from(&r)[0].text.contains("wait for the user") && !dir.join("hello.txt").exists());
 
     // A task that only reads can't have others edit for it.

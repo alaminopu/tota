@@ -125,6 +125,8 @@ export interface DeskConfig {
   projects: Record<string, string>;
   /** Your instructions for each kind of work. */
   notes?: Partial<Record<keyof WorkLevels, string>>;
+  /** The workflow of the tasks for issues and errors. Unset: the project's, and Bug fix. */
+  workflows?: { issues?: string; errors?: string };
   slackUser: string;
 }
 
@@ -203,7 +205,8 @@ export interface Day {
 }
 
 export interface FlowStep {
-  id: 'plan' | 'reproduce' | 'code' | 'test' | 'review' | 'fix' | 'pr';
+  /** plan, reproduce, code, test, fix or pr. Anything else is a review. */
+  id: string;
   name: string;
   state: 'done' | 'now' | 'todo' | 'failed' | 'skipped';
   note?: string;
@@ -217,8 +220,33 @@ export interface FlowGoal {
   proof: string;
 }
 
+/** What a task goes through before its pull request. */
+export interface Workflow {
+  id: string;
+  name: string;
+  /** bug: it is shown with a failing test before the fix. plan: it starts with a plan. */
+  start: 'plan' | 'bug';
+  /** For the agent that does the work. */
+  notes: string;
+  /** Run the project's check. */
+  test: boolean;
+  /** Each by a fresh agent, one after the other. */
+  reviews: FlowReview[];
+  /** How often it goes back before you are asked. */
+  rounds: number;
+}
+
+export interface FlowReview {
+  id: string;
+  name: string;
+  notes: string;
+  /** Empty: the task's own. */
+  model: string;
+}
+
 export interface Flow {
   kind: 'feature' | 'bug';
+  by?: Workflow;
   steps: FlowStep[];
   goals: FlowGoal[];
   round: number;
@@ -370,6 +398,8 @@ export interface ProjectConfig {
   model?: string;
   /** What a new Code task may do. Empty: edit. */
   access?: Access | '';
+  /** The workflow of a new Code task. Empty: Feature. `none`: none. */
+  workflow?: string;
   /** Reviews of pull requests from this repository run their code. */
   runReviews?: boolean;
   /** It was just added, and waits to be set up. */
@@ -410,6 +440,8 @@ export interface Config {
   agent: string;
   claudeModel: string;
   claudeEffort: string;
+  /** The ones you made or changed. */
+  workflows?: Workflow[];
   desk: DeskConfig;
   /** Inbox items the user put away, and when. Newer activity brings them back. */
   inboxDismissed: Record<string, number>;
@@ -450,6 +482,8 @@ export interface Routine {
   instruction: string;
   mode: Mode;
   autopilot?: boolean;
+  /** For Code: a workflow. Empty: none. */
+  workflow?: string;
   /** For Ask: what it picks from the user's day starts without asking. */
   startsWork?: boolean;
   createdAt: number;
@@ -606,8 +640,8 @@ export interface StartRequest {
   noAsk?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
-  /** The workflow of a Code task. Unset: none. */
-  flow?: 'feature' | 'bug' | '';
+  /** The id of the workflow of a Code task, or `usual` for the project's. Unset: none. */
+  flow?: string;
   /** Makes it a sub-thread of that task. */
   parent?: string;
 }

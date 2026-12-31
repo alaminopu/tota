@@ -976,6 +976,7 @@ function ReviewActions({
                   workspace: run.workspace,
                   title: `Fix: ${run.title}`,
                   includeUncommitted: true,
+                  flow: 'usual',
                   prompt: `Fix the real problems found in this review. Check each against the code first and skip any that are wrong, saying why.\n\n${review}`,
                 });
                 onStarted(next.id);

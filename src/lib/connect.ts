@@ -1,4 +1,4 @@
-import type { Boot, Inbox, Integration, Trigger } from './types';
+import type { Boot, Inbox, Integration, Trigger, Workflow } from './types';
 
 export type Service = keyof Inbox;
 export const SERVICE_NAMES: Record<Service, string> = { slack: 'Slack', linear: 'Linear', jira: 'Jira', github: 'GitHub', gitlab: 'GitLab', sentry: 'Sentry' };
@@ -8,7 +8,7 @@ export const SERVICE_NAMES: Record<Service, string> = { slack: 'Slack', linear: 
  * but Today, the inbox and routines need a connection of their own.
  */
 export type Link = 'on' | 'tools' | 'off' | 'checking';
-export type Known = { secrets: Boot['secrets']; inbox: Inbox | null; integrations: Integration[]; config?: { slackChannels?: string; desk?: { slackUser?: string } } | null };
+export type Known = { secrets: Boot['secrets']; inbox: Inbox | null; integrations: Integration[]; config?: { slackChannels?: string; desk?: { slackUser?: string }; workflows?: Workflow[] } | null };
 
 /** Which of the services in the catalog gives tasks the same service's tools. */
 const TOOLS: Record<Service, string | null> = { slack: 'slack', linear: 'linear', jira: 'atlassian', github: 'github', gitlab: null, sentry: 'sentry' };

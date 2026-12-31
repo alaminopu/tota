@@ -41,6 +41,7 @@ enum Kind {
     Flag(Option<bool>),
     Level,
     Access,
+    Workflow,
     Count(u64, u64),
     Money,
     Model,
@@ -84,8 +85,9 @@ const GENERAL: [Key; 13] = [
     key("slack_thread_replies", "List replies in Slack threads you wrote in", "/desk/slackThreads", Kind::Flag(None)),
 ];
 
-const PROJECT: [Key; 6] = [
+const PROJECT: [Key; 7] = [
     key("access", "Code tasks start with", "/access", Kind::Access),
+    key("workflow", "Workflow of code tasks", "/workflow", Kind::Workflow),
     key("model", "Model", "/model", Kind::Model),
     key("setup_command", "Setup command", "/setupCommand", Kind::Command),
     key("look_after_pull_requests", "Look after pull requests", "/lookAfter", Kind::Flag(Some(true))),
@@ -105,6 +107,7 @@ impl Kind {
             Kind::Flag(_) => "on, off".into(),
             Kind::Level => all(&LEVEL),
             Kind::Access => all(&ACCESS),
+            Kind::Workflow => "feature, bug, the id of one the user made, or none".into(),
             Kind::Count(min, max) => format!("{min} to {max}"),
             Kind::Money => "an amount, or 0 for no limit".into(),
             Kind::Model => "provider/model, or empty for the general one".into(),
@@ -121,6 +124,7 @@ impl Kind {
             Kind::Theme => one_of(&THEME),
             Kind::Level => one_of(&LEVEL),
             Kind::Access => one_of(&ACCESS),
+            Kind::Workflow => (!low.is_empty() && crate::store::valid_id(&low)).then(|| json!(low)),
             Kind::Flag(_) => match low.as_str() {
                 "on" | "true" | "yes" => Some(json!(true)),
                 "off" | "false" | "no" => Some(json!(false)),
@@ -143,6 +147,7 @@ impl Kind {
             Kind::Level => named(&LEVEL, "off"),
             Kind::Access => named(&ACCESS, "edit"),
             Kind::Flag(_) => if v == &json!(true) { "On" } else { "Off" }.into(),
+            Kind::Workflow => match s { "" | "feature" => "Feature", "bug" => "Bug fix", "none" => "None", own => own }.into(),
             Kind::Count(..) => v.to_string(),
             Kind::Money => match v.as_f64().unwrap_or(0.0) {
                 0.0 => "No limit".into(),
@@ -166,6 +171,8 @@ impl Kind {
         };
         match self {
             Kind::Theme => false,
+            // Another one can check less.
+            Kind::Workflow => true,
             Kind::Flag(more) => more.is_some_and(|more| to == &json!(more)),
             Kind::Level => rank(&LEVEL, to, "off") > rank(&LEVEL, from, "off"),
             Kind::Access => rank(&ACCESS, to, "edit") > rank(&ACCESS, from, "edit"),
@@ -278,6 +285,10 @@ fn settings(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
             _ => return Err(format!("There is no setting \"{}\" you can change. Look them up with op get. The user changes everything else in Tota's settings.", truncate(&name, 60))),
         };
         let to = key.kind.read(&text(w, "value").unwrap_or_default()).map_err(|why| format!("{}: {why}", key.label))?;
+        if key.kind == Kind::Workflow && to != crate::workflow::NONE && !crate::workflow::all(&c).iter().any(|w| to == w.id.as_str()) {
+            let all: Vec<String> = crate::workflow::all(&c).into_iter().map(|w| format!("{} ({})", w.id, w.name)).collect();
+            return Err(format!("There is no such workflow. Possible: {}, none.", all.join(", ")));
+        }
         let level = key.kind == Kind::Level;
         let now = tree(&c, workspace);
         let from = match (level, workspace) {

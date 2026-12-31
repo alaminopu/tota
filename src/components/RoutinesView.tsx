@@ -7,6 +7,7 @@ import { needs, type Known, type Service } from '../lib/connect';
 import { baseName, modeName, agoShort, fullTime } from '../lib/format';
 import { nextRun, onDays, whenNext } from '../lib/history';
 import { PLAN_TITLE, planFor } from '../lib/plan';
+import { NONE, USUAL, workflowsOf } from '../lib/flow';
 import Logo from './Logo';
 import Picker from './Picker';
 import RoutineHistory from './RoutineHistory';
@@ -28,7 +29,7 @@ const WEEKDAYS = [1, 2, 3, 4, 5];
 /** Only such a routine can start other work, so only there it is a question. */
 export const plans = (r: Pick<Routine, 'startsWork' | 'title' | 'instruction'>) => !!r.startsWork || r.title === PLAN_TITLE || r.instruction.includes(planFor(false).prompt.split('?')[0]) || /\byour_day\b|\bplan (my|the|your) day\b/i.test(`${r.title} ${r.instruction}`);
 
-const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string; trigger: Partial<Trigger> }[] = [
+const TEMPLATES: { name: string; title: string; mode: Mode; workflow?: string; instruction: string; trigger: Partial<Trigger> }[] = [
   {
     name: 'Review new pull requests',
     title: 'Review new pull requests',
@@ -40,6 +41,7 @@ const TEMPLATES: { name: string; title: string; mode: Mode; instruction: string;
     name: 'Fix labelled Linear issues',
     title: 'Fix issues labelled auto-fix',
     mode: 'code',
+    workflow: USUAL,
     trigger: { kind: 'linear', label: 'auto-fix' },
     instruction: 'Resolve this issue with the smallest clean change, and add a test that fails without it.',
   },
@@ -369,7 +371,7 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
         )}
         <label>
           Task type
-          <select className="field" value={r.mode} onChange={(e) => setR({ ...r, mode: e.target.value as Mode })}>
+          <select className="field" value={r.mode} onChange={(e) => setR({ ...r, mode: e.target.value as Mode, workflow: e.target.value === 'code' ? r.workflow || USUAL : '' })}>
             <option value="ask">Ask (read-only)</option>
             <option value="review">Review (read-only)</option>
             <option value="code">Code</option>
@@ -389,6 +391,20 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
         Instructions
         <textarea className="field" rows={4} value={r.instruction} onChange={(e) => setR({ ...r, instruction: e.target.value })} required />
       </label>
+      {r.mode === 'code' && (
+        <label>
+          Workflow
+          <select className="field" value={r.workflow || NONE} onChange={(e) => setR({ ...r, workflow: e.target.value === NONE ? '' : e.target.value })}>
+            <option value={USUAL}>As the project</option>
+            {workflowsOf(known.config).map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+            <option value={NONE}>None</option>
+          </select>
+        </label>
+      )}
       {r.mode === 'code' && (
         <label className="check">
           <input type="checkbox" checked={!!r.autopilot} onChange={(e) => setR({ ...r, autopilot: e.target.checked })} />

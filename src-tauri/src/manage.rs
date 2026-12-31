@@ -317,7 +317,7 @@ pub async fn act(e: &Arc<Engine>, op: &str, ids: &[String], args: &Value) -> Res
             let name = truncate(if t.title.trim().is_empty() { t.prompt.trim() } else { t.title.trim() }, 60);
             let q = StartRequest {
                 prompt: t.prompt.trim().into(), title: t.title.trim().into(), mode: if code { "code" } else { "ask" }.into(), workspace: first.clone(),
-                queue: true, ..may
+                queue: true, flow: crate::workflow::USUAL.into(), ..may
             };
             note(i, &name, e.start(q).await.map(drop));
         }

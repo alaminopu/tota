@@ -126,6 +126,7 @@ fn plan(e: &Engine, id: &str, args: &Value) -> Result<Plan, String> {
     }
     Ok(Plan::Start(Box::new(StartRequest {
         prompt: text,
+        flow: crate::workflow::USUAL.into(),
         title: s("title"),
         can_edit: Some(mode == "code"),
         mode,

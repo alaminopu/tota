@@ -1269,3 +1269,29 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .flow-said .md { font-size: 13px; line-height: 24px; }
 .flow-said .md > * { margin: 0; }
 .flow-detail { margin: 8px 0 2px 33px; }
+.tab-intro { margin: 0 0 14px; color: var(--ink-3); }
+.flows { display: grid; gap: 12px; margin-bottom: 14px; }
+.flow-head { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 8px 6px; }
+.flow-open { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 9px; text-align: left; }
+.flow-open:hover { background: var(--hover); }
+.flow-title { display: flex; align-items: center; gap: 8px; }
+.flow-title > svg:first-child { color: var(--accent-ink); }
+.flow-title > .dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.flow-title > svg:last-child { flex: none; margin-left: auto; color: var(--ink-3); transition: transform 0.2s var(--ease); }
+.flow-title > svg.up { transform: rotate(180deg); }
+.flow-preview { display: flex; flex-wrap: wrap; gap: 5px 0; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); }
+.flow-chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.flow-chip svg { color: var(--ink-3); }
+.flow-chip + .flow-chip::before { content: ''; width: 14px; height: 1px; margin: 0 7px 0 9px; background: var(--line-2); }
+.flow-edit { border-top: 1px solid var(--line); }
+.flow-edit textarea.field { width: 100%; resize: vertical; }
+.flow-edit > .setting:has(textarea) { align-items: flex-start; }
+.flow-edit > .setting:has(textarea) .setting-control { flex: 1.4; }
+.flow-review, .flow-add, .flow-add + .setting, .flow-review + .setting { border-top: 1px solid var(--line); }
+.flow-review-body { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); align-items: center; gap: 8px 10px; padding: 0 16px 14px 60px; }
+.flow-review-body textarea { grid-column: 1 / -1; width: 100%; }
+.flow-review-body > .field { width: 100%; }
+.flow-add { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 52px; }
+.warn-text { font-size: 12.5px; color: var(--amber); }
+.kind .picker-button { color: var(--ink); background: var(--hover); }
+.kind .picker-button > svg:first-child { color: var(--accent-ink); }

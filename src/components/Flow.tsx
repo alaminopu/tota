@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Bug, Check, ChevronDown, CircleDashed, ClipboardList, Code2, FlaskConical, GitPullRequest, Minus, SearchCheck, SkipForward, Undo2, Wrench, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Bug, Check, ChevronDown, CircleDashed, ClipboardList, Code2, FlaskConical, GitPullRequest, Minus, SearchCheck, ShieldCheck, SkipForward, Undo2, Wrench, X, type LucideIcon } from 'lucide-react';
 import type { FlowGoal, FlowStep, Message, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -7,7 +7,9 @@ import { isActive } from '../lib/format';
 import { canSkip, flowOf } from '../lib/flow';
 import { Md, Reveal } from './ui';
 
-const ICONS: Record<FlowStep['id'], LucideIcon> = { plan: ClipboardList, reproduce: Bug, code: Code2, test: FlaskConical, review: SearchCheck, fix: Wrench, pr: GitPullRequest };
+const ICONS: Record<string, LucideIcon> = { plan: ClipboardList, reproduce: Bug, code: Code2, test: FlaskConical, review: SearchCheck, fix: Wrench, pr: GitPullRequest };
+/** A review can have any name. */
+export const stepIcon = (id: string) => ICONS[id] ?? (/secur|safe/i.test(id) ? ShieldCheck : SearchCheck);
 const SAID: Record<FlowStep['state'], string> = { done: 'done', now: 'in progress', todo: 'to do', failed: 'problems found', skipped: 'skipped' };
 
 /** The steps of a task's workflow, where it is, and what has to be true in the end. */
@@ -23,7 +25,7 @@ export function FlowBar({ run, tota }: { run: Run; tota: Tota }) {
     <section className="flow" aria-label="Workflow">
       <ol className="flow-steps">
         {steps.map((s) => {
-          const Icon = s.state === 'done' ? Check : s.state === 'failed' ? X : s.state === 'skipped' ? Minus : ICONS[s.id];
+          const Icon = s.state === 'done' ? Check : s.state === 'failed' ? X : s.state === 'skipped' ? Minus : stepIcon(s.id);
           return (
             <li key={s.id} className={`flow-step ${s.state}`} aria-current={s.state === 'now' ? 'step' : undefined} title={s.note ? `${s.name}: ${s.note}` : s.name}>
               <span className={`flow-dot ${s.state === 'now' && isActive(run.status) ? 'live' : ''}`}><Icon size={13} strokeWidth={2.4} aria-label={SAID[s.state]} /></span>
@@ -89,7 +91,7 @@ export function Goals({ goals }: { goals: FlowGoal[] }) {
 /** Where a step begins or ends, in the conversation. */
 export function FlowMark({ m }: { m: Message }) {
   const { id, name, state } = m.step!;
-  const Icon = state === 'failed' ? Undo2 : ICONS[id];
+  const Icon = state === 'failed' ? Undo2 : stepIcon(id);
   return (
     <div className={`flow-mark ${state}`}>
       <div className="flow-line">
