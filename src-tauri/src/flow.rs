@@ -765,7 +765,7 @@ Don't change any files. Whatever you write is thrown away. Don't commit, push or
 /// What the reviewer is asked.
 fn question(r: &Run, c: &git::Changes) -> String {
     let f = r.flow.as_ref().expect("has one");
-    let asked: Vec<String> = r.messages.iter().filter(|m| m.role == "user").map(crate::threads::told).collect();
+    let asked: Vec<String> = r.messages.iter().filter(|m| m.role == "user").map(crate::threads::as_told).collect();
     let base = r.base_sha.as_deref().unwrap_or("HEAD");
     let mut p = format!("Check this change.\n\n## The request\n\n{}\n", truncate(&asked.join("\n\n"), 20_000));
     if !f.goals.is_empty() {
