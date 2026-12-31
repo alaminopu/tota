@@ -1917,3 +1917,31 @@ async fn pictures_go_with_the_message_to_either_agent() {
     let r = t.done(&id).await;
     assert!(r.status == Status::Done && said(&r) == "sees 0 of 0", "{r:#?}");
 }
+
+/// Someone who said not to ask is not asked about git either: the sandbox keeps it inside the task's copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn git_stays_in_the_copy_without_asking() {
+    let Some(t) = setup("git-held") else { return };
+    let bash = |c: &str| ("bash", json!({ "command": c }));
+    sh(&t.repo, "git branch keep");
+    let steps = [
+        // Only a text that has it in it.
+        bash("cat > setup.sh <<'EOF'\ngit remote add origin https://example.com/x.git\nEOF"),
+        bash("git remote add mine https://example.com/x.git; git config user.name Other; git config --global user.nick Other; git branch -D keep; echo tried"),
+        bash("sudo true"),
+    ];
+    let id = t.start_with(&proposals::tools(&steps), "code", |r| r.no_ask = true).await;
+    if !boxed() {
+        // Nothing holds it there, so it asks.
+        t.until(&id, "a question", |r| !r.gates.is_empty()).await;
+        return t.engine.stop(&id);
+    }
+    // What the sandbox can't judge still asks.
+    let r = t.until(&id, "sudo", |r| !r.gates.is_empty()).await;
+    assert_eq!((&r.gates[0].payload["command"], tool(&r, "bash").len()), (&json!("sudo true"), 3), "{r:#?}");
+    t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
+    t.done(&id).await;
+    assert_eq!(sh(&t.repo, "git branch --list keep | tr -d ' ' && git config user.nick || true"), "keep");
+    assert!(!sh(&t.repo, "cat .git/config").contains("[remote"));
+    assert_eq!(sh(&t.repo, "git config user.name"), "t");
+}

@@ -778,7 +778,7 @@ button.routine-line:hover { background: var(--hover); }
 .toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .toast.bad { background: var(--coral-bg); color: var(--coral); border: 1px solid currentColor; }
 
-@media (max-width: 1080px) { :root { --pad: 24px; } .evidence { grid-template-columns: 1fr; } .form-row { flex-wrap: wrap; } }
+@media (max-width: 1080px) { :root { --pad: 24px; } .evidence { grid-template-columns: minmax(0, 1fr); } .form-row { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .shimmer { color: inherit; background: none; }
