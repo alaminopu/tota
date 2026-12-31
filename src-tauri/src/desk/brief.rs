@@ -557,6 +557,11 @@ impl Kept {
         for Given { note, replaces, new } in given {
             let old = &mut self.notes[..before];
             let replaced = old.iter().position(|o| !replaces.is_empty() && o.id == replaces);
+            // The user can take it away or tick it off while the agent is saving, and that stays as they left it.
+            if let Some(o) = replaced.map(|i| &old[i]).filter(|o| !o.is_live()) {
+                out.unsure.push(format!("- \"{}\" was to replace [{}] \"{}\", which was just {}", note.text, o.id, o.text, o.how()));
+                continue;
+            }
             // What was ticked off or replaced can come up again.
             let blocks = |o: &Note| o.counts() && repeats(o, &note);
             if let Some((_, o)) = old.iter().enumerate().find(|(i, o)| Some(*i) != replaced && blocks(o)) {
@@ -648,7 +653,8 @@ pub(crate) fn save(e: &Engine, me: &str, args: &Value) -> Result<String, String>
     change(e, |s| {
         let kept = &mut s.brief;
         kept.tidy();
-        if !recap.is_empty() && !day.is_empty() {
+        // Without an earlier workday it stands under no date, until there is one.
+        if !recap.is_empty() {
             kept.recap = Recap { day, text: recap };
         }
         done = kept.add(notes);
@@ -733,6 +739,19 @@ mod tests {
         let of = |key: &str, source| note("follow_up", &one.text, "Lena", Origin { key: key.into(), source, ..Default::default() });
         assert!(alike(&of("run-1", slack("1", "https://x")), &of("mention:C1:1", slack("1", ""))));
         assert!(!alike(&of("run-1", slack("1", "")), &of("mention:C1:2", slack("2", ""))));
+    }
+
+    #[test]
+    fn what_the_user_does_meanwhile_stays() {
+        // The agent asked to replace it, and before that is saved the user takes it away or ticks it off.
+        for (gone, how) in [(true, "taken away by the user"), (false, "ticked off by the user")] {
+            let mut old = note("follow_up", "Answer Raj about alerts", "Raj", task("a"));
+            (old.gone, old.gone_at, old.done_at) = (gone, gone.then(now_ms), (!gone).then(now_ms));
+            let mut kept = Kept { notes: vec![old.clone()], ..Default::default() };
+            let o = kept.add(vec![Given { note: note("follow_up", "Tell Raj that payments get an alert", "Raj", task("a")), replaces: old.id.clone(), new: false }]);
+            assert_eq!((o.added, o.replaced, o.unsure.len(), kept.notes.len(), kept.notes[0].replaced), (0, 0, 1, 1, false));
+            assert!(o.unsure[0].contains(how), "{:?}", o.unsure);
+        }
     }
 
     #[test]

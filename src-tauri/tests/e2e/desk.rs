@@ -1092,6 +1092,16 @@ async fn the_day_is_seen_planned_and_handed_out() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_first_day_has_a_recap_too() {
+    let Some(d) = desk("desk-first").await else { return };
+    let calls = [("your_day", json!({ "op": "look" })), ("your_day", json!({ "op": "save", "recap": "Two reviews are waiting." }))];
+    let r = d.t.done(&d.t.start(&tools(&calls), "ask").await).await;
+    assert!(tool(&r, "your_day").iter().all(|m| m.ok == Some(true)), "{r:#?}");
+    let b = desk::current(&d.t.engine).brief.unwrap();
+    assert_eq!((b.day.as_str(), b.recap.as_str()), ("", "Two reviews are waiting."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_last_day_is_told_and_what_matters_is_kept() {
     let Some(mut d) = desk("desk-brief").await else { return };
     d.levels(Level::Off, Level::Off, Level::Off, Level::Off);
