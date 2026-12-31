@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, HeartHandshake, Image, Images, Lightbulb, ListChecks, ListTree, MessageSquareWarning, MessagesSquare, Plug, Plus, Presentation, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, type LucideIcon, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowUp, Check, ChevronRight, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Code2, Coins, Cpu, ExternalLink, Eye, FileDiff, FileDown, FlaskConicalOff, Folder, Footprints, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, HeartHandshake, Image, Images, Lightbulb, ListChecks, ListTree, MessageSquareWarning, MessagesSquare, Plug, Plus, Presentation, RefreshCw, Rocket, SearchCheck, ShieldCheck, Sparkles, Square, Terminal, ThumbsUp, type LucideIcon, Undo2, X } from 'lucide-react';
 import { inLine } from '../lib/queue';
 import { InQueue } from './Queue';
 import type { Changes, FileChange, Message, PrTarget, Run } from '../lib/types';
@@ -35,16 +35,59 @@ import Parts, { PartsCard } from './Parts';
 import { partsIn, type Ticks } from '../lib/parts';
 import { isPage, pagesOf } from '../lib/page';
 import { putAway } from './Today';
-import { FlowBar, FlowMark, Goals } from './Flow';
-import { proofOf } from '../lib/flow';
+import { FlowBar, FlowMark, Goals, SAID } from './Flow';
+import { flowOf, proofOf } from '../lib/flow';
 import { FamilyTree, ThreadCard, threadOf } from './Family';
 import { awaited, family } from '../lib/tasks';
-import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, useMarker, type MenuItem } from './ui';
+import { Elapsed, Empty, Md, Menu, ModeIcon, openLink, Reveal, StatusTag, still, useMarker, type MenuItem } from './ui';
 
 // It is large, and most visits don't need it.
 const TaskTerminal = lazy(() => import('./Terminal'));
 
 type Tab = 'report' | 'page' | 'parts' | 'chat' | 'changes' | 'term';
+
+/** Whether this has scrolled out at the top of the page. */
+function useScrolledPast(el: React.RefObject<HTMLElement | null>) {
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    const seen = new IntersectionObserver(([e]) => setPast(!e.isIntersecting), { root: el.current!.closest('.scroll') });
+    seen.observe(el.current!);
+    return () => seen.disconnect();
+  }, []);
+  return past;
+}
+
+/** The task's name, its step and how to stop it, while the page is scrolled down to the newest. */
+export function Pinned({ run, past, onStop }: { run: Run; past: boolean; onStop: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const steps = flowOf(run)?.steps ?? [];
+  const now = steps.find((s) => s.state === 'now');
+  return (
+    <div className="pin" ref={box}>
+      {past && (
+        <div className="pin-bar">
+          <button className="pin-title" title="Back to the top" onClick={() => box.current!.closest('.scroll')!.scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' })}>
+            <ArrowUp size={14} aria-hidden />
+            <span>{run.title}</span>
+          </button>
+          {steps.length > 0 && (
+            <span className="pin-steps" role="img" aria-label={steps.map((s) => `${s.name}: ${SAID[s.state]}`).join(', ')}>
+              {steps.map((s) => <i key={s.id} className={s.state} title={s.name} />)}
+            </span>
+          )}
+          {now && <span className="pin-now">{now.name}</span>}
+          <StatusTag run={run} />
+          {isActive(run.status) && (
+            <button className="btn small no" onClick={onStop}>
+              <Square size={10} fill="currentColor" />
+              Stop
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function RunView({
   run,
@@ -67,6 +110,8 @@ export default function RunView({
   const messages = useMessages(run.id);
   useSeen(run.status === 'error' && !run.seen ? [run.id] : []);
   const tabs = useMarker<HTMLDivElement>();
+  const head = useRef<HTMLElement>(null);
+  const past = useScrolledPast(head);
   const [tab, setTab] = useState<Tab>(run.status === 'review' ? 'changes' : run.report && !isActive(run.status) ? 'report' : run.parts?.some((p) => p.run) ? 'parts' : 'chat');
   const [ticks, setTicks] = useState<Ticks>({});
   const active = isActive(run.status);
@@ -161,7 +206,8 @@ export default function RunView({
 
   return (
     <section className="run-view">
-      <header className="run-head">
+      <Pinned run={run} past={past} onStop={() => void tota.attempt(() => api.stop(run.id))} />
+      <header className="run-head" ref={head}>
         <button className="btn icon" aria-label="Back" onClick={onBack}>
           <ArrowLeft size={15} />
         </button>
