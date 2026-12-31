@@ -120,9 +120,10 @@ async fn the_agent_sees_the_app_and_so_does_the_user() {
     assert!(picture.starts_with("data:image/png;base64,iVBOR") && picture.len() > 1000);
     assert!(t.engine.shot(&id, &all[2].id).is_err() && t.engine.shot(&id, "../../config").is_err());
     // The browser dies in between: it says so, and the next page opens in a new one.
-    // Elsewhere this could hit the browsers of the user's own tasks, so there it has to be asked for.
+    // Only the one this agent started. Other tests and the user's own tasks have theirs.
     let page = format!("http://127.0.0.1:{port}/");
-    let kill = "pkill -9 -f \"[t]ota-browser-.*about:blank\" || true; sleep 1";
+    let kill = "pkill -9 -P $PPID -f 'tota-browser-.*about:blank' || echo none; sleep 1";
+    let later = "P=$PPID; (sleep 4; pkill -9 -P $P -f 'tota-browser-.*about:blank') > /dev/null 2>&1 &";
     if cfg!(target_os = "linux") || std::env::var("KILL_BROWSERS").is_ok() {
         let steps = tools(&[
             ("serve", json!({ "op": "start", "command": app, "port": port })),
@@ -130,11 +131,17 @@ async fn the_agent_sees_the_app_and_so_does_the_user() {
             ("bash", json!({ "command": kill })),
             look(json!({ "caption": "Two" })),
             look(json!({ "caption": "Three", "url": page })),
+            ("bash", json!({ "command": later })),
+            look(json!({ "caption": "Four", "record": true, "script": "for (let i = 0; i < 25; i++) await pause()" })),
+            look(json!({ "caption": "Five", "url": page })),
         ]);
         let r = t.done(&t.start(&steps, "code").await).await;
         let all = tool(&r, "look");
         assert!(all[1].ok == Some(false) && all[1].output.as_ref().unwrap().contains("browser closed"), "{r:#?}");
         assert_eq!(all[2].ok, Some(true), "{r:#?}");
+        // Also in the middle of a recording, and at once.
+        assert!(all[3].ok == Some(false) && all[3].output.as_ref().unwrap().contains("browser closed"), "{r:#?}");
+        assert!(all[4].ok == Some(true) && all[4].at - all[3].at < 15_000, "{r:#?}");
     }
 
     // From an outside message, opening a page needs the user's OK.
@@ -157,7 +164,7 @@ async fn a_recording_that_takes_too_long_is_kept_until_there() {
     let one = async |name: &str, script: &str, after: &str| {
         let t = setup(name)?;
         let port = free_port();
-        std::fs::write(t.repo.join("app.cjs"), "require('http').createServer((q, r) => r.end('<title>Box</title>box')).listen(process.env.PORT, '127.0.0.1')").unwrap();
+        std::fs::write(t.repo.join("app.cjs"), "require('http').createServer((q, r) => r.end('<title>Box</title>box<script>if (performance.getEntriesByType(\"navigation\")[0].type === \"reload\") console.error(\"loaded again\")</script>')).listen(process.env.PORT, '127.0.0.1')").unwrap();
         sh(&t.repo, "git add -A && git commit -qm page");
         let steps = tools(&[
             ("serve", json!({ "op": "start", "command": "node app.cjs", "port": port })),
@@ -181,6 +188,7 @@ async fn a_recording_that_takes_too_long_is_kept_until_there() {
     if let (Some((full, kept)), Some((endless, after))) = (full, endless) {
         assert!(full.contains("all of it") && !full.contains("ends there"), "{full}");
         assert!(endless.contains("the video ends there") && endless.contains("can play the video"), "{endless}");
+        assert!(endless.contains("No errors in its console"), "what ending it brings is not of the recording: {endless}");
         assert!(kept.contains("returned: 30") && after.contains("returned: \"ended\""), "{kept} {after}");
     }
 }

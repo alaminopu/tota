@@ -1413,6 +1413,8 @@ async function connect(b: Browser): Promise<void> {
 	});
 	const call = (method: string, params: any = {}, ms = 30_000, sessionId?: string) =>
 		new Promise<any>((ok, no) => {
+			// Nobody would answer, and each step of tidying up would wait for that.
+			if (b.ended) return no(new Error("The browser closed."));
 			const id = ++next;
 			const late = setTimeout(() => {
 				calls.delete(id);
@@ -1510,13 +1512,14 @@ async function connect(b: Browser): Promise<void> {
 			}
 			const at = (await call("Runtime.evaluate", { expression: "location.href + ' · ' + document.title" })).result.value;
 			const png = (await call("Page.captureScreenshot", { format: "png" })).data;
+			const seen = [...new Set(errors)];
 			if (runaway) {
 				// Nothing else surely ends a script that waits in between, and it would get in the way of the next one.
 				const before = loads;
 				await call("Page.reload");
 				for (let i = 0; i < 200 && loads === before; i++) await wait(100);
 			}
-			const wrong = errors.length ? `\nErrors in its console:\n${[...new Set(errors)].slice(0, 20).join("\n")}`.slice(0, 4000) : "\nNo errors in its console.";
+			const wrong = seen.length ? `\nErrors in its console:\n${seen.slice(0, 20).join("\n")}`.slice(0, 4000) : "\nNo errors in its console.";
 			return { said: `${at}${answer}${wrong}`, png, video };
 		} finally {
 			signal?.removeEventListener("abort", stop);
