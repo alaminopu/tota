@@ -1207,6 +1207,12 @@ impl Engine {
         Ok(end)
     }
 
+    /// Whether a task's copy gets its packages from a command.
+    pub(crate) fn has_setup(&self, workspace: &str) -> bool {
+        let cfg = self.config();
+        cfg.workspaces.get(workspace).is_some_and(|w| !w.setup_command.trim().is_empty()) || (tryout::possible(&cfg) && !crate::howto::of(self, workspace).setup.is_empty())
+    }
+
     /// Run the project's setup command, if it has one, in a task's new copy.
     async fn set_up(&self, r: &Run, dest: &Path, rx: &mut Inbox) -> Result<(bool, Option<End>), String> {
         let id = r.id.as_str();
@@ -3014,7 +3020,7 @@ fn own_group(cmd: &mut Command) {
 
 /// How long to wait until a worker and its children stand still. One that hangs in the system never does.
 #[cfg(unix)]
-const FREEZE: Duration = Duration::from_secs(1);
+const FREEZE: Duration = Duration::from_secs(3);
 
 /// How often the list of processes may fail. It hardly comes back after that.
 #[cfg(unix)]

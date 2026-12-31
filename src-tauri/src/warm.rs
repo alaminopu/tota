@@ -7,18 +7,39 @@ use crate::util::{now_ms, real_path, run};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Folders a tool makes, with a file that has to be beside them to be sure of it. Those marked `true` can be used in
-/// another place too: the tool itself looks what in them is out of date. The others hold their own path.
-const MADE: [(&str, &[&str], bool); 8] = [
-    ("node_modules", &["package.json"], true),
-    ("target", &["Cargo.toml"], true),
-    ("Pods", &["Podfile"], true),
-    ("vendor", &["composer.json"], true),
-    (".venv", &["pyproject.toml", "requirements.txt", "setup.py"], false),
-    ("venv", &["pyproject.toml", "requirements.txt", "setup.py"], false),
-    (".next", &["package.json"], false),
-    (".build", &["Package.swift"], false),
+struct Made {
+    name: &'static str,
+    /// One of these has to be beside it to be sure of it.
+    by: &'static [&'static str],
+    /// It works in another place too: the tool itself looks what in it is out of date. The others hold their own path.
+    moves: bool,
+    /// Only an install command brings it back. The others are made again by whatever builds the project.
+    installed: bool,
+}
+
+const PYTHON: &[&str] = &["pyproject.toml", "requirements.txt", "setup.py"];
+const MADE: [Made; 8] = [
+    Made { name: "node_modules", by: &["package.json"], moves: true, installed: true },
+    Made { name: "target", by: &["Cargo.toml"], moves: true, installed: false },
+    Made { name: "Pods", by: &["Podfile"], moves: true, installed: true },
+    Made { name: "vendor", by: &["composer.json"], moves: true, installed: true },
+    Made { name: ".venv", by: PYTHON, moves: false, installed: true },
+    Made { name: "venv", by: PYTHON, moves: false, installed: true },
+    Made { name: ".next", by: &["package.json"], moves: false, installed: false },
+    Made { name: ".build", by: &["Package.swift"], moves: false, installed: false },
 ];
+
+/// What this folder is, by its name and what is beside it.
+fn kind(at: &Path) -> Option<&'static Made> {
+    let name = at.file_name()?.to_str()?;
+    MADE.iter().find(|m| m.name == name && m.by.iter().any(|f| at.with_file_name(f).is_file()))
+}
+
+fn is_folder(at: &Path) -> bool {
+    // Not a link: what that leads to is somewhere else.
+    at.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+
 pub const LEFT_ALONE_MS: u64 = 24 * 3_600_000;
 const TRASH: &str = ".trash";
 
@@ -28,15 +49,13 @@ async fn top(at: &Path) -> Option<PathBuf> {
 }
 
 /// Those there are below `top`, as paths from there. Only what git ignores: anything else is somebody's work.
-async fn made(top: &Path, movable: bool) -> Vec<PathBuf> {
+async fn made(top: &Path) -> Vec<(PathBuf, &'static Made)> {
     let list = run("git", &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], top).await.unwrap_or_default();
-    let ours = |p: &&Path| {
-        let (at, Some(name)) = (top.join(p), p.file_name().and_then(|n| n.to_str())) else { return false };
-        let known = MADE.iter().any(|(made, by, moves)| *made == name && (*moves || !movable) && by.iter().any(|f| at.with_file_name(f).is_file()));
-        // Not a link: what that leads to is somewhere else.
-        known && at.symlink_metadata().is_ok_and(|m| m.is_dir())
+    let known = |p: &str| {
+        let p = Path::new(p.trim_end_matches('/'));
+        kind(&top.join(p)).filter(|_| is_folder(&top.join(p))).map(|m| (p.to_path_buf(), m))
     };
-    list.split('\0').map(|p| Path::new(p.trim_end_matches('/'))).filter(ours).map(Path::to_path_buf).collect()
+    list.split('\0').filter_map(known).collect()
 }
 
 /// Give a task's new copy the project's own. The disk keeps one copy of what stays the same, so this takes no space and
@@ -46,10 +65,10 @@ pub async fn up(repo: &Path, copy: &Path) {
         return;
     }
     let (Some(from), Some(to)) = (top(repo).await, top(copy).await) else { return };
-    for p in made(&from, true).await {
+    for (p, _) in made(&from).await.into_iter().filter(|(_, m)| m.moves) {
         let (from, to) = (from.join(&p), to.join(&p));
         // The task may start from a commit that has no such part, or that doesn't ignore it.
-        let fits = to.parent().is_some_and(Path::is_dir) && to.symlink_metadata().is_err();
+        let fits = kind(&to).is_some() && to.symlink_metadata().is_err();
         if fits && run("git", &["check-ignore", "-q", "--", &format!("{}/", to.display())], copy).await.is_ok() {
             let _ = tokio::task::spawn_blocking(move || clone(&from, &to)).await;
         }
@@ -88,22 +107,20 @@ pub async fn cool(e: &Arc<Engine>) {
         if top(&copy).await.as_ref() != Some(&copy) {
             continue;
         }
-        let found = made(&copy, false).await;
+        // Packages only go if they come back: by the install command, or from the project itself.
+        let project = if cfg!(target_os = "macos") { top(Path::new(&r.workspace)).await } else { None };
+        let comes_back = |p: &Path, m: &Made| !m.installed || e.has_setup(&r.workspace) || (m.moves && project.as_ref().is_some_and(|t| kind(&t.join(p)).is_some() && is_folder(&t.join(p))));
+        let found: Vec<PathBuf> = made(&copy).await.into_iter().filter(|(p, m)| comes_back(p, m)).map(|(p, _)| p).collect();
         // The user may be running something there, or go on with it right now.
-        if found.is_empty() || e.term_is_open(&r.id) {
-            continue;
-        }
-        let Ok(_held) = e.reserve(&r.id) else { continue };
+        let (false, Some(_shut), Ok(_held)) = (found.is_empty(), e.term_bar(&r.id), e.reserve(&r.id)) else { continue };
         if std::fs::create_dir_all(&trash).is_err() {
             return;
         }
-        // Moved away it is gone at once. Deleting thousands of files takes longer.
-        let mut moved = false;
+        // Said first: if the app quits in the middle, going on with the task makes them all the same.
+        e.update(&r.id, |r| r.cold = true);
+        // Moved away they are gone at once. Deleting thousands of files takes longer.
         for (n, p) in found.iter().enumerate() {
-            moved |= std::fs::rename(copy.join(p), trash.join(format!("{}-{}-{n}", r.id, now_ms()))).is_ok();
-        }
-        if moved {
-            e.update(&r.id, |r| r.cold = true);
+            let _ = std::fs::rename(copy.join(p), trash.join(format!("{}-{}-{n}", r.id, now_ms())));
         }
     }
     // Also what was left when the app quit in the middle of it.

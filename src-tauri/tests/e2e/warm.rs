@@ -13,16 +13,21 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     for f in ["package.json", "web/package.json"] {
         put(&t.repo.join(f), "{}");
     }
+    put(&t.repo.join("old/readme"), "Was no package then.");
     sh(&t.repo, "git add -A && git commit -qm tools");
-    // Made by a tool, as what is beside it says. The last three are not: no Cargo.toml, a secret, and not in the commit.
-    for f in ["node_modules/a/index.js", "web/node_modules/b/index.js", "target/debug/app", ".env", "new/node_modules/c.js"] {
+    // Made by a tool, as what is beside it says. The others are not: no Cargo.toml, a secret, and not in the commit or not a package there.
+    for f in ["node_modules/a/index.js", "web/node_modules/b/index.js", "target/debug/app", ".env", "new/node_modules/c.js", "old/node_modules/d.js"] {
         put(&t.repo.join(f), "from the project");
     }
     put(&t.repo.join("new/package.json"), "{}");
+    put(&t.repo.join("old/package.json"), "{}");
     let ws = tota_lib::git::inspect(&t.repo.display().to_string()).await.path;
-    let mut c = t.engine.config();
-    c.workspaces.insert(ws, WorkspaceConfig { setup_command: "echo set>>setups".into(), ..Default::default() });
-    t.engine.save_config(c).unwrap();
+    let setup = |t: &T, line: &str| {
+        let mut c = t.engine.config();
+        c.workspaces.insert(ws.clone(), WorkspaceConfig { setup_command: line.into(), ..Default::default() });
+        t.engine.save_config(c).unwrap();
+    };
+    setup(&t, "echo set>>setups");
 
     let id = t.start("BUILD it", "code").await;
     let r = t.done(&id).await;
@@ -30,11 +35,15 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     let there = |f: &str| copy.join(f).exists();
     let mac = cfg!(target_os = "macos");
     assert_eq!([there("node_modules/a/index.js"), there("web/node_modules/b/index.js")], [mac, mac]);
-    assert!(!there("target") && !there(".env") && !there("new"));
+    assert!(!there("target") && !there(".env") && !there("new") && !there("old/node_modules"));
     assert_eq!(r.files_changed, 1, "{r:#?}");
     // What the task does with it is its own business.
     put(&copy.join("node_modules/a/index.js"), "changed");
     assert_eq!(std::fs::read_to_string(t.repo.join("node_modules/a/index.js")).unwrap(), "from the project");
+
+    // Without a command that brings them back, only what the project has too can go.
+    put(&copy.join("own/package.json"), "{}");
+    put(&copy.join("own/node_modules/e.js"), "installed by the task");
 
     // Nothing happens on the same day, nor while a terminal is open there.
     tota_lib::warm::cool(&t.engine).await;
@@ -49,13 +58,32 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     let term = t.engine.term_open(&id, 80, 24, false).unwrap();
     tota_lib::warm::cool(&t.engine).await;
     assert!(there("node_modules"));
+    // One that has ended is in nobody's way.
     t.engine.term_write(&id, term.key, "exit\r").unwrap();
-    again(&mut t);
+    for _ in 0..200 {
+        if t.engine.term_open(&id, 80, 24, false).unwrap().ended {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // Then it goes, and only that. It is no news about the task.
+    setup(&t, "");
+    tota_lib::warm::cool(&t.engine).await;
+    assert_eq!((there("node_modules"), there("own/node_modules")), (!mac, true));
+    setup(&t, "echo set>>setups");
+    if mac {
+        put(&copy.join("node_modules/f.js"), "");
+    }
+    // As if the app had quit in the middle of it, before it was written down.
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["cold"], json!(mac));
+    saved["cold"] = json!(false);
+    std::fs::write(&file, saved.to_string()).unwrap();
+    again(&mut t);
     tota_lib::warm::cool(&t.engine).await;
     let r = t.engine.get_run(&id).unwrap();
-    assert!(r.cold && r.updated_at == old && !there("node_modules") && there("hello.txt") && there("setups") && there("package.json"), "{r:#?}");
+    assert!(r.cold && r.updated_at == old && !there("node_modules") && !there("own/node_modules") && there("hello.txt") && there("setups") && there("package.json"), "{r:#?}");
     assert!(!t.engine.paths.worktrees().join(".trash").exists() && t.repo.join("node_modules/a/index.js").exists());
 
     // Going on with it makes it ready again.

@@ -141,7 +141,7 @@ impl Engine {
         // Held throughout, so the task can't be deleted in between.
         let mut terms = self.terms.0.lock().unwrap();
         if self.terms.2.lock().unwrap().contains(id) {
-            return Err("This task's folder is being removed.".into());
+            return Err("This task's folder is being cleaned up. Try again in a moment.".into());
         }
         let r = self.get_run(id)?;
         if r.outcome.as_deref() == Some("discarded") {
@@ -243,8 +243,14 @@ impl Engine {
         }
     }
 
-    pub(crate) fn term_is_open(&self, id: &str) -> bool {
-        self.terms.0.lock().unwrap().contains_key(id)
+    /// Keep the task from getting a terminal, unless it has one that still runs.
+    pub(crate) fn term_bar(&self, id: &str) -> Option<Closed<'_>> {
+        let terms = self.terms.0.lock().unwrap();
+        if terms.get(id).is_some_and(|t| !t.has_ended()) {
+            return None;
+        }
+        self.terms.2.lock().unwrap().insert(id.into());
+        Some(Closed(self, id.into()))
     }
 
     /// End the task's terminal and what runs in it, before its folder goes.
