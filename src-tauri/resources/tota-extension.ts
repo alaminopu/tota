@@ -102,9 +102,9 @@ const RISKY: [RegExp, string][] = [
 ];
 
 /** Prints what it reads, and does nothing else with it, except with what `STARTS` finds. */
-const PRINTS = /^(?:cd|echo|ls|pwd|true|cat|head|tail|wc|sort|uniq(?:\s+-\w+)*\s*$|cut|[ef]?grep|rg|git\s+(?:grep|log|show|status|diff|ls-files)|sed\s+-n\s+[\d,$p]+)(?=\s|$)/;
+const PRINTS = /^(?:cd|echo|ls|pwd|true|cat|head|tail|wc|sort|uniq(?:\s+--?\w[\w=-]*)*\s*$|cut|[ef]?grep|rg|git\s+(?:grep|log|show|status|diff|ls-files)|sed\s+-n\s+[\d,$p]+)(?=\s|$)/;
 /** Options, also cut short, with which those start a program or write to a file: rg --pre sh, git grep -O, git diff --ext-diff, sort -o. */
-const STARTS = /--(?:pre|host|op|ext(?!ended)|textc|ou|com)|\s-\w*O|\bsort\b[^;&|\n]*\s-\w*o/;
+const STARTS = /--(?:pre(?!tty)|host|op|ext(?!ended)|textc|ou|com)|\s-\w*O|\bsort\b[^;&|\n]*\s-\w*o/;
 
 /**
  * The command without the words a search looks for: `grep "secrets.json" src` reads the code, not that file. Only if
