@@ -188,7 +188,7 @@ pub fn guidance(r: &Run, h: &HowTo) -> String {
     }
     if r.edits() {
         p += "When a change shows in a running app or server, start it with the serve tool and try the change for real, for example with curl. \
-When it shows on a page, use look to see it and to give the user a picture of the result, and fix what looks wrong. \
+When it shows on a page, use look to see it and to give the user a picture of the result, and fix what looks wrong. When it is seen happening over several steps, record one video of it at the end. \
 It is stopped when you finish. Never start something that keeps running with bash.\n";
     }
     if r.tries.is_some() {

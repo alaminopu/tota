@@ -14,6 +14,7 @@ export const api = {
   openInWindow: (id: string) => invoke<void>('open_in_window', { id }),
   lookAfter: (id: string, on: boolean) => invoke<void>('look_after', { id, on }),
   picture: (id: string, name: string) => invoke<string>('get_picture', { id, name }),
+  video: (id: string, message: string) => invoke<string>('get_video', { id, message }),
   shot: (id: string, message: string) => invoke<string>('get_shot', { id, message }),
   page: (id: string, message: string) => invoke<string>('get_page', { id, message }),
   /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */

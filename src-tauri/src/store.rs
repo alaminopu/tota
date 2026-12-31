@@ -571,6 +571,9 @@ pub struct Message {
     /// Tools: `None` while running, then whether it succeeded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
+    /// There is a video with the picture it took.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
     /// What the agent changed about Tota itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<Change>,

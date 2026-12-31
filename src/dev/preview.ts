@@ -8,6 +8,7 @@ import { HEAD, prFile, prView } from './pr';
 import { firstReview, secondReview, secondText, reviewText } from './reviews';
 import { RESEARCH_PAGE, researchFor } from './research';
 import { simulate } from './sim';
+import film from './cart.mp4';
 
 const now = Date.now();
 const ws = '/Users/you/projects/storefront';
@@ -102,6 +103,7 @@ const transcript: Record<string, Message[]> = {
     msg('e1', 'tool', 'src/cart/total.ts', { tool: 'edit', ok: true }),
     msg('b2', 'tool', 'bun test cart', { tool: 'bash', ok: true, output: '12 passed' }),
     msg('b3', 'tool', 'Cart with a discount on one line', { tool: 'look', ok: true, output: 'http://localhost:51840/cart · Cart\nNo errors in its console.' }),
+    msg('b6', 'tool', 'Adding a discount to one line', { tool: 'look', ok: true, video: true, output: 'http://localhost:51840/cart · Cart\nThe user can play the video.\nNo errors in its console.' }),
     msg('b4', 'tool', 'The same cart on a phone', { tool: 'look', ok: true, output: 'http://localhost:51840/cart · Cart\nNo errors in its console.' }),
     msg('3', 'assistant', 'The total now applies each line’s discount.\n\n- `total()` rounds **once per line**\n- Added a test that failed before the change\n\n```ts\nconst line = Math.round(item.price * item.qty * (1 - item.discount));\n```'),
   ],
@@ -324,6 +326,7 @@ mockIPC(
       case 'wanted': return null;
       case 'quick_keys': return { keys: 'Ctrl+Alt+T', taken: false };
       case 'get_page': return args.message.startsWith('design') ? RESEARCH_PAGE : args.message === 'pg2' ? '<p class="lead">Two ways to keep a cart.</p><table><tr><th></th><th>Browser</th><th>Database</th></tr><tr><td>Survives closing</td><td><span class="tag bad">No</span></td><td><span class="tag good">Yes</span></td></tr></table><pre class="mermaid">flowchart LR\n A --> [</pre>' : PAGE;
+      case 'get_video': return film;
       case 'get_shot': return cart(args.message === 'b4' ? 390 : 1280);
       case 'pick_folder': return '/Users/you/projects/website';
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });

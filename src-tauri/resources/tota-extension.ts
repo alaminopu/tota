@@ -1063,16 +1063,18 @@ A good page starts with the answer in one or two sentences, then the one diagram
 			name: "look",
 			label: "Look at the app",
 			description:
-				"Open a page of the app you started with serve in a real browser, and see a picture of it with any errors from its console. The user sees the picture too, so take one that shows your change. The page stays open between calls: leave out url to go on with it, and use script to click, type or read something first.",
+				"Open a page of the app you started with serve in a real browser, and see a picture of it with any errors from its console. The user sees the picture too, so take one that shows your change. The page stays open between calls: leave out url to go on with it, and use script to click, type or read something first. With record the user also gets a video of the script running. Record one, once it works, only for a change that is seen happening over several steps. Otherwise the picture is enough.",
 			parameters: Type.Object({
 				caption: Type.String({ description: "What the picture shows, in a few words" }),
 				url: Type.Optional(Type.String({ description: "On this computer only, e.g. http://localhost:5173/cart" })),
 				script: Type.Optional(Type.String({ description: "JavaScript to run in the page before the picture. May use await. What it returns is shown to you" })),
+				record: Type.Optional(Type.Boolean({ description: `Record the script as a video. It has to go slowly enough to follow: call await pause() after each step, which waits a second. At most ${VIDEO.script / 1000} seconds, without loading another page` })),
 				width: Type.Optional(Type.Integer({ minimum: 240, maximum: 2000, description: "Default 1280. Use 390 for a phone" })),
 				height: Type.Optional(Type.Integer({ minimum: 240, maximum: 2000, description: "Default 800" })),
 			}),
 			async execute(id: string, p: any, signal: any) {
 				if (p.url && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/i.test(p.url)) throw new Error("Only pages on this computer can be opened, such as http://localhost:5173/");
+				if (p.record && !p.script) throw new Error("Give the script with the steps to record.");
 				const turn = looking.then(async () => {
 					if (signal?.aborted) throw new Error("Stopped.");
 					if (!browser || browser.ended) {
@@ -1083,9 +1085,11 @@ A good page starts with the answer in one or two sentences, then the one diagram
 					return browser!.look(p, signal);
 				});
 				looking = turn.catch(() => {});
-				const { said, png } = await turn;
+				const { said, png, video } = await turn;
 				fs.mkdirSync(policy.shots, { recursive: true, mode: 0o700 });
-				fs.writeFileSync(path.join(policy.shots, `${id.replace(/[^\w-]/g, "_").slice(0, 120)}.txt`), `data:image/png;base64,${png}`, { mode: 0o600 });
+				const file = path.join(policy.shots, id.replace(/[^\w-]/g, "_").slice(0, 120));
+				fs.writeFileSync(`${file}.txt`, `data:image/png;base64,${png}`, { mode: 0o600 });
+				if (video) fs.writeFileSync(`${file}.video`, video, { mode: 0o600 });
 				return { content: [{ type: "text", text: said }, { type: "image", data: png, mimeType: "image/png" }], details: {} };
 			},
 		});
@@ -1270,8 +1274,59 @@ interface Browser {
 	dir: string;
 	child: ChildProcess;
 	ended?: string;
-	look(p: any, signal: any): Promise<{ said: string; png: string }>;
+	look(p: any, signal: any): Promise<{ said: string; png: string; video?: string }>;
 }
+
+const LATE = "The page did not answer in time.";
+
+/** What a video of the app may be at most. Times are in milliseconds. */
+const VIDEO = { script: 30_000, length: 35_000, side: 1280, bytes: 12_000_000, gap: 50 };
+
+/** The size of a video. It never grows, and encoders want even numbers. */
+function videoSize(width: number, height: number): [number, number] {
+	const by = Math.min(1, VIDEO.side / Math.max(width, height));
+	const even = (n: number) => Math.max(2, Math.floor((n * by) / 2) * 2);
+	return [even(width), even(height)];
+}
+
+/** Runs in an empty page of the same browser: makes a video of the pictures it gets, as they come. MP4 plays everywhere and knows its length. */
+const recorder = (width: number, height: number) => `
+const canvas = document.createElement("canvas");
+[canvas.width, canvas.height] = [${width}, ${height}];
+const g = canvas.getContext("2d");
+const type = ["video/mp4;codecs=avc1.4D0028", "video/mp4", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+const made = new MediaRecorder(canvas.captureStream(), { mimeType: type, videoBitsPerSecond: 2_500_000 });
+const parts = [];
+let last, begun, broken, queue = Promise.resolve();
+const draw = () => last && g.drawImage(last, 0, 0, canvas.width, canvas.height);
+// A page that stands still sends no pictures, but its time counts.
+const tick = setInterval(draw, 100);
+const stop = () => { clearInterval(tick); if (made.state !== "inactive") made.stop(); };
+const late = setTimeout(stop, ${VIDEO.length});
+const stopped = new Promise((ok) => (made.onstop = ok));
+made.onerror = (e) => { broken = e.error?.message ?? "it could not be encoded"; stop(); };
+made.ondataavailable = (e) => parts.push(e.data);
+globalThis.frame = (data) => (queue = queue.then(async () => {
+	last = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+	draw();
+	// Not before there is something to see, or it would begin with nothing.
+	if (!begun) made.start(1000);
+	begun = true;
+}));
+globalThis.finish = async () => {
+	await queue;
+	if (!begun) throw new Error(broken ?? "no pictures came");
+	draw();
+	clearTimeout(late);
+	stop();
+	await stopped;
+	const video = new Blob(parts, { type: type.split(";")[0] });
+	if (broken || !video.size) throw new Error(broken ?? "no pictures came");
+	if (video.size > ${VIDEO.bytes}) throw new Error("it is too large. Show less, or fewer steps");
+	const r = new FileReader();
+	await new Promise((ok) => { r.onload = ok; r.readAsDataURL(video); });
+	return r.result;
+};`;
 
 /** A browser of the agent's own: no window, no profile, and in the sandbox when there is one. */
 async function openBrowser(started: (b: Browser) => void): Promise<void> {
@@ -1326,6 +1381,7 @@ async function connect(b: Browser): Promise<void> {
 	let errors: string[] = [];
 	let loads = 0;
 	let next = 0;
+	let frame: ((data: string) => void) | undefined;
 	ws.onmessage = ({ data }: any) => {
 		const m = JSON.parse(String(data));
 		if (m.id) {
@@ -1334,6 +1390,11 @@ async function connect(b: Browser): Promise<void> {
 			if (m.error) c?.no(new Error(m.error.message));
 			else c?.ok(m.result);
 		} else if (m.method === "Page.loadEventFired") loads++;
+		else if (m.method === "Page.screencastFrame") {
+			frame?.(m.params.data);
+			// The next one comes after this answer, and then shows how the page is by then.
+			setTimeout(() => void call("Page.screencastFrameAck", { sessionId: m.params.sessionId }).catch(() => {}), VIDEO.gap);
+		}
 		else if (m.method === "Page.javascriptDialogOpening") void call("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
 		else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
 		else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a: any) => a.value ?? a.description ?? "").join(" "));
@@ -1350,21 +1411,57 @@ async function connect(b: Browser): Promise<void> {
 		ws.onopen = () => ok();
 		ws.onerror = () => no(new Error("it could not be reached"));
 	});
-	const call = (method: string, params: any = {}, ms = 30_000) =>
+	const call = (method: string, params: any = {}, ms = 30_000, sessionId?: string) =>
 		new Promise<any>((ok, no) => {
+			// Nobody would answer, and each step of tidying up would wait for that.
+			if (b.ended) return no(new Error("The browser closed."));
 			const id = ++next;
 			const late = setTimeout(() => {
 				calls.delete(id);
-				no(new Error("The page did not answer in time."));
+				no(new Error(LATE));
 			}, ms);
 			const done = (f: (v: any) => void) => (v: any) => {
 				clearTimeout(late);
 				f(v);
 			};
 			calls.set(id, { ok: done(ok), no: done(no) });
-			ws.send(JSON.stringify({ id, method, params }));
+			ws.send(JSON.stringify({ id, method, params, sessionId }));
 		});
 	for (const d of ["Page", "Runtime", "Log"]) await call(`${d}.enable`);
+
+	/** Record the page until the answer is called, which gives the video. */
+	const record = async (width: number, height: number): Promise<() => Promise<string>> => {
+		// In a window of its own, because a browser draws only one page of each.
+		const { targetId } = await call("Target.createTarget", { url: "about:blank", newWindow: true, background: true });
+		const close = async () => {
+			frame = undefined;
+			await call("Page.stopScreencast").catch(() => {});
+			await call("Target.closeTarget", { targetId }).catch(() => {});
+		};
+		try {
+			const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+			const there = async (expression: string) => {
+				const r = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, 30_000, sessionId);
+				if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split("\n")[0].replace(/^Error: /, "") ?? r.exceptionDetails.text);
+				return r.result.value;
+			};
+			const [w, h] = videoSize(width, height);
+			await there(`{${recorder(w, h)}}`);
+			frame = (data) => void there(`frame("${data}")`).catch(() => {});
+			await call("Page.startScreencast", { format: "jpeg", quality: 85, maxWidth: w, maxHeight: h });
+			return async () => {
+				try {
+					frame = undefined;
+					return await there("finish()");
+				} finally {
+					await close();
+				}
+			};
+		} catch (e) {
+			await close();
+			throw e;
+		}
+	};
 
 	b.look = async (p, signal) => {
 		const stop = () => halt(b);
@@ -1382,16 +1479,48 @@ async function connect(b: Browser): Promise<void> {
 			}
 			await wait(500);
 			let answer = "";
+			let video: string | undefined;
+			let runaway = false;
+			let film: (() => Promise<string>) | undefined;
+			const failed = (e: any) => (answer += `\nThe video could not be recorded: ${e.message}. The user has only the picture.`);
+			if (p.record) {
+				film = await record(width, p.height ?? 800).catch((e) => (failed(e), undefined));
+				await wait(1000);
+			}
 			if (p.script) {
-				const r = await call("Runtime.evaluate", { expression: `(async () => {\n${p.script}\n})()`, awaitPromise: true, returnByValue: true, userGesture: true });
+				const script = `((pause) => (async () => {\n${p.script}\n})())((ms = 1000) => new Promise((r) => setTimeout(r, ms)))`;
+				const r = await call("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true, userGesture: true }, VIDEO.script + (film ? 2000 : 0)).catch(async (e) => {
+					// What was recorded until then is worth more than nothing.
+					if (film && e.message === LATE) {
+						runaway = true;
+						answer += `\nThe script took more than ${VIDEO.script / 1000} seconds, so the video ends there, and the page was loaded again to end it. Show fewer steps, or wait less.`;
+						return { result: {} };
+					}
+					await film?.().catch(() => {});
+					throw e;
+				});
+				if (r.exceptionDetails) await film?.().catch(() => {});
 				if (r.exceptionDetails) throw new Error(`The script failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
-				if (r.result.value !== undefined) answer = `\nThe script returned: ${JSON.stringify(r.result.value)}`.slice(0, 4000);
-				await wait(700);
+				if (r.result.value !== undefined) answer += `\nThe script returned: ${JSON.stringify(r.result.value)}`.slice(0, 4000);
+				await wait(film ? 1500 : 700);
+			}
+			if (film) {
+				await film().then((v) => {
+					video = v;
+					answer += "\nThe user can play the video.";
+				}, failed);
 			}
 			const at = (await call("Runtime.evaluate", { expression: "location.href + ' · ' + document.title" })).result.value;
 			const png = (await call("Page.captureScreenshot", { format: "png" })).data;
-			const wrong = errors.length ? `\nErrors in its console:\n${[...new Set(errors)].slice(0, 20).join("\n")}`.slice(0, 4000) : "\nNo errors in its console.";
-			return { said: `${at}${answer}${wrong}`, png };
+			const seen = [...new Set(errors)];
+			if (runaway) {
+				// Nothing else surely ends a script that waits in between, and it would get in the way of the next one.
+				const before = loads;
+				await call("Page.reload");
+				for (let i = 0; i < 200 && loads === before; i++) await wait(100);
+			}
+			const wrong = seen.length ? `\nErrors in its console:\n${seen.slice(0, 20).join("\n")}`.slice(0, 4000) : "\nNo errors in its console.";
+			return { said: `${at}${answer}${wrong}`, png, video };
 		} finally {
 			signal?.removeEventListener("abort", stop);
 		}

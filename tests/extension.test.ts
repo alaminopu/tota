@@ -107,3 +107,55 @@ test('protected files are the same ones everywhere', () => {
   const globToRegex = take('function globToRegex', '\n}\n', 'globToRegex') as (glob: string) => RegExp;
   for (const [pattern, path, hit] of patterns as [string, string, boolean][]) expect([pattern, path, globToRegex(pattern).test(path)]).toEqual([pattern, path, hit]);
 });
+
+const { VIDEO, videoSize, recorder } = take('const VIDEO =', '\treturn r.result;\n};`;\n', '{ VIDEO, videoSize, recorder }') as { VIDEO: { script: number; length: number; bytes: number }; videoSize: (w: number, h: number) => number[]; recorder: (w: number, h: number) => string };
+
+test('a video is never larger than it may be, and has a size that can be encoded', () => {
+  expect([videoSize(1280, 800), videoSize(390, 844), videoSize(2000, 1000), videoSize(391, 2000)]).toEqual([[1280, 800], [390, 844], [1280, 640], [250, 1280]]);
+  for (let w = 240; w <= 2000; w += 41) for (let h = 240; h <= 2000; h += 37) for (const n of videoSize(w, h)) expect(n % 2 === 0 && n > 0 && n <= 1280).toBe(true);
+  // The steps end before the recording would.
+  expect(VIDEO.script).toBeLessThan(VIDEO.length);
+});
+
+test('a recording stops by itself, and one that is empty, broken or too large is no video', async () => {
+  /** The page that records, with a browser of our own around it. */
+  const start = (bytes: number) => {
+    const timers: { f: () => void; ms: number }[] = [];
+    const page: any = {};
+    let made: any;
+    class MediaRecorder {
+      static isTypeSupported = (t: string) => t === 'video/webm';
+      state = 'inactive';
+      onstop?: () => void;
+      onerror?: (e: any) => void;
+      ondataavailable?: (e: any) => void;
+      constructor(_: unknown, public o: any) { made = this; }
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.ondataavailable!({ data: new Uint8Array(bytes) }); queueMicrotask(() => this.onstop!()); }
+    }
+    class FileReader { result = ''; onload?: () => void; readAsDataURL(b: Blob) { this.result = `data:${b.type};base64,`; queueMicrotask(() => this.onload!()); } }
+    const document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), captureStream: () => null }) };
+    new Function('document', 'MediaRecorder', 'FileReader', 'globalThis', 'createImageBitmap', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', recorder(640, 400))(
+      document, MediaRecorder, FileReader, page, async () => ({}), () => 0, () => {}, (f: () => void, ms: number) => timers.push({ f, ms }), () => {});
+    return { page, made, timers };
+  };
+  const good = start(1000);
+  void good.page.frame('AAAA');
+  expect(await good.page.finish()).toBe('data:video/webm;base64,');
+  const long = start(1000);
+  expect(long.made.state).toBe('inactive');
+  await long.page.frame('AAAA');
+  expect([long.timers.map((t) => t.ms), long.made.state]).toEqual([[VIDEO.length], 'recording']);
+  long.timers[0].f();
+  expect(long.made.state).toBe('inactive');
+  expect(await long.page.finish()).toStartWith('data:video/');
+  const said = (p: Promise<unknown>) => p.then(() => 'a video', (e) => e.message);
+  expect(await said(start(1000).page.finish())).toBe('no pictures came');
+  const large = start(VIDEO.bytes + 1);
+  void large.page.frame('AAAA');
+  expect(await said(large.page.finish())).toContain('too large');
+  const broken = start(1000);
+  await broken.page.frame('AAAA');
+  broken.made.onerror({ error: { message: 'the encoder stopped' } });
+  expect(await said(broken.page.finish())).toBe('the encoder stopped');
+});
