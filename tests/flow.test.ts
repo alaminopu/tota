@@ -28,7 +28,11 @@ test('once it is settled, no step is left open', () => {
   const states = (r: Partial<Run>) => flowOf(run({ filesChanged: 1, flow: f, ...r }))!.steps.map((s) => s.state);
   expect(states({ status: 'done', outcome: 'pr' })).toEqual(['done', 'skipped', 'skipped', 'done']);
   expect(states({ status: 'done', outcome: 'applied' })).toEqual(['done', 'skipped', 'skipped', 'skipped']);
-  expect(flowOf(run({ status: 'done', outcome: 'pr', pr: { number: 95 } as Run['pr'], flow: f }))!.steps[3].note).toBe('#95');
+  const note = (url: string, number: number) => flowOf(run({ status: 'done', outcome: 'pr', pr: { url, number } as Run['pr'], flow: f }))!.steps[3].note;
+  expect(note('https://github.com/a/b/pull/95', 95)).toBe('PR #95');
+  expect(note('https://gitlab.com/a/b/-/merge_requests/7', 7)).toBe('MR !7');
+  // Nobody said yet which number it has.
+  expect(note('https://github.com/a/b/pull/95', 0)).toBe('');
   // It works on it again, or it is still to be decided.
   expect(states({ outcome: 'pr' })).toEqual(['done', 'now', 'todo', 'todo']);
   expect(states({ status: 'review', outcome: 'pr' })).toEqual(['done', 'now', 'todo', 'todo']);
