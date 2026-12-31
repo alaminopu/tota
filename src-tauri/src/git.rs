@@ -198,7 +198,7 @@ fn parse_name_status(raw: &str) -> Vec<FileChange> {
         }
         out.push(FileChange {
             path: path.into(),
-            status: status[..1].into(),
+            status: status.chars().take(1).collect(),
             ..Default::default()
         });
     }
@@ -284,33 +284,36 @@ pub fn has_credential(text: &str) -> bool {
 /// Small glob: `**` crosses directories, `*` stays within one. A pattern with
 /// no slash matches a file or directory name at any depth.
 pub fn glob_match(pattern: &str, path: &str) -> bool {
-    fn seg(p: &[u8], s: &[u8]) -> bool {
-        match (p.first(), s.first()) {
-            (None, None) => true,
-            (Some(b'*'), _) => seg(&p[1..], s) || (!s.is_empty() && seg(p, &s[1..])),
-            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => seg(&p[1..], &s[1..]),
-            _ => false,
-        }
-    }
-    fn parts(p: &[&str], s: &[&str]) -> bool {
-        match p.first() {
-            None => s.is_empty(),
-            Some(&"**") => (0..=s.len()).any(|i| parts(&p[1..], &s[i..])),
-            Some(first) => {
-                !s.is_empty() && seg(first.as_bytes(), s[0].as_bytes()) && parts(&p[1..], &s[1..])
+    /// `any` stands for any number of things. Only the last one is tried again, so many of them take no longer.
+    fn fits<A, B>(p: &[A], s: &[B], any: impl Fn(&A) -> bool, same: impl Fn(&A, &B) -> bool) -> bool {
+        let (mut i, mut j, mut back) = (0, 0, None);
+        while j < s.len() {
+            if i < p.len() && any(&p[i]) {
+                back = Some((i, j));
+                i += 1;
+            } else if i < p.len() && same(&p[i], &s[j]) {
+                (i, j) = (i + 1, j + 1);
+            } else if let Some((star, from)) = back {
+                back = Some((star, from + 1));
+                (i, j) = (star + 1, from + 1);
+            } else {
+                return false;
             }
         }
+        p[i..].iter().all(any)
     }
-    let pattern = pattern.trim().trim_start_matches("./");
+    let seg = |p: &str, s: &str| fits(p.as_bytes(), s.as_bytes(), |a| *a == b'*', |a, b| a.eq_ignore_ascii_case(b));
+    let pattern = pattern.trim().trim_start_matches("./").trim_matches('/');
     if pattern.is_empty() {
         return false;
     }
     let s: Vec<&str> = path.split('/').collect();
     if !pattern.contains('/') {
-        return s.iter().any(|x| seg(pattern.as_bytes(), x.as_bytes()));
+        return s.iter().any(|x| seg(pattern, x));
     }
-    let p: Vec<&str> = pattern.trim_end_matches('/').split('/').collect();
-    parts(&p, &s)
+    // Whoever names a folder means what is in it.
+    let p: Vec<&str> = pattern.split('/').chain(["**"]).collect();
+    fits(&p, &s, |a| *a == "**", |a, b| seg(a, b))
 }
 
 pub struct NewWorktree {
@@ -570,6 +573,7 @@ pub async fn tree_of(repo: &Path, commit: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[tokio::test]
     async fn a_merge_names_what_conflicts_and_what_is_left() {
@@ -659,5 +663,39 @@ mod tests {
         apply_numstat(&mut f, "1\t2\t\0old.txt\0new.txt\x003\t0\ta b.txt\0");
         assert_eq!((f[0].path.as_str(), f[0].additions, f[0].deletions), ("new.txt", 1, 2));
         assert_eq!((f[1].path.as_str(), f[1].additions), ("a b.txt", 3));
+    }
+
+    #[test]
+    fn protected_files_are_the_same_ones_everywhere() {
+        let all: Vec<(String, String, bool)> = serde_json::from_str(include_str!("../../tests/patterns.json")).unwrap();
+        for (pattern, path, hit) in all {
+            assert_eq!(glob_match(&pattern, &path), hit, "{pattern} and {path}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2_000, failure_persistence: None, ..Default::default() })]
+
+        /// Whoever names a folder means what is in it.
+        #[test]
+        fn what_is_in_a_protected_folder_is_protected(folder in "[a-z][a-z.]{0,3}(/[a-z]{1,4}){0,2}", inside in "[a-z]{1,4}(/[a-z.]{1,4}){0,2}", form in 0usize..4) {
+            let pattern = [format!("{folder}/"), folder.clone(), format!("./{folder}/"), format!("{folder}/**")][form].clone();
+            prop_assert!(glob_match(&pattern, &format!("{folder}/{inside}")), "{pattern} and {folder}/{inside}");
+        }
+
+        /// A pattern with many stars takes no longer than others.
+        #[test]
+        fn patterns_are_quick(p in "([ab]|\\*|\\*\\*/|/){0,24}", s in "[ab/]{0,40}") {
+            let at = std::time::Instant::now();
+            glob_match(&p, &s);
+            prop_assert!(at.elapsed().as_millis() < 200, "{p} and {s}");
+        }
+
+        #[test]
+        fn changes_are_read_whatever_git_says(raw in "([AMDR0-9é\\t]|\\x00|\\PC){0,40}") {
+            let mut files = parse_name_status(&raw);
+            apply_numstat(&mut files, &raw);
+            has_credential(&raw);
+        }
     }
 }
