@@ -40,6 +40,10 @@ pub fn spawn(engine: Arc<Engine>) {
                 let e = engine.clone();
                 tokio::spawn(async move { crate::desk::tick(&e).await });
             }
+            if n % 60 == 1 {
+                let e = engine.clone();
+                tokio::spawn(async move { crate::warm::cool(&e).await });
+            }
             n += 1;
         }
     });

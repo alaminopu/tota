@@ -30,6 +30,7 @@ pub mod threads;
 pub mod tray;
 pub mod tryout;
 pub mod util;
+pub mod warm;
 
 use engine::{Engine, PublishRequest, StartRequest};
 use serde_json::{Value, json};
