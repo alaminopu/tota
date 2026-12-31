@@ -4,7 +4,10 @@ export type Access = 'read' | 'plan' | 'edit' | 'free' | 'auto';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
 
 export interface Message {
+  /** A step of the workflow that began or ended here. */
   step?: FlowStep;
+  /** From the agent that checks the change, not the one that made it. */
+  reviewer?: boolean;
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'change';
   text: string;
@@ -202,13 +205,30 @@ export interface Day {
 export interface FlowStep {
   id: 'plan' | 'reproduce' | 'code' | 'test' | 'review' | 'fix' | 'pr';
   name: string;
-  state: 'done' | 'now' | 'todo' | 'failed';
+  state: 'done' | 'now' | 'todo' | 'failed' | 'skipped';
   note?: string;
+}
+
+/** Something that has to be true when the task is done. */
+export interface FlowGoal {
+  text: string;
+  /** Empty until the reviewer looked. */
+  met: 'yes' | 'no' | 'unsure' | '';
+  proof: string;
+}
+
+export interface Flow {
+  kind: 'feature' | 'bug';
+  steps: FlowStep[];
+  goals: FlowGoal[];
+  round: number;
+  /** Why it waits for you. */
+  held: string;
 }
 
 export interface Run {
   /** The steps it goes through, if it has a workflow. */
-  flow?: FlowStep[];
+  flow?: Flow;
   /** Its place in the project's queue, lowest first, until its turn. */
   line?: number | null;
   /** What the first one in the queue waits for. */
@@ -586,6 +606,8 @@ export interface StartRequest {
   noAsk?: boolean;
   includeUncommitted?: boolean;
   source?: Source;
+  /** The workflow of a Code task. Unset: none. */
+  flow?: 'feature' | 'bug' | '';
   /** Makes it a sub-thread of that task. */
   parent?: string;
 }

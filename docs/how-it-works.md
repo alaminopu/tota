@@ -5,6 +5,16 @@
 3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
 4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
+**Workflows:** a new Code task goes through steps, which you see at the top of it. Choose **Feature**, **Bug fix** or **No workflow** next to the task type.
+
+- **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. If no test can show the bug, it has to say why.
+- **Test:** Tota runs the project's check command itself where the macOS sandbox holds it. Elsewhere, and in tasks that ask you before each command, Tota wants to have seen the agent run it successfully after its last edit. If no check command is known, the step is skipped and says so.
+- **Review:** a second agent, which has not seen the conversation, tries the change, looks for proof of each point, and reads the code. It can't change your files: what it leaves behind is taken back, and kept as a patch in case it was yours.
+- **Going back:** what fails goes back to the first agent, up to three times after each message from you. If the same problem is still there, or the agent changes nothing about it, Tota asks you right away.
+- **Pull request:** Autopilot opens only what has passed. The pull request says what was proven and what could not be checked. You can always open it yourself, or skip the tests or the review while they run.
+
+Changes to documentation only go through without tests or review. The second agent uses your model too, so a task takes longer and costs more. Tasks that Tota or a routine starts, and rounds of **Look after it**, have no workflow yet.
+
 **Pull requests:** choose **Open pull request** on a finished task, or just write "open a pull request". The agent then shows you the title, where it goes and what is in it, and it opens once you agree. If the branch you started from is not on GitHub or GitLab, the pull request goes to the main branch instead. Earlier commits of yours that would be in it are listed first.
 
 **Your day:** on Today, **Plan my day** has an agent read your calendar and everything that waits for you, and put it in order with a reason for each. Things are ticked off as you get them done. You can also ask any read-only task "What should I work on?", or have a routine make the plan before you start. Ask it to start some of the work, and it shows you what it would hand to Tota first. Choose **Plan and start** next to the button to skip that question: Tota then also starts up to five things in the plan. A plan that is on its way, and a routine that plans your day, can be switched too. How far each piece of work goes by itself still follows **Settings → Automation**.

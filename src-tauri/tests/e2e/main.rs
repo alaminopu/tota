@@ -6,6 +6,7 @@ mod care;
 mod claude;
 mod day;
 mod desk;
+mod flow;
 mod gitlab;
 mod howto;
 mod jira;
@@ -141,6 +142,9 @@ fn script(messages: &[Value]) -> Value {
     let last = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(0);
     let prompt = text(&messages[last]);
     let step = messages[last..].iter().filter(|m| m["role"] == "assistant").count();
+    if let Some(order) = flow::order(messages) {
+        return order;
+    }
     if let Some(order) = model::order(&prompt) {
         return order;
     }

@@ -48,7 +48,7 @@ export const ACCESS: Record<Access, { label: string; icon: React.ReactNode; note
 export function useDrafts() {
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [pictures, setPictures] = useState<Record<string, Picture[]>>({});
-  const [options, setOptions] = useState({ mode: 'code' as Mode, withLocal: null as boolean | null });
+  const [options, setOptions] = useState({ mode: 'code' as Mode, withLocal: null as boolean | null, flow: 'feature' as 'feature' | 'bug' | 'none' });
   /** What the task may do, by task id or kind of new task. Unset means the default. */
   const [access, setAccess] = useState<Record<string, Access | undefined>>({});
   /** Drafts being sent, by task id or `new`. */
@@ -79,7 +79,7 @@ export default function Composer({
   drafts: ReturnType<typeof useDrafts>;
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const { mode } = drafts.options;
+  const { mode, flow } = drafts.options;
   const choose = (change: Partial<typeof drafts.options>) => drafts.setOptions((o) => ({ ...o, ...change }));
   const key = run?.id ?? (parent ? `sub:${parent}` : project ? `new:${project}` : 'new');
   const text = drafts.texts[key] ?? '';
@@ -171,6 +171,7 @@ export default function Composer({
         canEdit: copies,
         includeUncommitted: canAddLocal && withLocal,
         parent: parent ?? undefined,
+        flow: mode === 'code' && copies && flow !== 'none' ? flow : undefined,
         queue,
       });
       if (queue) tota.say(`Added to the queue in ${baseName(ws!.path)}`);
@@ -186,7 +187,6 @@ export default function Composer({
     drafts.setSending((s) => ({ ...s, [key]: false }));
   };
 
-  const [flow, setFlow] = useState<'feature' | 'bug' | 'none'>('feature');
   if (closed) return null;
   return (
     <div
@@ -240,17 +240,17 @@ export default function Composer({
               </div>
             </>
           )}
-          {!run && !small && mode === 'code' && (
+          {!run && !small && mode === 'code' && copies && (
             <Picker
               label="Workflow"
               className="access"
               value={flow}
               options={[
-                { value: 'feature', label: 'Feature', icon: <Sparkles size={14} />, note: 'Plan, code, test, review, fix, then a pull request' },
-                { value: 'bug', label: 'Bug fix', icon: <Bug size={14} />, note: 'First a test that shows the bug, then the fix' },
-                { value: 'none', label: 'No workflow', icon: <Pencil size={14} />, note: 'The agent decides how it works, as now' },
+                { value: 'feature', label: 'Feature', icon: <Sparkles size={14} />, note: 'Another agent tests and reviews it before the pull request' },
+                { value: 'bug', label: 'Bug fix', icon: <Bug size={14} />, note: 'A test shows the bug first. Then fixed and reviewed' },
+                { value: 'none', label: 'No workflow', icon: <Pencil size={14} />, note: 'Faster and cheaper, without a second agent' },
               ]}
-              onChange={setFlow}
+              onChange={(flow) => choose({ flow })}
             />
           )}
           {(canSwitch || edits) && (

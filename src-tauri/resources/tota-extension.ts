@@ -40,6 +40,8 @@ interface Policy {
 	own: boolean;
 	/** Whether it may see and plan the user's day. */
 	day: boolean;
+	/** The steps this task goes through, if it has a workflow. */
+	flow: { bug: boolean; /** What has to be true in the end is agreed. */ listed: boolean; /** This agent checks what another one made. */ reviewing: boolean } | null;
 	/** There are review comments to answer. */
 	care: boolean;
 	/** Where pictures of the running app are kept for the user. */
@@ -315,6 +317,7 @@ export default function (pi: any) {
 	let steps = 0;
 	let limit = policy.maxSteps;
 	let planApproved = !policy.planFirst;
+	let listed = !policy.flow || policy.flow.listed || policy.flow.reviewing;
 	let shellUsed = false;
 
 	async function ask(ctx: any, payload: Record<string, unknown>): Promise<any> {
@@ -393,6 +396,10 @@ export default function (pi: any) {
 		if (changes && policy.mode !== "code" && !(policy.tryout && shell)) return { block: true, reason: "This is a read-only task." };
 		// Paths are checked against `root`, so tools working anywhere else must not run.
 		if (ctx.cwd && resolveReal(ctx.cwd) !== root) return { block: true, reason: "This task is not running in its own folder. Start a new task." };
+		if (policy.flow?.reviewing && (toolName === "write" || toolName === "edit")) return { block: true, reason: "You check the change. Report what is wrong instead of fixing it." };
+		if ((toolName === "write" || toolName === "edit") && planApproved && !listed) {
+			return { block: true, reason: "First call submit_plan with a short plan and what has to be true when this is done (doneWhen)." };
+		}
 		if (changes && !planApproved) {
 			return { block: true, reason: "The user wants to approve a plan first. Investigate with read, grep, find, ls and git_read, then call submit_plan." };
 		}
@@ -995,11 +1002,19 @@ A good page starts with the answer in one or two sentences, then the one diagram
 		pi.registerTool({
 			name: "submit_plan",
 			label: "Submit plan",
-			description: "Send a short implementation plan to the user for approval before changing anything.",
-			parameters: Type.Object({ plan: Type.String({ description: "Markdown: steps, files you will touch, how you will verify, risks" }) }),
+			description: policy.flow ? "Say how you will do this and what has to be true when it is done. A reviewer checks each point. Calling it again replaces the list." : "Send a short implementation plan to the user for approval before changing anything.",
+			parameters: Type.Object({
+				plan: Type.String({ description: "Markdown: steps, files you will touch, how you will verify, risks" }),
+				...(policy.flow ? { doneWhen: Type.Array(Type.String(), { description: "2 to 6 points, each one sentence about what someone can see or run in the end, such as: Opening another user's cart gives a 404. Not how it is built" }) } : {}),
+			}),
 			async execute(_id: string, p: any, _s: any, _u: any, ctx: any) {
+				if (policy.flow) {
+					await handIn(ctx, "flow_plan", p);
+					listed = true;
+				}
 				if (planApproved) return text("No approval needed. Go ahead.");
-				const r = await ask(ctx, { kind: "plan", plan: p.plan });
+				const points = (p.doneWhen ?? []).map((d: string) => `- ${d}`).join("\n");
+				const r = await ask(ctx, { kind: "plan", plan: points ? `${p.plan}\n\n**Done when**\n${points}` : p.plan });
 				if (r.approved) {
 					planApproved = true;
 					return text("Plan approved." + (r.feedback ? ` Note from the user: ${r.feedback}` : "") + " Go ahead and implement it.");
@@ -1007,6 +1022,49 @@ A good page starts with the answer in one or two sentences, then the one diagram
 				return text(`Plan not approved. ${r.feedback ? `Feedback: ${r.feedback}` : ""} Revise it and call submit_plan again.`);
 			},
 		});
+
+		if (policy.flow?.bug && !policy.flow.reviewing) {
+			pi.registerTool({
+				name: "show_bug",
+				label: "Show the bug",
+				description: "Before fixing a bug: name the command that fails because of it. Run it with bash first, on its own. Tota checks that it failed, and later that it passes.",
+				parameters: Type.Object({
+					command: Type.Optional(Type.String({ description: "Exactly as you ran it" })),
+					whyNot: Type.Optional(Type.String({ description: "Only if no test can show it: why" })),
+				}),
+				execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "flow_show", p),
+			});
+		}
+		if (policy.flow?.reviewing) {
+			pi.registerTool({
+				name: "submit_verdict",
+				label: "Submit result",
+				description: "Hand in what you found, once at the end.",
+				parameters: Type.Object({
+					summary: Type.String({ description: "What you tried and whether the change is sound, 1-3 sentences" }),
+					points: Type.Array(
+						Type.Object({
+							number: Type.Integer({ description: "Of the point under Done when" }),
+							met: Type.Union(["yes", "no", "unsure"].map((v) => Type.Literal(v)), { description: "unsure if you could not check it" }),
+							proof: Type.String({ description: "One sentence: what you did and what you saw" }),
+						}),
+					),
+					findings: Type.Array(
+						Type.Object({
+							severity: Type.String({ description: "critical (breaks something or is unsafe), warning (wrong in some cases) or nit (can wait)" }),
+							title: Type.String({ description: "The problem in one line" }),
+							file: Type.Optional(Type.String()),
+							line: Type.Optional(Type.Integer()),
+							detail: Type.String({ description: "Markdown: what goes wrong, when, and how you know" }),
+							fix: Type.String({ description: "Markdown: the concrete change to make" }),
+							again: Type.Optional(Type.Boolean({ description: "An earlier review found the same, and it is still there" })),
+						}),
+						{ description: "Real problems only. Empty is fine. Don't repeat a point that is not met" },
+					),
+				}),
+				execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "flow_judge", p),
+			});
+		}
 
 		pi.registerTool({
 			name: "open_pull_request",

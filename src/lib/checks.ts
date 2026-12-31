@@ -16,7 +16,8 @@ export interface CheckRun {
 export function checksIn(messages: Message[]): CheckRun[] {
   const by = new Map<string, { id: string; went: boolean[] }>();
   for (const m of messages) {
-    if (m.tool !== 'bash' || m.ok === undefined || m.ok === null || !CHECK.test(m.text)) continue;
+    // Tota runs the project's own check, whatever that is called.
+    if (m.ok === undefined || m.ok === null || !(m.tool === 'check' || (m.tool === 'bash' && CHECK.test(m.text)))) continue;
     const command = m.text.trim();
     const was = by.get(command)?.went ?? [];
     // In the order they last ran.
