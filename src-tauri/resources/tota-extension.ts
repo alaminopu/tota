@@ -67,7 +67,7 @@ const PUBLISHING: [RegExp, string][] = [
 
 /** What to do instead, if this command publishes something. Without the sandbox the text alone is enough, wherever in it the words are. */
 function publishes(command: string, sandbox: boolean): string | undefined {
-	const text = !sandbox && /\bgit\b(?!\s+stash\b)[^\n;&|]*\bpush\b/.test(command.replace(/\\\r?\n/g, " "));
+	const text = !sandbox && /\bgit\b[^\n;&|]*\spush\b/.test(command.replace(/\\\r?\n/g, " ").replace(/\bstash\s+push\b/g, "stash"));
 	return PUBLISHING.find(([re], i) => runs(command, re) || (!sandbox && (re.test(command) || (i === 0 && text))))?.[1];
 }
 
