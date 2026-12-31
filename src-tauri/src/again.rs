@@ -146,7 +146,9 @@ fn without_pictures(s: &str) -> String {
         while let Some(at) = out[from..].find(start).map(|n| n + from) {
             // All of it is on one line, or it is none.
             let rest = out[at..].lines().next().unwrap_or_default();
-            let end = rest.find("](").and_then(|n| Some(n + rest[n..].find(')')? + 1));
+            // Between backticks it is an example.
+            let quoted = out[..at].rsplit('\n').next().unwrap_or_default().matches('`').count() % 2 == 1;
+            let end = rest.find("](").filter(|_| !quoted).and_then(|n| Some(n + rest[n..].find(')')? + 1));
             match end {
                 Some(n) => out.replace_range(at..at + n, ""),
                 None => from = at + start.len(),
@@ -432,6 +434,8 @@ mod tests {
             ("<img src=\"x\">", "A comment"),
             ("![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat) **Badge first**", "Badge first"),
             ("[![high](https://a.b/high.svg)](https://a.b/docs) Linked badge", "Linked badge"),
+            ("`![alt](url)`", "![alt](url)"),
+            ("Write `![alt](url)` with a text", "Write `![alt](url)` with a text"),
             ("Use `a[0]` ![not closed", "Use `a[0]` ![not closed"),
         ] {
             assert_eq!(comment(&talk("bot", body)).title, title, "{body}");
