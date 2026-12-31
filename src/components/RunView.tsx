@@ -8,6 +8,7 @@ import { ONLY_PICTURES } from '../lib/pictures';
 import { Sent } from './Pictures';
 import { useMessages, useSeen } from '../lib/useTota';
 import { api, errorText } from '../lib/api';
+import { saysNo } from '../lib/steps';
 import { agoShort, fullTime, baseName, shortNames, canEdit, isActive, money, plural } from '../lib/format';
 import { checksIn } from '../lib/checks';
 import { languageOf } from '../lib/highlight';
@@ -523,7 +524,7 @@ const DOING: Record<string, string> = {
 
 export function Tools({ tools, live, run }: { tools: Message[]; live: boolean; run: string }) {
   const [open, setOpen] = useState(false);
-  const failed = tools.filter((t) => t.ok === false).length;
+  const failed = tools.filter((t) => t.ok === false && !saysNo(t)).length;
   const pictures = tools.filter(isPicture);
   const [all, setAll] = useState(false);
   // The newest show how it is now. Many of them would push everything else out of sight.
@@ -576,14 +577,17 @@ const Tool = React.memo(function Tool({ t }: { t: Message }) {
   const verb = (t.ok === undefined ? DOING : VERBS)[t.tool ?? ''] ?? t.tool;
   const says = t.text.split('\n')[0];
   const Icon = TOOL_ICONS[t.tool ?? ''] ?? Plug;
+  const no = saysNo(t);
+  const failed = t.ok === false && !no;
+  const how = failed ? ', failed' : no ? ', answered no' : '';
   return (
     <div className="tool">
       <button className="tool-line" disabled={!canOpen} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`tool-dot ${t.ok === undefined ? 'live' : t.ok ? 'ok' : 'bad'} did-${t.tool}`} title={t.ok === false ? `${verb}, failed` : verb}>
-          {t.ok === undefined ? <span className="pulse" /> : t.ok ? <Icon size={12} aria-hidden /> : <X size={12} aria-hidden />}
+        <span className={`tool-dot ${t.ok === undefined ? 'live' : failed ? 'bad' : no ? 'ok' : 'ok did-' + t.tool}`} title={`${verb}${how}`}>
+          {t.ok === undefined ? <span className="pulse" /> : failed ? <X size={12} aria-hidden /> : <Icon size={12} aria-hidden />}
         </span>
         {/* The icon and what it was done to say it all. The word is for a screen reader. */}
-        <span className={t.ok === undefined ? 'shimmer' : says ? 'sr' : undefined}>{verb}{t.ok === false && says && ', failed'}</span>
+        <span className={t.ok === undefined ? 'shimmer' : says ? 'sr' : undefined}>{verb}{says && how}</span>
         <span className="tool-arg">{says}</span>
       </button>
       <Reveal open={open}>
