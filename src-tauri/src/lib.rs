@@ -22,6 +22,7 @@ pub mod proposals;
 pub mod research;
 pub mod routines;
 pub mod sentry;
+pub mod shared;
 pub mod slack;
 pub mod store;
 pub mod term;
@@ -53,6 +54,7 @@ async fn boot(e: Eng<'_>) -> Res<Value> {
         "config": e.config(),
         "routines": e.routines(),
         "howto": howto::all(&e),
+        "shared": shared::all(&e),
         "runs": e.list_runs(),
         "paused": e.paused(),
         "spentToday": e.spent_today(),
@@ -176,8 +178,18 @@ async fn add_slack_tools(e: Eng<'_>) -> Res<()> {
 }
 
 #[tauri::command]
-async fn inspect_workspace(path: String) -> Res<git::Workspace> {
-    Ok(git::inspect(&path).await)
+async fn inspect_workspace(e: Eng<'_>, path: String) -> Res<git::Workspace> {
+    let ws = git::inspect(&path).await;
+    if ws.has_commits {
+        shared::look(&e, &ws.path).await;
+    }
+    Ok(ws)
+}
+
+/// The user's word on a workflow the project shares, for exactly the content they were `shown`. None: that it is gone.
+#[tauri::command]
+async fn answer_shared(e: Eng<'_>, workspace: String, id: String, shown: Option<workflow::Workflow>, yes: bool) -> Res<()> {
+    shared::answer(&e, &workspace, &id, shown, yes)
 }
 
 #[tauri::command]
@@ -676,7 +688,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            boot, save_config, quick_keys, close_quick, open_in_window, wanted, undo_change, save_howto, set_up_project, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
+            boot, save_config, quick_keys, close_quick, open_in_window, wanted, undo_change, save_howto, set_up_project, answer_shared, save_secret, add_slack_tools, inspect_workspace, pick_folder, save_agents_md, get_run, start_run,
             send_message, start_parts, save_part, remove_part, skip_step, try_again, set_access, look_after, stop_run, change_queue, answer_gate, set_paused, get_changes, get_run_file, open_term, write_term, resize_term, get_shot, get_picture, get_page, get_pr, get_pr_file, post_pr_review, apply_run, publish_run, pr_target, post_review,
             discard_run, archive_runs, delete_run, mark_seen, refresh_prs, fetch_inbox, get_desk, refresh_desk, start_desk_item, dismiss_desk_item, clear_plan, change_note, slack_people,
             send_proposal, dismiss_proposal, get_day, slack_channels, slack_reply, save_routine,

@@ -1,12 +1,21 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Users } from 'lucide-react';
 
 export interface Option<T extends string> {
   value: T;
   label: string;
   icon?: React.ReactNode;
   note?: string;
+  /** Others made it: where it comes from. */
+  from?: string;
 }
+
+const From = ({ text }: { text?: string }) =>
+  text ? (
+    <span className="picker-from" role="img" aria-label={text} title={text}>
+      <Users size={12} aria-hidden />
+    </span>
+  ) : null;
 
 /** A small button that opens a list of choices, above it unless `below` is set. */
 export default function Picker<T extends string>({
@@ -80,9 +89,10 @@ export default function Picker<T extends string>({
 
   return (
     <div className={`picker ${className}`} ref={wrap} onKeyDown={onKeyDown}>
-      <button ref={button} className="picker-button" aria-label={`${label}: ${now?.label ?? ''}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
+      <button ref={button} className="picker-button" aria-label={`${label}: ${now?.label ?? ''}${now?.from ? `, ${now.from.toLowerCase()}` : ''}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         {now?.icon}
         <span className="shelf-text">{now?.label}</span>
+        <From text={now?.from} />
         <ChevronDown size={12} className="picker-arrow" />
       </button>
       {open && (
@@ -101,7 +111,10 @@ export default function Picker<T extends string>({
             >
               <span className="picker-icon">{o.icon}</span>
               <span className="picker-text">
-                <span>{o.label}</span>
+                <span>
+                  {o.label}
+                  <From text={o.from} />
+                </span>
                 {o.note && <small>{o.note}</small>}
               </span>
               <Check size={14} className="picker-check" />

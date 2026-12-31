@@ -301,6 +301,18 @@ export interface FlowReview {
   model: string;
 }
 
+/** What a project brings in its own file, and the user's word on it. */
+export interface Shared {
+  /** On the main branch. */
+  there: Workflow[];
+  /** What tasks use, as it was when the user said yes. */
+  agreed: Workflow[];
+  /** What they said no to. Null: that it is gone. */
+  no: Record<string, Workflow | null>;
+  /** Why the file can't be read. */
+  wrong: string;
+}
+
 export interface Flow {
   kind: 'feature' | 'bug';
   by?: Workflow;
@@ -471,6 +483,8 @@ export interface ProjectConfig {
   levels?: WorkLevels | null;
   /** With its own levels: instructions on top of the general ones. */
   notes?: Partial<Record<keyof WorkLevels, string>>;
+  /** The same for the workflows of its issues and errors. */
+  workflows?: { issues?: string; errors?: string };
   /** `provider/model`, or empty for the general one. */
   model?: string;
   /** What a new Code task may do. Empty: edit. */
@@ -672,6 +686,7 @@ export interface Boot {
   spentToday: number;
   /** By project folder. */
   howto: Record<string, HowTo>;
+  shared: Record<string, Shared>;
   secrets: { slack: boolean; /** `user` with a personal token, `bot` with a bot's. */ slackAs: string; linear: boolean; jira: boolean; gitlab: boolean; gitlabHost: string; sentry: boolean; calendar: boolean };
   platform: string;
   home: string;

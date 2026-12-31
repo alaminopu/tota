@@ -7,7 +7,7 @@ import { needs, type Known, type Service } from '../lib/connect';
 import { baseName, modeName, agoShort, fullTime } from '../lib/format';
 import { nextRun, onDays, whenNext } from '../lib/history';
 import { PLAN_TITLE, planFor } from '../lib/plan';
-import { NONE, USUAL, workflowsOf } from '../lib/flow';
+import { isShared, NONE, TOTAS, USUAL, workflowsOf } from '../lib/flow';
 import Logo from './Logo';
 import Picker from './Picker';
 import RoutineHistory from './RoutineHistory';
@@ -232,6 +232,7 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
   const [r, setR] = useState(initial);
   const [repeat, setRepeat] = useState(initial.trigger.everyMinutes > 0);
   const t = r.trigger;
+  const flows = workflowsOf(known.config, known.shared?.[r.workspace]?.agreed);
   const [channels, setChannels] = useState<string[]>([]);
   const listed = t.kind === 'slack' && !t.messages && known.secrets.slack;
   useEffect(() => {
@@ -394,11 +395,12 @@ export function Form({ initial, known, projects, onConnect, onCancel, onSave }: 
       {r.mode === 'code' && (
         <label>
           Workflow
-          <select className="field" value={r.workflow || NONE} onChange={(e) => setR({ ...r, workflow: e.target.value === NONE ? '' : e.target.value })}>
+          <select className="field" value={!r.workflow || r.workflow === USUAL ? r.workflow || NONE : (flows.find((w) => w.id === r.workflow) ?? TOTAS[0]).id} onChange={(e) => setR({ ...r, workflow: e.target.value === NONE ? '' : e.target.value })}>
             <option value={USUAL}>As the project</option>
-            {workflowsOf(known.config).map((w) => (
+            {flows.map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name}
+                {isShared(w.id) && ' (from the project)'}
               </option>
             ))}
             <option value={NONE}>None</option>

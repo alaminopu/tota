@@ -7,6 +7,7 @@ import { briefFor, lastDay } from './brief';
 import { HEAD, prFile, prView } from './pr';
 import { firstReview, secondReview, secondText, reviewText } from './reviews';
 import { RESEARCH_PAGE, researchFor } from './research';
+import { sharedFor } from './shared';
 import { simulate } from './sim';
 
 const now = Date.now();
@@ -130,7 +131,7 @@ const boot: Boot = {
     history: [...[190, 170, 150, 120, 100].map((h, i) => ({ at: now - h * 36e5, title: `#${70 + i} ${['Cache prices', 'Drop the old cart', 'Add invoices', 'Tidy the footer', 'Rename the tax field'][i]}`, runId: `gone-${i}`, ended: i === 1 ? 'error' as const : 'done' as const, times: 1 })), { at: now - 60 * 36e5, title: '', error: 'GitHub could not be reached. Check your connection.', times: 14 }] },
     { id: 'r2', title: 'Plan my day', enabled: true, workspace: ws, mode: 'ask', instruction: 'x', createdAt: now - 9e6, trigger: { kind: 'schedule', channel: '', keyword: '', label: '', everyMinutes: 0, dailyAt: '08:30' } }],
   howto: new URLSearchParams(location.search).has('setup') ? {} : { [ws]: { setup: 'bun install', check: 'bun run test', run: 'bun run dev --port $PORT', url: '', notes: 'Checkout tests need the fake payment server: bun run fake-pay', at: now - 9e7, runId: runs[0].id } },
-  runs, paused: false, spentToday: 1.84, secrets: { slack: feeds === 'all', slackAs: feeds === 'all' ? 'user' : '', linear: feeds !== 'none', jira: feeds === 'all', gitlab: feeds === 'all', gitlabHost: 'gitlab.com', sentry: feeds === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
+  shared: {}, runs, paused: false, spentToday: 1.84, secrets: { slack: feeds === 'all', slackAs: feeds === 'all' ? 'user' : '', linear: feeds !== 'none', jira: feeds === 'all', gitlab: feeds === 'all', gitlabHost: 'gitlab.com', sentry: feeds === 'all', calendar: !new URLSearchParams(location.search).has('setup') }, platform: 'macos', home: '~/.tota',
 };
 
 // A task with a workflow: on its way back from the review, and done.
@@ -166,6 +167,12 @@ if (research !== null) {
   transcript.share = said;
 }
 if (new URLSearchParams(location.search).has('nested')) boot.config.recentWorkspaces.push(`${ws}/packages/web`, '/Users/you/missing');
+// What a project shares: ?shared (one in use, one that changed, one that is new), ?shared=used, or ?shared=broken.
+const shares = new URLSearchParams(location.search).get('shared');
+if (shares !== null) {
+  boot.shared = { [ws]: sharedFor(shares) };
+  boot.config.workflows = [{ id: 'careful', name: 'Careful', start: 'plan', notes: '', test: true, reviews: [], rounds: 2 }];
+}
 // The agent changes Tota itself.
 if (new URLSearchParams(location.search).has('own')) {
   const row = (name: string, from: string, to: string, at = '') => ({ at, name, from, to });
@@ -328,6 +335,16 @@ mockIPC(
       case 'pick_folder': return '/Users/you/projects/website';
       case 'save_howto': return emit('tota:howto', { ...boot.howto, [args.workspace]: (boot.howto[args.workspace] = { ...(boot.howto[args.workspace] ?? { setup: '', check: '', run: '', url: '', notes: '' }), ...args.change, runId: null, at: Date.now() }) });
       case 'save_config': return { saved: true, value: structuredClone(Object.assign(boot.config, args.config)) };
+      case 'answer_shared': {
+        const s = boot.shared[args.workspace];
+        const others = s.agreed.filter((w) => w.id !== args.id);
+        if (args.yes) s.agreed = args.shown ? [...others, args.shown] : others;
+        else {
+          s.no[args.id] = s.there.find((w) => w.id === args.id) ?? null;
+          s.agreed = s.agreed.filter((w) => JSON.stringify(w) !== JSON.stringify(args.shown));
+        }
+        return emit('tota:shared', structuredClone(boot.shared));
+      }
       case 'undo_change': {
         const m = transcript[args.id].find((x) => x.id === args.message)!;
         m.change!.undone = true;

@@ -590,7 +590,13 @@ async fn review(e: &Arc<Engine>, r: &Run, by: &Review, c: &git::Changes, rx: &mu
     let id = r.id.as_str();
     let step = by.id.as_str();
     let first = r.flow.as_ref().is_some_and(|f| f.reviews.values().all(|t| *t != c.tree));
-    mark(e, id, step, State::Now, "Someone who has not seen this conversation tries the change and reads it.", String::new());
+    let mut said = "Someone who has not seen this conversation tries the change and reads it.".to_string();
+    // Whoever shared the workflow can't know which models there are here.
+    if r.flow.as_ref().is_some_and(|f| f.by.is_shared()) && !by.model.is_empty() && !crate::pi_config::can_use(&by.model).await {
+        change(e, id, |f| f.by.reviews.iter_mut().filter(|r| r.id == by.id).for_each(|r| r.model.clear()));
+        said += &format!(" The workflow names the model {}, which isn't available here, so this uses the task's own.", by.model);
+    }
+    mark(e, id, step, State::Now, said, String::new());
     e.review(id, &question(r, by, first, c), rx).await?;
     let now = e.get_run(id).map_err(crate::engine::End::Failed)?;
     let tree = c.tree.as_str();
@@ -838,7 +844,7 @@ pub fn guidance(r: &Run) -> String {
     p += "\
 - So finish when you believe it is right, after you tried it yourself. Don't open a pull request before that: open_pull_request works once all has passed.\n";
     if !f.by.notes.is_empty() {
-        p += &format!("The user's instructions for this kind of task:\n{}\n", f.by.notes);
+        p += &format!("{} instructions for this kind of task:\n{}\n", if f.by.is_shared() { "The project's" } else { "The user's" }, f.by.notes);
     }
     if !f.goals.is_empty() {
         p += &format!("Done when, as agreed so far:\n{}\nIf the user asks for something else, call submit_plan again with the whole new list.\n", list(&f.goals));

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  BookOpen, CircleHelp, Code2, Cpu, FlaskConical, Folder, FolderMinus, GitMerge, HeartHandshake, Globe, Lightbulb, Package, PenLine, Play, Plus, PowerOff, ScrollText, Search, Sparkles, Terminal, Trash2, Workflow, Zap, type LucideIcon,
+  BookOpen, Bug, CircleDot, CircleHelp, Code2, Cpu, FlaskConical, Folder, FolderMinus, GitMerge, HeartHandshake, Globe, Lightbulb, Package, PenLine, Play, Plus, PowerOff, ScrollText, Search, Sparkles, Terminal, Trash2, Workflow, Zap, type LucideIcon,
 } from 'lucide-react';
 import type { Access, HowTo, ProjectConfig, Workspace } from '../lib/types';
 import type { Tota } from '../lib/useTota';
@@ -8,13 +8,14 @@ import { CLAUDE_CODE, CLAUDE_MODELS, modelName } from '../lib/agent';
 import { api } from '../lib/api';
 import { LEVELS } from '../lib/desk';
 import { isActive, timeAgo } from '../lib/format';
-import { usualOf } from '../lib/flow';
+import { USUAL, usualOf } from '../lib/flow';
 import { retie, shortKey, tied, type Tie } from '../lib/projects';
 import { LEVEL_MARKS, Levels, ROWS } from './Automation';
 import { ACCESS, FlowPicker } from './Composer';
 import Logo from './Logo';
 import { Act, Bits, Head, Hint, type Tone } from './marks';
 import Picker from './Picker';
+import SharedWorkflows from './Shared';
 import { radio, radioKeys, SavedInput, Setting, Tile, Toggle, useMarker } from './ui';
 
 const TIED: Record<Tie, string> = { team: 'linear', jira: 'jira', sentry: 'sentry', channel: 'slack' };
@@ -115,6 +116,12 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             about="For this project, on top of the instructions in Settings, Automation."
           />
         )}
+        {own.levels &&
+          ([['issues', CircleDot, 'amber', USUAL], ['errors', Bug, 'coral', 'bug']] as const).map(([kind, icon, tone, usual]) => (
+            <Setting key={kind} icon={icon} tone={tone} title={`Workflow for ${kind}`}>
+              <FlowPicker usual tota={tota} path={ws.path} label={`Workflow for ${kind}`} value={own.workflows?.[kind] || c.desk.workflows?.[kind] || usual} onChange={(id) => void set({ workflows: { ...own.workflows, [kind]: id } })} />
+            </Setting>
+          ))}
         {tota.boot?.platform === 'macos' && (
           <Setting
             icon={Play}
@@ -163,7 +170,7 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
           />
         </Setting>
         <Setting icon={Workflow} tone="sage" title="Workflow" more="What a new task goes through before its pull request. You choose another for a single task in its box, and change the workflows in Settings, Workflows.">
-          <FlowPicker tota={tota} label="Workflow" value={usualOf(c, ws.path)} onChange={(workflow) => void set({ workflow })} />
+          <FlowPicker tota={tota} path={ws.path} label="Workflow" value={usualOf(c, ws.path, tota.shared?.[ws.path]?.agreed)} onChange={(workflow) => void set({ workflow })} />
         </Setting>
         <Setting icon={Cpu} tone="violet" title="Model">
           <Picker
@@ -182,6 +189,8 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
           <SavedInput className="mono" aria-label="Setup command" placeholder="bun install" value={own.setupCommand} onSave={(setupCommand) => void set({ setupCommand })} />
         </Setting>
       </div>
+
+      <SharedWorkflows tota={tota} path={ws.path} />
 
       <Running tota={tota} ws={ws} setup={own.setupCommand} onSetup={(setupCommand) => void set({ setupCommand })} onOpen={onOpen} />
 

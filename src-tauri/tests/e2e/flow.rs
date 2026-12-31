@@ -36,17 +36,17 @@ fn call_of(c: &Value) -> Value {
     call(c[0].as_str().unwrap(), c[1].clone())
 }
 
-fn reviews(name: &str) -> usize {
+pub fn reviews(name: &str) -> usize {
     REVIEWS.lock().unwrap().as_ref().and_then(|a| a.get(name).copied()).unwrap_or(0)
 }
 
-fn flow(name: &str, work: Value, review: Value) -> String {
+pub fn flow(name: &str, work: Value, review: Value) -> String {
     format!("FLOW {}", json!({ "name": name, "work": work, "review": review }))
 }
-fn plan() -> Value {
+pub fn plan() -> Value {
     json!(["submit_plan", { "plan": "1. Write it", "doneWhen": ["a.txt says good", "Nothing else changed"] }])
 }
-fn write(path: &str, content: &str) -> Value {
+pub fn write(path: &str, content: &str) -> Value {
     json!(["write", { "path": path, "content": content }])
 }
 fn bash(command: &str) -> Value {
@@ -55,17 +55,17 @@ fn bash(command: &str) -> Value {
 fn evidence() -> Value {
     json!(["submit_evidence", { "summary": "Wrote it", "verification": "Read it", "prTitle": "Write a" }])
 }
-fn fine() -> Value {
+pub fn fine() -> Value {
     json!([["submit_verdict", { "summary": "Tried it.", "points": [{ "number": 1, "met": "yes", "proof": "Read a.txt" }, { "number": 2, "met": "yes", "proof": "Looked" }], "findings": [] }]])
 }
 fn wrong(title: &str, again: bool) -> Value {
     json!([["submit_verdict", { "summary": "Tried it.", "points": [{ "number": 1, "met": "no", "proof": "It says bad" }], "findings": [{ "severity": "critical", "title": title, "file": "a.txt", "line": 1, "detail": "It is wrong.", "fix": "Write good.", "again": again }] }]])
 }
 
-fn state(r: &Run, step: &str) -> State {
+pub fn state(r: &Run, step: &str) -> State {
     r.flow.as_ref().unwrap().state(step).unwrap()
 }
-fn marks(r: &Run) -> Vec<(&str, State)> {
+pub fn marks(r: &Run) -> Vec<(&str, State)> {
     r.messages.iter().filter_map(|m| m.step.as_ref()).map(|s| (s.id.as_str(), s.state)).collect()
 }
 

@@ -22,6 +22,7 @@ import type { PrPageOf } from './PullRequest';
 import { PickedOne, ReviewKeys, usePicked, useReview } from './Review';
 import Queue from './Queue';
 import Schedule, { useNow } from './Schedule';
+import { SharedNotice } from './Shared';
 import { Empty, Menu, ModeIcon, Reveal, StatusTag, Tile, type MenuItem } from './ui';
 
 const LATER = 'tota-automation-later';
@@ -101,9 +102,11 @@ export default function Today({
   onCalendar,
   onPr,
   onAll,
+  onShared,
 }: {
   tota: Tota;
   onOpen: (id: string) => void;
+  onShared: (path: string) => void;
   onSettings: () => void;
   onCalendar: () => void;
   onAll: () => void;
@@ -138,7 +141,7 @@ export default function Today({
       <div className="day-grid" key={day}>
         <Schedule events={data.day?.events ?? null} error={data.day?.calendarError} live={day === today} connected={tota.secrets.calendar} onConnect={onCalendar} />
         <div className="day-main">
-          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} onAll={onAll} /> : <PastDay tota={tota} day={data.day} past={day < today} onOpen={onOpen} />}
+          {day === today ? <Board tota={tota} work={work} onOpen={onOpen} onSettings={onSettings} onPr={onPr} onAll={onAll} onShared={onShared} /> : <PastDay tota={tota} day={data.day} past={day < today} onOpen={onOpen} />}
         </div>
       </div>
     </section>
@@ -154,8 +157,11 @@ export function Board({
   onSettings,
   onPr,
   onAll,
+  onShared,
 }: {
   tota: Tota;
+  /** Shows what a project shares. */
+  onShared: (path: string) => void;
   work: Work;
   project?: string;
   onOpen: (id: string) => void;
@@ -226,6 +232,8 @@ export function Board({
           </button>
         </div>
       )}
+
+      <SharedNotice tota={tota} paths={project ? [project] : tota.config!.recentWorkspaces} onLook={onShared} />
 
       {!project && <Brief tota={tota} onOpen={onOpen} onPr={onPr} />}
       {!project && <DayPlan tota={tota} onOpen={onOpen} onPr={onPr} onAgain keys={keys} reviewing={!!review.at} />}

@@ -107,7 +107,7 @@ impl Kind {
             Kind::Flag(_) => "on, off".into(),
             Kind::Level => all(&LEVEL),
             Kind::Access => all(&ACCESS),
-            Kind::Workflow => "feature, bug, the id of one the user made, or none".into(),
+            Kind::Workflow => "feature, bug, the id of one the user made or of one the project shares and the user agreed to, or none".into(),
             Kind::Count(min, max) => format!("{min} to {max}"),
             Kind::Money => "an amount, or 0 for no limit".into(),
             Kind::Model => "provider/model, or empty for the general one".into(),
@@ -124,7 +124,7 @@ impl Kind {
             Kind::Theme => one_of(&THEME),
             Kind::Level => one_of(&LEVEL),
             Kind::Access => one_of(&ACCESS),
-            Kind::Workflow => (!low.is_empty() && crate::store::valid_id(&low)).then(|| json!(low)),
+            Kind::Workflow => (!text.is_empty() && text.split(':').all(crate::store::valid_id)).then(|| json!(text)),
             Kind::Flag(_) => match low.as_str() {
                 "on" | "true" | "yes" => Some(json!(true)),
                 "off" | "false" | "no" => Some(json!(false)),
@@ -284,10 +284,13 @@ fn settings(e: &Engine, r: &Run, args: &Value) -> Result<Answer, String> {
             (.., Some(k)) => (k, ""),
             _ => return Err(format!("There is no setting \"{}\" you can change. Look them up with op get. The user changes everything else in Tota's settings.", truncate(&name, 60))),
         };
-        let to = key.kind.read(&text(w, "value").unwrap_or_default()).map_err(|why| format!("{}: {why}", key.label))?;
-        if key.kind == Kind::Workflow && to != crate::workflow::NONE && !crate::workflow::all(&c).iter().any(|w| to == w.id.as_str()) {
-            let all: Vec<String> = crate::workflow::all(&c).into_iter().map(|w| format!("{} ({})", w.id, w.name)).collect();
-            return Err(format!("There is no such workflow. Possible: {}, none.", all.join(", ")));
+        let mut to = key.kind.read(&text(w, "value").unwrap_or_default()).map_err(|why| format!("{}: {why}", key.label))?;
+        let flows = crate::workflow::all(&c, &crate::shared::agreed(e, workspace));
+        if key.kind == Kind::Workflow {
+            // As it is written, or else in other letters: ids from a project's file can have capitals.
+            let ids = || flows.iter().map(|w| w.id.as_str()).chain([crate::workflow::NONE]);
+            let known = ids().find(|id| to == *id).or_else(|| ids().find(|id| to.as_str().is_some_and(|t| t.eq_ignore_ascii_case(id))));
+            to = json!(known.ok_or_else(|| format!("There is no such workflow. Possible: {}, none.", flows.iter().map(|w| format!("{} ({})", w.id, w.name)).collect::<Vec<_>>().join(", ")))?);
         }
         let level = key.kind == Kind::Level;
         let now = tree(&c, workspace);

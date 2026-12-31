@@ -18,6 +18,7 @@ mod sentry;
 mod line;
 mod manage;
 mod model;
+mod shared;
 mod slack;
 mod talk;
 mod term;

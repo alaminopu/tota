@@ -17,6 +17,7 @@ import RoutinesView from './components/RoutinesView';
 import Search from './components/Search';
 import RunView from './components/RunView';
 import SettingsView, { signIns, type SettingsTab } from './components/SettingsView';
+import { SHARED_ROW } from './components/Shared';
 import Today from './components/Today';
 import { still, useMarker } from './components/ui';
 
@@ -98,6 +99,7 @@ export default function App() {
     if (found !== undefined) setProject((now) => (now?.path === path ? { ...now, path: found ?? path, missing: !found } : now));
     return !!found;
   };
+  const shared = (path: string) => void openProject(path, 'settings').then((found) => found && setRow(SHARED_ROW));
   /** Asks for a folder and opens it. False when cancelled or it could not be opened. */
   const pick = async () => {
     let path: string | null = null;
@@ -313,6 +315,7 @@ export default function App() {
               onSettings={() => settings('agent')}
               onCalendar={() => connect('calendar')}
               onAll={() => settings('activity')}
+              onShared={shared}
             />
           ) : inProject ? (
             <ProjectView
@@ -328,6 +331,7 @@ export default function App() {
               onSettings={() => settings('agent')}
               onAutomation={() => settings('automation')}
               onConnect={connect}
+              onShared={shared}
             />
           ) : view === 'routines' ? (
             <RoutinesView tota={tota} onOpen={setRunId} onConnect={connect} />

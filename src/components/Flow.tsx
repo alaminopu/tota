@@ -1,16 +1,33 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Bug, Check, ChevronDown, CircleDashed, ClipboardList, Code2, FlaskConical, GitPullRequest, Minus, SearchCheck, ShieldCheck, SkipForward, Undo2, Wrench, X, type LucideIcon } from 'lucide-react';
-import type { FlowGoal, FlowStep, Message, Run } from '../lib/types';
+import type { FlowGoal, FlowStep, Message, Run, Workflow } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { isActive } from '../lib/format';
-import { canGoOn, canSkip, flowOf } from '../lib/flow';
+import { canGoOn, canSkip, flowOf, stepsOf } from '../lib/flow';
 import { Md, Reveal } from './ui';
 
 const ICONS: Record<string, LucideIcon> = { plan: ClipboardList, reproduce: Bug, code: Code2, test: FlaskConical, review: SearchCheck, fix: Wrench, pr: GitPullRequest };
 /** A review can have any name. */
 export const stepIcon = (id: string) => ICONS[id] ?? (/secur|safe/i.test(id) ? ShieldCheck : SearchCheck);
 const SAID: Record<FlowStep['state'], string> = { done: 'done', now: 'in progress', todo: 'to do', failed: 'problems found', skipped: 'skipped' };
+
+/** The steps of a workflow, as they show at the top of a task. */
+export function StepChips({ w }: { w: Workflow }) {
+  return (
+    <span className="flow-preview">
+      {stepsOf(w).map((s) => {
+        const Icon = stepIcon(s.id);
+        return (
+          <span key={s.id} className="flow-chip">
+            <Icon size={12} strokeWidth={2.2} aria-hidden />
+            {s.name}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 
 /** The steps of a task's workflow, where it is, and what has to be true in the end. */
 export function FlowBar({ run, tota }: { run: Run; tota: Tota }) {

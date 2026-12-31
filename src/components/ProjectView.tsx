@@ -30,6 +30,7 @@ export default function ProjectView({
   onSettings,
   onAutomation,
   onConnect,
+  onShared,
 }: {
   tota: Tota;
   path: string;
@@ -43,6 +44,7 @@ export default function ProjectView({
   onSettings: () => void;
   onAutomation: () => void;
   onConnect: (source: InboxSource) => void;
+  onShared: (path: string) => void;
 }) {
   const work = useWork(tota, path);
   const tabs = useMarker<HTMLDivElement>();
@@ -96,7 +98,7 @@ export default function ProjectView({
               </button>
             ))}
           </div>
-          {tab === 'overview' && <Board tota={tota} work={work} project={path} onOpen={onOpen} onSettings={onSettings} onPr={onPr} onAll={() => onTab('tasks')} />}
+          {tab === 'overview' && <Board tota={tota} work={work} project={path} onOpen={onOpen} onSettings={onSettings} onPr={onPr} onAll={() => onTab('tasks')} onShared={onShared} />}
           {tab === 'inbox' && (ws ? <InboxView tota={tota} onPr={onPr} onStarted={onOpen} onSettings={onConnect} /> : <div className="line dim">Loading…</div>)}
           {tab === 'tasks' && <Tasks tota={tota} runs={work.runs} onOpen={onOpen} />}
           {tab === 'routines' && <RoutinesView tota={tota} project={path} onOpen={onOpen} onConnect={onConnect} />}

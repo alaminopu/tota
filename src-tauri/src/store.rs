@@ -278,6 +278,8 @@ pub struct WorkspaceConfig {
     pub levels: Option<Levels>,
     /// With its own levels: what to do here besides what the general settings say, for each kind of work.
     pub notes: BTreeMap<String, String>,
+    /// The same for the workflows of its issues and errors.
+    pub workflows: BTreeMap<String, String>,
     /// `provider/model` for new tasks. Empty: pi's own choice.
     pub model: String,
     /// What a new Code task may do, as the task box calls it. Empty: edit.
@@ -347,6 +349,13 @@ impl Config {
     pub fn notes_for(&self, workspace: &str, kind: &str) -> String {
         let own = self.workspaces.get(workspace).filter(|w| w.levels.is_some()).and_then(|w| w.notes.get(kind));
         [self.desk.notes.get(kind), own].into_iter().flatten().map(|n| n.trim()).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The workflow of the tasks for a kind of work.
+    pub fn workflow_for(&self, workspace: &str, kind: &str) -> String {
+        let own = self.workspaces.get(workspace).filter(|w| w.levels.is_some()).and_then(|w| w.workflows.get(kind));
+        let chosen = [own, self.desk.workflows.get(kind)].into_iter().flatten().find(|w| !w.is_empty());
+        chosen.cloned().unwrap_or_else(|| if kind == "errors" { "bug" } else { crate::workflow::USUAL }.into())
     }
 
     /// The Linear team new issues go to: the project's own if it has just one.
@@ -1071,6 +1080,9 @@ impl Paths {
     pub fn howto(&self) -> PathBuf {
         self.home.join("howto.json")
     }
+    pub fn shared(&self) -> PathBuf {
+        self.home.join("shared.json")
+    }
     pub fn secrets(&self) -> PathBuf {
         self.home.join("secrets.json")
     }
@@ -1336,6 +1348,18 @@ pub fn valid_id(id: &str) -> bool {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_project_with_its_own_automation_can_have_its_own_workflows() {
+        let mut c = Config::default();
+        assert_eq!((c.workflow_for("/p", "issues"), c.workflow_for("/p", "errors")), ("usual".into(), "bug".into()));
+        c.desk.workflows.insert("issues".into(), "mine".into());
+        let own = WorkspaceConfig { workflows: [("issues".to_string(), "project:careful".to_string()), ("errors".into(), String::new())].into(), ..Default::default() };
+        c.workspaces.insert("/p".into(), own.clone());
+        assert_eq!(c.workflow_for("/p", "issues"), "mine", "it goes by the general settings");
+        c.workspaces.insert("/p".into(), WorkspaceConfig { levels: Some(Levels::default()), ..own });
+        assert_eq!((c.workflow_for("/p", "issues"), c.workflow_for("/p", "errors"), c.workflow_for("/q", "issues")), ("project:careful".into(), "bug".into(), "mine".into()));
+    }
 
     #[test]
     fn a_jira_project_typed_twice_is_one() {

@@ -19,6 +19,8 @@ export const api = {
   /** Lets a task find out how a project runs. With `auto` only if that is new and safe, or null. */
   setUpProject: (workspace: string, auto = false) => invoke<T.Run | null>('set_up_project', { workspace, auto }),
   saveHowto: (workspace: string, change: Partial<T.HowTo>) => invoke<void>('save_howto', { workspace, change }),
+  /** Yes or no to a workflow the project shares, for exactly what was `shown`. Null: that it is gone. A no to the version in use stops it. */
+  answerShared: (workspace: string, id: string, shown: T.Workflow | null, yes: boolean) => invoke<void>('answer_shared', { workspace, id, shown, yes }),
   saveSecret: (name: 'slack' | 'linear' | 'jira' | 'gitlab' | 'sentry' | 'calendar', value: string) =>
     invoke<T.Boot['secrets'] & { slackMe?: string }>('save_secret', { name, value }),
   /** Gives tasks Slack's tools, with the token that is already saved. */

@@ -52,6 +52,26 @@ pub async fn show(repo: &Path, tree: &str, path: &str) -> Result<String, String>
     run("git", &["cat-file", "blob", &format!("{tree}:{path}")], repo).await.map_err(|_| "This file could not be read.".into())
 }
 
+/// A file on the main branch: the remote's as it was last fetched, or without a remote the one here. None: it isn't there.
+/// Never from the folder or another branch, because a task can change those.
+pub async fn on_main(repo: &Path, path: &str, most: usize) -> Result<Option<String>, String> {
+    let (from, names): (_, &[&str]) = match git(repo, &["remote"]).await?.lines().any(|r| r == "origin") {
+        true => ("refs/remotes/origin", &["HEAD", "main", "master"]),
+        false => ("refs/heads", &["main", "master"]),
+    };
+    let all = git(repo, &["for-each-ref", "--format=%(refname) %(objectname)", from]).await?;
+    let commit = |name: &&str| all.lines().find_map(|l| l.strip_prefix(&format!("{from}/{name} ")));
+    let Some(commit) = names.iter().find_map(commit) else { return Ok(None) };
+    let line = git(repo, &["ls-tree", "--full-tree", "-l", commit, "--", path]).await?;
+    let Some(size) = line.split_whitespace().nth(3) else { return Ok(None) };
+    // A folder or a submodule has no size.
+    match size.parse::<usize>() {
+        Ok(n) if n <= most => show(repo, commit, path).await.map(Some),
+        Ok(_) => Err(format!("It is larger than {} KB.", most / 1000)),
+        Err(_) => Err("It is not a file.".into()),
+    }
+}
+
 pub async fn inspect(path: &str) -> Workspace {
     let p = PathBuf::from(path);
     if path.is_empty() || !p.is_dir() {
@@ -612,6 +632,49 @@ mod tests {
         assert!(unsettled(&repo, &mine, &files).await.is_empty());
         assert!(merged(&repo, &mine, "nothing").await.is_err());
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_from_main_as_it_was_last_fetched() {
+        let dir = std::env::temp_dir().join(format!("tota-main-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (there, here) = (dir.join("there"), dir.join("here"));
+        std::fs::create_dir_all(&there).unwrap();
+        let save = async |repo: &Path, text: &str| {
+            std::fs::write(repo.join("f.txt"), text).unwrap();
+            git(repo, &["add", "-A"]).await.unwrap();
+            git(repo, &["-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]).await.unwrap();
+        };
+        let read = async |repo: &Path| on_main(repo, "f.txt", 10).await.map(|t| t.map(|t| t.trim().to_string()));
+        assert!(read(&there).await.is_err() || there.ancestors().any(|d| d.join(".git").exists()), "no repository is not the same as no file");
+        git(&there, &["init", "-q", "-b", "main"]).await.unwrap();
+        assert_eq!(read(&there).await, Ok(None));
+        save(&there, "one").await;
+        git(&dir, &["clone", "-q", "there", "here"]).await.unwrap();
+        // Neither the folder, nor another branch, nor the main branch here.
+        std::fs::write(here.join("f.txt"), "folder").unwrap();
+        assert_eq!(read(&here).await, Ok(Some("one".into())));
+        save(&here, "mine").await;
+        git(&here, &["checkout", "-qb", "other"]).await.unwrap();
+        save(&here, "branch").await;
+        save(&there, "two").await;
+        assert_eq!(read(&here).await, Ok(Some("one".into())), "nothing was fetched yet");
+        git(&here, &["fetch", "-q"]).await.unwrap();
+        assert_eq!(read(&here).await, Ok(Some("two".into())));
+        // Git only knows which one is the main branch from a clone.
+        git(&here, &["remote", "set-head", "origin", "-d"]).await.unwrap();
+        assert_eq!(read(&here).await, Ok(Some("two".into())));
+        git(&here, &["remote", "remove", "origin"]).await.unwrap();
+        assert_eq!(read(&here).await, Ok(Some("mine".into())));
+        save(&there, "far too long").await;
+        assert!(read(&there).await.unwrap_err().contains("larger"));
+        git(&there, &["rm", "-q", "f.txt"]).await.unwrap();
+        std::fs::create_dir(there.join("f.txt")).unwrap();
+        std::fs::write(there.join("f.txt/a"), "a").unwrap();
+        git(&there, &["add", "-A"]).await.unwrap();
+        git(&there, &["-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false", "commit", "-qm", "x"]).await.unwrap();
+        assert!(read(&there).await.unwrap_err().contains("not a file"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
