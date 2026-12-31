@@ -77,51 +77,63 @@
 
       <section class="work band" id="day">
         <div class="intro">
+          <h2>Pick up where you left off</h2>
+          <p>Plan my day looks at what you did last, your calendar and everything that waits for you. You get a short recap, what you decided, who you still owe an answer, and an order for today with a reason for each step.</p>
+        </div>
+        <div class="shot wide tall"><iframe data-src="./demo/index.html?bare&plan&view=Today" title="A plan for the day, with a recap of the last day you worked" tabindex="-1" inert loading="lazy"></iframe></div>
+        <div class="intro next">
+          <h2>It checks its own work first</h2>
+          <p>A task goes through steps: plan, code, test, review. A second agent, which hasn’t seen the conversation, tries the change and looks for proof of each goal. What fails goes back to be fixed before it reaches you. You can change these steps, or add your own.</p>
+        </div>
+        <div class="shot wide tall"><iframe data-src="./demo/index.html?bare&flow&view=Today&press=Let shoppers save a cart&press=Let shoppers save a cart" title="A task on its way through plan, code, test, review and fix" tabindex="-1" inert loading="lazy"></iframe></div>
+        <div class="intro next">
           <h2>The review is ready when you are</h2>
           <p>When a pull request waits for you, Tota reads the code around the change and writes a report: a verdict, each problem with a fix, and a walkthrough in reading order. Post it as it is, edit it, or ask for more.</p>
         </div>
         <div class="shot wide tall"><iframe data-src="./demo/index.html?bare&view=Today&press=Review PR %23209&press=Read the whole review" title="A review report with a verdict, findings and a walkthrough" tabindex="-1" inert loading="lazy"></iframe></div>
-        <div class="intro next">
-          <h2>You choose how far it goes</h2>
-          <p>Set each kind of work to Off, Prepare or Do it. On Prepare, reviews, replies and plans wait for your yes. Nothing starts by itself until you turn it on, and there is a limit on tasks and spending per day.</p>
-        </div>
-        <div class="shot wide tall"><iframe data-src="./demo/index.html?bare&view=Settings&press=Automation" title="The automation settings, with a level for each kind of work" tabindex="-1" inert loading="lazy"></iframe></div>
-        <div class="intro next">
-          <h2>One task can bring in others</h2>
-          <p>When a change needs an answer or a fix in another project, the task starts a sub-thread there and goes on once the result is back. You see them as a tree, and each keeps its changes in its own copy.</p>
-        </div>
-        <div class="shot wide tall"><iframe data-src="./demo/index.html?bare&threads&view=Today&press=Move the image pipeline&press=Move the image pipeline" title="A task with sub-threads in another project" tabindex="-1" inert loading="lazy"></iframe></div>
         <div class="pair">
           <div>
-            <h2>Understand a change before you review it</h2>
-            <p>Choose Explain on a pull request, or ask for an overview of anything. The answer is a page with diagrams that you can keep asking about.</p>
+            <h2>You choose how far it goes</h2>
+            <p>Set each kind of work to Off, Prepare or Do it. Nothing starts by itself until you turn it on, and tasks and spending have a daily limit.</p>
+            <div class="shot"><iframe data-src="./demo/index.html?bare&view=Settings&press=Automation" title="The automation settings, with a level for each kind of work" tabindex="-1" inert loading="lazy"></iframe></div>
+          </div>
+          <div>
+            <h2>One task can bring in others</h2>
+            <p>When a change needs something from another project, the task asks there and goes on once the answer is back.</p>
+            <div class="shot"><iframe data-src="./demo/index.html?bare&threads&top&view=Today&press=Move the image pipeline&press=Move the image pipeline" title="A task with sub-threads in another project" tabindex="-1" inert loading="lazy"></iframe></div>
+          </div>
+        </div>
+        <div class="pair">
+          <div>
+            <h2>Understand a change first</h2>
+            <p>Choose Explain on a pull request, or ask for an overview of anything. You get a page with diagrams, and can keep asking about it.</p>
             <div class="shot"><iframe data-src="./demo/index.html?bare&view=Today&press=Explain PR %23209&press=Page" title="A page with a diagram that explains a pull request" tabindex="-1" inert loading="lazy"></iframe></div>
           </div>
           <div>
             <h2>Routines for what comes back</h2>
-            <p>Start tasks on a schedule, or when a pull request, issue, error or Slack message arrives. Plan your day before you sit down, or get a summary every Friday.</p>
+            <p>Start tasks on a schedule, or when a pull request, issue, error or Slack message arrives.</p>
             <div class="shot"><iframe data-src="./demo/index.html?bare&view=Routines" title="The routines page with their last runs" tabindex="-1" inert loading="lazy"></iframe></div>
           </div>
         </div>
         <div class="pair">
           <div>
             <h2>Connect what you already use</h2>
-            <p>GitHub, GitLab, Linear, Jira, Sentry, Slack and your calendar fill your day. PostHog, Grafana, Notion or any MCP server help the agent look things up.</p>
+            <p>GitHub, GitLab, Linear, Jira, Sentry, Slack and your calendar fill your day. Any MCP server helps the agent look things up.</p>
             <div class="shot"><iframe data-src="./demo/index.html?bare&view=Settings&press=Integrations" title="The integrations page" tabindex="-1" inert loading="lazy"></iframe></div>
           </div>
           <div>
             <h2>See what it did, and what it cost</h2>
-            <p>Every task, decision and pull request in one place, with estimated spending per day. Go back to any day to see what was worked on and sent.</p>
+            <p>Every task, decision and pull request in one place, with estimated spending per day.</p>
             <div class="shot"><iframe data-src="./demo/index.html?bare&view=Settings&press=Activity" title="The activity page with a chart of spending per day" tabindex="-1" inert loading="lazy"></iframe></div>
           </div>
         </div>
         <h2 class="next">And while you work</h2>
         <ul class="more">
-          <li><b>It looks after your pull requests.</b> Turn it on, and Tota fixes failed checks, takes up review comments and settles conflicts until the pull request is merged or closed.</li>
+          <li><b>It looks after your pull requests.</b> It fixes failed checks, answers review comments and settles conflicts, until the pull request is merged or closed.</li>
           <li><b>Line up work.</b> Each project has a queue. Its tasks run one after the other.</li>
           <li><b>Start a task from any app.</b> A shortcut opens a small box over what you are doing. The menu bar shows what needs you.</li>
           <li><b>Just ask.</b> “Every morning, fix failed builds” sets up the routine. You approve what gives it more freedom.</li>
-          <li><b>Show, don’t describe.</b> Paste a screenshot into a message. When a change shows on a page, the task looks at it in a browser too.</li>
+          <li><b>Show, don’t describe.</b> Paste a screenshot. When a change shows on a page, the task looks at it in a browser too.</li>
           <li><b>Your own terminal, in every task.</b> It opens in the folder the task works in. The agent can’t see or use it.</li>
         </ul>
       </section>

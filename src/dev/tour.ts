@@ -154,5 +154,11 @@ else if (params.has('view')) {
       await new Promise((r) => setTimeout(r, 600));
       (await until(() => [...document.querySelectorAll<HTMLElement>('main button, .canvas button')].find((b) => b.textContent?.includes(text)))).click();
     }
+    // A task opens at its end. ?top shows its steps.
+    // It goes there again while it loads.
+    for (let i = 0; params.has('top') && i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      document.querySelector('.scroll')!.scrollTop = 0;
+    }
   })();
 }

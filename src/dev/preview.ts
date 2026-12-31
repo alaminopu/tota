@@ -220,8 +220,12 @@ const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
 if (site) {
-  const threads = new URLSearchParams(location.search).has('threads') ? ['go', 'run-t1', 'run-t2', 'run-t3'] : [];
-  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv', 'ex', ...threads].includes(r.id));
+  // What a picture further down is about: ?threads, ?flow or ?plan.
+  const about = { threads: ['go', 'run-t1', 'run-t2', 'run-t3'], flow: ['go'], plan: ['plan'] };
+  const more = Object.entries(about).flatMap(([name, ids]) => (new URLSearchParams(location.search).has(name) ? ids : []));
+  boot.runs = boot.runs.filter((r) => ['reply', 'pr', 'rv', 'ex', ...more].includes(r.id));
+  // Today lists what ended today, also just after midnight.
+  for (const r of boot.runs) r.updatedAt = Math.max(r.updatedAt, new Date().setHours(0, 0, 0, 0));
   // The one with a diagram that can't be drawn is for testing.
   transcript.ex = transcript.ex.filter((m) => m.id !== 'pg2');
   changes.warnings = [];
@@ -284,14 +288,15 @@ const day = (date: string) => {
 };
 
 // What an agent adds to it comes with a plan.
-if (!site && !fresh) desk.brief = { day: lastDay(dayKey(now)), recap: '', facts: { finished: 2, failed: 0, opened: 1, merged: 0, sent: 2 }, decisions: [], followUps: [] };
+const planned = !fresh && new URLSearchParams(location.search).has('plan');
+if ((!site && !fresh) || planned) desk.brief = { day: lastDay(dayKey(now)), recap: '', facts: { finished: 2, failed: 0, opened: 1, merged: 0, sent: 2 }, decisions: [], followUps: [] };
 
 const sim = simulate({ boot, transcript, changes, integrations, desk });
 // ?plan: with a plan for today, of which one thing is done.
-if (!site && !fresh && new URLSearchParams(location.search).has('plan')) {
+if (planned) {
   // The question it asks before it starts something.
-  const ask = boot.runs.find((r) => r.id === 'tool')!;
-  Object.assign(ask, { title: 'What should I work on?', mode: 'ask', gates: [{ id: 'g', kind: 'day', payload: { kinds: [], items: desk.items.filter((i) => ['ENG-112', 'STOREFRONT-4F'].includes(i.source.label)) } }] });
+  const ask = boot.runs.find((r) => r.id === 'tool');
+  if (ask) Object.assign(ask, { title: 'What should I work on?', mode: 'ask', gates: [{ id: 'g', kind: 'day', payload: { kinds: [], items: desk.items.filter((i) => ['ENG-112', 'STOREFRONT-4F'].includes(i.source.label)) } }] });
   const step = (i: DeskItem, why: string) => ({ key: i.key, kind: i.kind, title: i.title, why, url: i.url, workspace: i.workspace, source: i.source });
   const of = (title: string, why: string) => step(desk.items.find((i) => i.title.startsWith(title))!, why);
   desk.brief = briefFor(desk.brief!, desk, boot.runs);
