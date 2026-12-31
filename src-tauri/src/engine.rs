@@ -2721,7 +2721,7 @@ impl Worker<'_> {
             return Flow::Reply(json!({ "type": "extension_ui_response", "id": v["id"], "cancelled": true }));
         }
         if self.engine.get_run(self.id).is_ok_and(|r| r.sets_up) {
-            let no = json!({ "approved": false, "feedback": "Nobody is watching. Find another way, or leave it out and say so." });
+            let no = json!({ "approved": false, "refused": "Not allowed while nobody is watching. Find another way, or leave it out and say so." });
             return Flow::Reply(json!({ "type": "extension_ui_response", "id": gate.id, "value": no.to_string() }));
         }
         if let Some((r, answer)) = self.engine.get_run(self.id).ok().and_then(|r| settled(&r, &gate).map(|a| (r, a))) {

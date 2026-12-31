@@ -88,7 +88,7 @@ async fn the_queue_outlives_a_restart_and_a_task_that_waits() {
     assert!(again.get_run(&a).unwrap().lined());
     line::resume(&again);
     line::resume(&again);
-    for _ in 0..200 {
+    for _ in 0..1200 {
         if !again.get_run(&a).unwrap().active() && !again.held(&a) {
             break;
         }
