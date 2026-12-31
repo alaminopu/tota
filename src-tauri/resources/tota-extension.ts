@@ -101,6 +101,17 @@ const RISKY: [RegExp, string][] = [
 	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, CREDENTIALS],
 ];
 
+/**
+ * The command without the words a search looks for: `grep "secrets.json" src` reads the code, not that file. All of
+ * it stays where what is found could end up as a command or a file's name, and where an option could name a file.
+ */
+function unsearched(command: string): string {
+	const bare = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
+	if (/`|[$<]\(/.test(command) || /\b(?:(?:ba|da|z|fi)?sh|eval|source|xargs|exec|read)\b/.test(bare)) return command;
+	if (/\|(?!\|)(?!\s*(?:[ef]?grep|rg|head|tail|wc|sort|uniq|cut)\s)/.test(bare.replaceAll("||", ";"))) return command;
+	return command.replace(/((?:^|[;&|\n])\s*(?:git\s+)?(?:[ef]?grep|rg)(?:\s+-(?:[bcEFhHiIlLnoPqRrsvwx]*e?|[ABCm]\s*\d+))*\s+)('[^']*'|"(?:\\.|[^"\\$])*"|[^\s'"$`;|&<>()-][^\s'"$`;|&<>()]*)(?=\s)/g, "$1''");
+}
+
 /** gh as a shell command, also after another one. */
 const SHELL_GH = /((?:^|[;&|(`\n])\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
 
@@ -457,7 +468,8 @@ export default function (pi: any) {
 			if (why) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
-			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);
+			const searched = unsearched(command);
+			const risks = RISKY.filter(([re, why]) => re.test(why === CREDENTIALS ? searched : command) && !harmless(why)).map(([, why]) => why);
 			const held = (why: string) => HELD.includes(why) && !!policy.sandbox && !policy.approveCommands;
 			const risk = risks.find((why) => !held(why)) ?? risks[0];
 			if (risk && policy.tryout) return { block: true, reason: `Not allowed while nobody is watching: ${risk.toLowerCase()}. Find another way, or leave it out and say so.` };
