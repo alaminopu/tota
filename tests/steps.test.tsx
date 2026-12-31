@@ -17,3 +17,19 @@ test('what a task does right now is the last thing shown, however many pictures 
     expect(html.includes(`Show all ${count} pictures`)).toBe(count > 3);
   }
 });
+
+test('a search that finds nothing is not shown as something that went wrong', async () => {
+  const { saysNo } = await import('../src/lib/steps');
+  const ran = (text: string, code = 1, output = '') => ({ id: text, role: 'tool', tool: 'bash', text, ok: false, output: `${output}\n\nCommand exited with code ${code}`, at: 1 }) as Message;
+  for (const c of ['grep -rn "a|b" src', "cat a | grep -v 'x; y'", 'ls; rg todo', 'sed -n 1,9p a\ngrep -n b a', 'git grep todo', 'diff a b', "cat > a <<'E'\nx\nE\ngrep y a", '[ -f a ]', 'grep a \\\n b']) expect([c, saysNo(ran(c))]).toEqual([c, true]);
+  // What failed still says so, also when the word is only somewhere in it.
+  for (const c of ['cargo test', 'grep a b; cargo test', 'cargo test && grep a b', 'set -o pipefail; cargo test | grep ok', 'set -e; cargo test; grep a b', 'echo "; grep x"; false', 'testing', "node -e 'x' # a"]) expect([c, saysNo(ran(c))]).toEqual([c, false]);
+  expect(saysNo(ran('grep a b', 2))).toBe(false);
+  expect(saysNo({ ...ran('grep a b'), ok: true })).toBe(false);
+
+  const { Tools } = await import('../src/components/RunView');
+  const html = (t: Message) => renderToStaticMarkup(<Tools run="r" live={false} tools={[t]} />);
+  expect(html(ran('grep a b'))).toContain('answered no');
+  expect(html(ran('grep a b'))).not.toContain('bad');
+  expect(html(ran('cargo test'))).toContain('tool-dot bad');
+});

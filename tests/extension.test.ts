@@ -9,7 +9,9 @@ const take = (from: string, to: string, name: string) => {
 };
 const staysHere = take('function staysHere', '\n}\n', 'staysHere') as (command: string) => boolean;
 const ghPlan = take('const GH_READS', '\n}\n', 'ghPlan') as (args: string[], own: string) => { deny?: string; write?: boolean; other?: boolean };
-const runsGh = take('const SHELL_GH', '\treturn found || SHELL_GH.test(code);\n}\n', 'runsGh') as (command: string) => boolean;
+const { runs, SHELL_GH } = take('const SHELL_GH', '\treturn found || what.test(code);\n}\n', '{ runs, SHELL_GH }') as { runs: (command: string, what: RegExp) => boolean; SHELL_GH: RegExp };
+const runsGh = (command: string) => runs(command, SHELL_GH);
+const PUBLISHING = take('const PUBLISHING', '\n];\n', 'PUBLISHING') as [RegExp, string][];
 const reads = take('const READS =', '/;\n', 'READS') as RegExp;
 
 test('a command that only looks is not taken for a change', () => {
@@ -18,6 +20,13 @@ test('a command that only looks is not taken for a change', () => {
     expect([c, reads.test(c)]).toEqual([c, true]);
   for (const c of ['node -v .env', 'node build.js', 'rm -v .env', 'cp -v a .env', './run -v', '/tmp/x --version', 'time rm .env', 'set -x', 'command rm .env', 'sort -o .env a', 'tee .env', 'touch -v .env'])
     expect([c, reads.test(c)]).toEqual([c, false]);
+});
+
+test('publishing is refused where it runs, not where it is only written down', () => {
+  const refused = (c: string) => PUBLISHING.some(([re]) => runs(c, re));
+  for (const c of ['git push', 'git push origin HEAD', 'cd a && git push -f', 'git -C ../app push', 'git -C "my app" push', 'git --no-pager -c a.b=c push', '/usr/bin/git push', "bash -c 'git push'", 'echo "$(git push)"', 'if true; then git push; fi', 'ls | xargs git push', 'git "push"', 'git \\\n push', 'git subtree push --prefix a origin b', 'gh pr merge 3', 'gh release create v1', "cat <<'EOF' > a\nx\nEOF\ngit push"]) expect([c, refused(c)]).toEqual([c, true]);
+  // The first is what a reviewer ran on Tota itself: a test with such a command in its data.
+  for (const c of [`python3 - <<'E'\ns = 'for d in ["Approved: gh pr comment 12"] {'\nE\ncargo test`, 'grep -rn "git push" docs', 'git commit -m "say when to git push"', "cat <<'EOF' > README.md\ngit push\nEOF", 'git stash push', 'git log --grep push', 'git diff push.ts', '# git push', "echo 'gh pr merge'", 'git status; ls push']) expect([c, refused(c)]).toEqual([c, false]);
 });
 
 test('only requests that surely stay on this computer count as local', () => {
