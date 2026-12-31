@@ -19,7 +19,7 @@ const ICONS = { review: SearchCheck, mention: AtSign, message: MessagesSquare, p
 const TONES = { review: 'sage', mention: 'violet', message: 'violet', pr: 'blue', issue: 'amber', error: 'coral', open: 'sage' } as const;
 /** What handing it over does. */
 const GO = { review: SearchCheck, mention: Telescope, message: Telescope, pr: Wrench, issue: ClipboardList, error: Wrench, open: SearchCheck };
-const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', sentry: 'Sentry', slack: 'Slack' };
+export const SERVICES = { github: 'GitHub', gitlab: 'GitLab', linear: 'Linear', jira: 'Jira', sentry: 'Sentry', slack: 'Slack' };
 const FEW = 5;
 
 type OnPr = (pr: PrPageOf) => void;
@@ -73,10 +73,16 @@ export default function DeskList({ tota, desk: whole, planned = [], onOpen, onPr
 /** Pull requests can be read here. Everything else opens where it lives. */
 const readable = (i: DeskItem, tota: Tota) => !taskOf(i, tota.runs) && !!i.workspace && isPr(i.url);
 
+/** A pull request, to be read here before anything is started for it. */
+export const prPage = (i: Pick<DeskItem, 'url' | 'workspace' | 'title' | 'source' | 'key'> & { kind: string }): PrPageOf => ({
+  url: i.url, workspace: i.workspace, title: i.title, label: i.source.label,
+  start: () => (i.kind === 'review' ? api.startDeskItem(i.key) : api.start({ ...reviewRequest(i.source.id, i.title, i.url), workspace: i.workspace })),
+});
+
 export function openItem(i: DeskItem, tota: Tota, onOpen: (id: string) => void, onPr: OnPr) {
   const run = taskOf(i, tota.runs);
   if (run) onOpen(run.id);
-  else if (readable(i, tota)) onPr({ url: i.url, workspace: i.workspace, title: i.title, label: i.source.label, start: () => (i.kind === 'review' ? api.startDeskItem(i.key) : api.start({ ...reviewRequest(i.source.id, i.title, i.url), workspace: i.workspace })) });
+  else if (readable(i, tota)) onPr(prPage(i));
   else if (i.url) openLink(i.url);
 }
 

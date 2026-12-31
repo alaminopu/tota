@@ -1,7 +1,7 @@
-//! The user's day, as one tool: what waits everywhere, a plan that puts it in order at the top of Today,
-//! and handing some of it to Tota, which the user always agrees to first.
+//! The user's day, as one tool: what happened since the last day they worked and what waits everywhere, what is
+//! kept of that, a plan that puts it in order at the top of Today, and handing some of it to Tota, which the user always agrees to first.
 
-use crate::desk::{self, DeskItem, Plan, PlanStep};
+use crate::desk::{self, DeskItem, Plan, PlanStep, brief};
 use crate::engine::{Engine, untrusted_block};
 use crate::git::base_name;
 use crate::proposals::reply;
@@ -26,6 +26,12 @@ pub fn may(r: &Run) -> bool {
     r.mode == "ask" && !r.edits() && !r.sets_up && r.tries.is_none() && r.source.is_none() && r.desk_key.is_none() && r.parent.is_none() && (!r.untrusted || r.read_day)
 }
 
+/// It was started to look at the day, which is not work of its own. A question that got there later is.
+pub(crate) fn only_plans(r: &Run) -> bool {
+    let first_turn = r.messages.iter().skip_while(|m| m.role != "user").skip(1).take_while(|m| m.role != "user");
+    r.read_day && first_turn.into_iter().any(|m| m.tool.as_deref() == Some(TOOL))
+}
+
 /// Whether the user lets it hand out this much more without asking. Others wrote what it goes by, so there is an end to it.
 pub fn starts_alone(r: &Run, more: usize) -> bool {
     r.no_ask && may(r) && more > 0 && r.day_started + more <= AT_ONCE
@@ -45,7 +51,7 @@ pub fn guidance(r: &Run) -> String {
     } else {
         "Use op start only when the user asks you to have something done.".into()
     };
-    let text = "When the user asks what to do or work on, what waits for them, or for a plan of their day, use your_day: op look first, then op plan with what matters most. Put first what someone waits for, what is broken for others and what a meeting today needs; leave out what can wait. If they only ask about one thing in it, look and answer. They see the plan itself at the top of Today, so after it say in a sentence or two what to begin with and why, without repeating the list.";
+    let text = "When the user asks what to do or work on, what waits for them, or for a plan of their day, use your_day: op look first, then op save, then op plan. With save, keep what the last day they worked leaves behind: a recap, what was decided, and what they still have to get back to. Only save what the text says: something the user settled or agreed to, not what an agent or someone else only suggested. Leave out what is saved already, also in other words, and what waits as an item of its own. When a saved one has changed, such as a decision that was turned around, give the new one with replaces. Often there is little or nothing to save, which is fine. Then plan what matters most, with the open follow-ups and recent decisions in mind. Put first what someone waits for, what is broken for others and what a meeting today needs; leave out what can wait. If they only ask about one thing in it, look and answer. They see what you saved and the plan itself at the top of Today, so after it say in a sentence or two what to begin with and why, without repeating the list.";
     format!("{text} {start}\n")
 }
 
@@ -57,6 +63,12 @@ struct Entry {
     workspace: String,
     source: Option<crate::store::Source>,
     line: String,
+}
+
+impl Entry {
+    fn origin(&self) -> brief::Origin {
+        brief::Origin { key: self.id.clone(), kind: self.kind.clone(), title: flat(&self.title, 200), url: self.url.clone(), workspace: self.workspace.clone(), source: self.source.clone() }
+    }
 }
 
 /// The user has to do something about it.
@@ -85,7 +97,7 @@ fn flat(text: &str, most: usize) -> String {
 fn of_run(r: &Run) -> Entry {
     let ready = r.proposals.iter().filter(|p| p.state == "ready").count();
     let facts = [threads::state(r).to_string(), if ready > 0 { "has something ready to send".into() } else { String::new() }, base_name(Path::new(&r.workspace)), ago(r.updated_at)];
-    Entry { id: r.id.clone(), kind: "task".into(), title: r.title.clone(), url: String::new(), workspace: r.workspace.clone(), source: r.source.clone(), line: line(&r.id, "Tota's task", &r.title, &facts) }
+    Entry { id: r.id.clone(), kind: "task".into(), title: r.title.clone(), url: brief::of_task(r).url, workspace: r.workspace.clone(), source: r.source.clone(), line: line(&r.id, "Tota's task", &r.title, &facts) }
 }
 
 fn of_item(i: &DeskItem) -> Entry {
@@ -137,6 +149,11 @@ async fn look(e: &Arc<Engine>, id: &str) -> Result<String, String> {
     e.update(id, |r| (r.untrusted, r.read_day) = (true, true)).ok_or("There is no such task.")?;
     let now = Local::now();
     let mut out = vec![];
+    let mut told = brief::Told::default();
+    let before = brief::tell(e, id, needs, &mut told);
+    if !before.is_empty() {
+        out.push(format!("{before}\n"));
+    }
     let (events, failed) = crate::day::events(e, now.date_naive()).await;
     out.push("Calendar today:".to_string());
     if e.secrets().calendar_url.trim().is_empty() {
@@ -157,6 +174,7 @@ async fn look(e: &Arc<Engine>, id: &str) -> Result<String, String> {
     out.push(if tasks.is_empty() { "- Nothing.".into() } else { tasks.iter().take(LISTED).map(|t| t.line.clone()).collect::<Vec<_>>().join("\n") });
     out.push("\nTheir work in other tools:".into());
     out.push(if items.is_empty() { "- Nothing.".into() } else { items.iter().take(LISTED.saturating_sub(tasks.len())).map(|t| t.line.clone()).collect::<Vec<_>>().join("\n") });
+    tasks.iter().take(LISTED).chain(items.iter().take(LISTED.saturating_sub(tasks.len()))).for_each(|x| told.add(x.origin()));
     if left_out > 0 {
         out.push(format!("({left_out} more are left out.)"));
     }
@@ -172,6 +190,7 @@ async fn look(e: &Arc<Engine>, id: &str) -> Result<String, String> {
         let steps: Vec<String> = p.steps.iter().map(|s| format!("- [{}] {}", s.key, flat(&s.title, 200))).collect();
         out.push(format!("\nThe plan for today so far, made {}. What is no longer listed above is done:\n{}", ago(p.at), steps.join("\n")));
     }
+    brief::note_told(e, id, told);
     Ok(format!("It is {}.\n{}", now.format("%A %-d %B %Y, %H:%M"), untrusted_block("the user's calendar, tools and tasks", &out.join("\n"))))
 }
 
@@ -265,6 +284,7 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
         allowed(&e, &id)?;
         match args["op"].as_str().unwrap_or("") {
             "look" => look(&e, &id).await,
+            "save" => brief::save(&e, &id, &args),
             "plan" => plan(&e, &id, &args),
             "start" => {
                 let mut out = vec![];
@@ -284,8 +304,26 @@ pub async fn act(e: Arc<Engine>, id: String, args: Value) -> Value {
                 }
                 Ok(format!("{}\nWhat was started works on its own and shows its result on Today, so don't wait for it.", out.join("\n")))
             }
-            _ => Err("Use op look, plan or start.".into()),
+            _ => Err("Use op look, save, plan or start.".into()),
         }
     };
     reply(done.await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_task_says_what_it_is_about() {
+        let of = |more: Value| {
+            let mut run = json!({ "id": "r", "title": "t", "mode": "code", "workspace": "/b", "status": "review", "createdAt": 1, "updatedAt": 1, "source": { "kind": "linear", "id": "1", "label": "ENG-1", "url": "https://linear.app/x" } });
+            run.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let from = of_run(&serde_json::from_value(run).unwrap()).origin();
+            (from.kind, from.url, from.source.map(|s| s.label).unwrap_or_default())
+        };
+        assert_eq!(of(json!({})), ("task".into(), "https://linear.app/x".into(), "ENG-1".into()));
+        assert_eq!(of(json!({ "pr": { "url": "https://github.com/a/b/pull/4" } })).1, "https://github.com/a/b/pull/4");
+        assert_eq!(of(json!({ "source": null })), ("task".into(), String::new(), String::new()));
+    }
 }

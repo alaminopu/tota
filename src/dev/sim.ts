@@ -3,6 +3,7 @@ import { emit } from '@tauri-apps/api/event';
 import { queueOf } from '../lib/queue';
 import type { Boot, Changes, Desk, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
 import { PLAN_TITLE } from '../lib/plan';
+import { briefFor } from './brief';
 import { wait } from './pace';
 
 const PLAN = `1. Apply each line's discount in \`total()\`
@@ -197,6 +198,9 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
         ...by('issue', 'High priority, and it fits in this afternoon'),
       ],
     };
+    say(r, { role: 'tool', tool: 'your_day', text: 'Decisions and follow-ups', ok: true });
+    // Planned again, nothing is kept twice.
+    if (desk.brief && !desk.brief.recap) desk.brief = briefFor(desk.brief, desk, boot.runs);
     void emit('tota:desk', structuredClone(desk));
     say(r, { role: 'tool', tool: 'your_day', text: 'A plan for today', ok: true });
     show(r, { readDay: true });
@@ -209,6 +213,12 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     start_run: ({ req }) => (req.title === PLAN_TITLE ? { ...start(req, planDay), setsUp: false } : start(req)),
     clear_plan: () => {
       desk.plan = null;
+      void emit('tota:desk', structuredClone(desk));
+    },
+    change_note: ({ id, op }) => {
+      const b = desk.brief!;
+      if (op === 'remove') Object.assign(b, { decisions: b.decisions.filter((n) => n.id !== id), followUps: b.followUps.filter((n) => n.id !== id) });
+      else b.followUps.find((n) => n.id === id)!.doneAt = op === 'done' ? Date.now() : null;
       void emit('tota:desk', structuredClone(desk));
     },
     start_desk_item: ({ key }) => {

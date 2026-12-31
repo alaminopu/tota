@@ -1,6 +1,8 @@
 //! The desk: the user's own work from every connected tool, across all their
 //! projects, and the tasks Tota starts for it by itself.
 
+pub mod brief;
+
 use crate::engine::{Engine, StartRequest, untrusted_block};
 use crate::git::base_name;
 use crate::gitlab;
@@ -9,7 +11,7 @@ use crate::store::{Config, Level, Onto, Paths, Run, Source, Status, load, save};
 use crate::util::{is_today, now_ms, truncate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -112,6 +114,8 @@ pub struct Desk {
     pub team_note: String,
     /// Today's, if one was made.
     pub plan: Option<Plan>,
+    /// The last day the user worked, and what is left from it.
+    pub brief: Option<brief::Brief>,
 }
 
 /// An item as its service gave it, with what the agent needs to work on it.
@@ -157,6 +161,9 @@ struct Saved {
     /// Items that got a task, by key. Written before the task starts.
     started: BTreeMap<String, Started>,
     plan: Option<Plan>,
+    /// The last plan from a day before that one.
+    before: Option<Plan>,
+    brief: brief::Kept,
     /// The item's last activity when the user put it away.
     dismissed: BTreeMap<String, u64>,
     /// Why the last attempt to start an item failed.
@@ -170,6 +177,8 @@ pub(crate) struct State {
     saved: Mutex<Saved>,
     /// What the app was last sent.
     shown: Mutex<Value>,
+    /// What each task has seen of the day.
+    told: Mutex<HashMap<String, brief::Told>>,
     team: api::TeamCache,
 }
 
@@ -180,6 +189,7 @@ impl State {
             starting: Default::default(),
             saved: Mutex::new(load(&paths.desk()).unwrap_or_default()),
             shown: Default::default(),
+            told: Default::default(),
             team: Default::default(),
         }
     }
@@ -216,7 +226,8 @@ pub fn current(e: &Engine) -> Desk {
     let mut open: Vec<DeskItem> = s.open.values().flatten().filter(|i| seen.insert(&i.url)).cloned().collect();
     open.iter_mut().for_each(|i| i.team = of_team(&s.team, i));
     open.sort_by_key(|i| std::cmp::Reverse(i.at));
-    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, team_note: s.team.note, plan: s.plan.filter(|p| is_today(p.at)) }
+    let brief = brief::brief(e, &s);
+    Desk { checked_at: s.checked_at, items, errors: s.errors, started_today: now.started_today, open, brief, team_note: s.team.note, plan: s.plan.filter(|p| is_today(p.at)) }
 }
 
 /// GitLab has no teams, so there everyone else is one. It already said so of those only to look at.
@@ -894,7 +905,13 @@ pub async fn start(e: &Arc<Engine>, key: &str) -> Result<Run, String> {
 }
 
 pub fn set_plan(e: &Engine, plan: Option<Plan>) -> Result<(), String> {
-    change(e, |s| s.plan = plan)?;
+    change(e, |s| {
+        let was = std::mem::replace(&mut s.plan, plan);
+        // What was not done of it still counts the next time.
+        if let Some(p) = was.filter(|p| !is_today(p.at)) {
+            s.before = Some(p);
+        }
+    })?;
     announce(e);
     Ok(())
 }
