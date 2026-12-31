@@ -72,6 +72,8 @@ export const api = {
   desk: () => invoke<T.Desk>('get_desk'),
   refreshDesk: () => invoke<void>('refresh_desk'),
   clearPlan: () => invoke<void>('clear_plan'),
+  /** Ticks a follow-up off, takes that back, or takes a decision or follow-up away. */
+  changeNote: (id: string, op: 'done' | 'open' | 'remove') => invoke<void>('change_note', { id, op }),
   startDeskItem: (key: string) => invoke<T.Run>('start_desk_item', { key }),
   dismissDeskItem: (key: string, away: boolean) => invoke<void>('dismiss_desk_item', { key, away }),
   slackChannels: () => invoke<{ id: string; name: string }[]>('slack_channels'),

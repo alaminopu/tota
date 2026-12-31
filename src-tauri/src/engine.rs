@@ -338,12 +338,18 @@ impl Engine {
     }
 
     pub fn audit(&self, action: &str, detail: &str, run_id: Option<&str>) {
+        self.audit_answer(action, detail, "", run_id);
+    }
+
+    /// The same for an answer of the user, with what they wrote besides yes or no.
+    fn audit_answer(&self, action: &str, detail: &str, feedback: &str, run_id: Option<&str>) {
         use std::io::Write;
         let entry = AuditEntry {
             at: now_ms(),
             action: action.into(),
             detail: truncate(detail, 2000),
             run_id: run_id.map(String::from),
+            feedback: truncate(feedback, 1000),
         };
         let _g = self.io.lock().unwrap();
         if let (Ok(line), Ok(mut f)) = (
@@ -369,6 +375,11 @@ impl Engine {
         drop(runs);
         v.sort_by_key(|r| std::cmp::Reverse(r.created_at));
         v
+    }
+
+    /// What `f` takes from each task that has it. It sees them with their messages, which are not copied.
+    pub(crate) fn pick_runs<T>(&self, f: impl FnMut(&Run) -> Option<T>) -> Vec<T> {
+        self.runs.lock().unwrap().values().filter_map(f).collect()
     }
 
     pub fn get_run(&self, id: &str) -> Result<Run, String> {
@@ -1626,6 +1637,7 @@ impl Engine {
             reviewing,
             offers,
             source_pr: r.source.as_ref().filter(|s| s.is_pull() && r.mode == "review").map(|s| s.id.clone()),
+            posting: HashMap::new(),
             streaming: None,
             last_emit: Instant::now(),
             running: false,
@@ -1949,11 +1961,9 @@ impl Engine {
             "question" => (format!("You answered: {}", response["answer"].as_str().unwrap_or("(skipped)")), "question"),
             _ => ("You answered a prompt.".into(), "prompt"),
         };
-        let note = match response["feedback"].as_str().filter(|f| !f.trim().is_empty()) {
-            Some(f) => format!("{note}\n{f}"),
-            None => note,
-        };
-        self.audit(action, &note, Some(id));
+        let feedback = response["feedback"].as_str().unwrap_or("").trim();
+        let note = if feedback.is_empty() { note } else { format!("{note}\n{feedback}") };
+        self.audit_answer(action, &note, feedback, Some(id));
         self.say(id, "info", note);
         let mut reply = if gate.payload["native"] == true { response } else { json!({ "value": response.to_string() }) };
         reply["type"] = json!("extension_ui_response");
@@ -2586,7 +2596,7 @@ impl Engine {
                     self.audit("merge", &pr.url, Some(id));
                     self.update(id, |r| {
                         if let Some(p) = &mut r.pr {
-                            p.state = "MERGED".into();
+                            (p.state, p.merged_at) = ("MERGED".into(), now_ms());
                         }
                     });
                     self.say(id, "info", format!("Merged {}", pr.url));
@@ -2727,6 +2737,8 @@ struct Worker<'a> {
     offers: Vec<Offer>,
     /// The number of the pull request the task is about.
     source_pr: Option<String>,
+    /// What the agent is about to post with gh, by the call: the log's action and its text.
+    posting: HashMap<String, (&'static str, String)>,
     streaming: Option<String>,
     last_emit: Instant,
     running: bool,
@@ -2810,13 +2822,21 @@ impl Worker<'_> {
                     r.messages.push(m.clone());
                 });
                 e.emit_message(self.id, &m);
+                if let Some(post) = (tool == "github").then(|| gh_post(&v["args"])).flatten() {
+                    self.posting.insert(m.id.clone(), post);
+                }
                 if tool == "pr_read" && v["args"]["part"] == "diff" && self.source_pr.as_deref() == Some(&v["args"]["number"].to_string()) {
                     return Flow::ReadsPr;
                 }
             }
             "tool_execution_end" => {
                 let out: Vec<&str> = v["result"]["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect();
-                e.finish_tool(self.id, v["toolCallId"].as_str().unwrap_or(""), v["isError"] != true, tail(&out.join("\n"), MAX_OUTPUT));
+                let (call, out) = (v["toolCallId"].as_str().unwrap_or(""), out.join("\n"));
+                // Noted once it is out: the user can say no, and gh can fail, which it only says in words.
+                if let Some((action, what)) = self.posting.remove(call).filter(|_| v["isError"] != true && !out.starts_with("Error: ")) {
+                    e.audit(action, &what, Some(self.id));
+                }
+                e.finish_tool(self.id, call, v["isError"] != true, tail(&out, MAX_OUTPUT));
             }
             "response" if v["command"] == "get_state" => {
                 let d = &v["data"];
@@ -3128,6 +3148,39 @@ fn slug(title: &str) -> String {
     if out.is_empty() { "task".into() } else { out }
 }
 
+/// A comment or an issue that a gh command posts, for the log. Closing something can come with a comment.
+fn gh_post(args: &Value) -> Option<(&'static str, String)> {
+    let words: Vec<&str> = args["args"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let words = words.strip_prefix(&["gh"]).unwrap_or(&words);
+    let (group, verb, rest) = (*words.first()?, *words.get(1)?, &words[2..]);
+    let (mut target, mut given, mut i) = ("", vec![], 0);
+    while i < rest.len() {
+        let w = rest[i];
+        i += 1;
+        if !w.starts_with('-') {
+            target = w;
+        } else if let Some((name, value)) = w.split_once('=') {
+            given.push((name, value));
+        } else if !["--edit-last", "--delete-branch", "-d"].contains(&w) {
+            given.push((w, rest.get(i).copied().unwrap_or("")));
+            i += 1;
+        }
+    }
+    let value = |long: &str, short: &str| given.iter().rev().find(|(name, v)| (*name == long || *name == short) && !v.trim().is_empty()).map(|(_, v)| *v);
+    let place = value("--repo", "-R").map_or(String::new(), |r| format!(" in {r}"));
+    if (group, verb) == ("issue", "create") {
+        return Some(("github_issue", format!("{}: {}", value("--repo", "-R").unwrap_or("GitHub"), value("--title", "-t")?)));
+    }
+    let text = match (group, verb) {
+        ("pr" | "issue", "comment") => value("--body", "-b")?,
+        ("pr" | "issue", "close" | "reopen") => value("--comment", "-c")?,
+        _ => return None,
+    };
+    let name = if group == "pr" { "PR" } else { "Issue" };
+    let target = if target.starts_with("https://") { target.to_string() } else { format!("{name} {}{target}", if target.chars().all(|c| c.is_ascii_digit()) && !target.is_empty() { "#" } else { "" }).trim_end().to_string() };
+    Some(("github_comment", format!("{target}{place}: {text}")))
+}
+
 fn describe_args(tool: &str, args: &Value) -> String {
     let s = |k: &str| args[k].as_str().unwrap_or("").to_string();
     let text = match tool {
@@ -3162,6 +3215,7 @@ fn describe_args(tool: &str, args: &Value) -> String {
         "tota_rules" => if s("rule").is_empty() { "Rules".into() } else { s("rule") },
         "your_day" => match args["op"].as_str().unwrap_or("") {
             "plan" => "A plan for today".into(),
+            "save" => "Decisions and follow-ups".into(),
             "start" => "Work to start".into(),
             _ => "Calendar, tools and tasks".into(),
         },
@@ -3452,6 +3506,19 @@ mod tests {
             assert_eq!((block.matches(">>>").count(), block.ends_with("\n>>>")), (1, true), "{block}");
         }
         assert_eq!(unmarked("a >> b"), "a >> b");
+    }
+
+    #[test]
+    fn knows_what_gh_posts() {
+        let of = |args: &[&str]| gh_post(&json!({ "args": args }));
+        assert_eq!(of(&["pr", "comment", "12", "--body", "On it"]), Some(("github_comment", "PR #12: On it".into())));
+        assert_eq!(of(&["gh", "issue", "comment", "-b=Done -- really", "--edit-last", "3", "-R", "acme/web"]), Some(("github_comment", "Issue #3 in acme/web: Done -- really".into())));
+        assert_eq!(of(&["issue", "close", "https://github.com/a/b/issues/3", "-c", "Fixed"]), Some(("github_comment", "https://github.com/a/b/issues/3: Fixed".into())));
+        assert_eq!(of(&["pr", "comment", "-b", "Hi"]), Some(("github_comment", "PR: Hi".into())));
+        assert_eq!(of(&["issue", "create", "--title", "It crashes", "--body", "x"]), Some(("github_issue", "GitHub: It crashes".into())));
+        for other in [&["pr", "close", "3", "--delete-branch"][..], &["issue", "list"], &["pr", "ready", "3"], &["pr"], &[], &["pr", "comment", "3", "--body"]] {
+            assert_eq!(of(other), None, "{other:?}");
+        }
     }
 
     #[test]
