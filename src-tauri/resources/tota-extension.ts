@@ -101,17 +101,20 @@ const RISKY: [RegExp, string][] = [
 	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, CREDENTIALS],
 ];
 
-/** Prints what it reads, and can do nothing else with it. */
-const PRINTS = /^(?:cd|echo|ls|pwd|true|cat|head|tail|wc|sort|uniq|cut|[ef]?grep|rg|git\s+(?:grep|log|show|status|diff|ls-files)|sed\s+-n\s+[\d,$p]+)(?=\s|$)/;
+/** Prints what it reads, and does nothing else with it, except with what `STARTS` finds. */
+const PRINTS = /^(?:cd|echo|ls|pwd|true|cat|head|tail|wc|sort|uniq(?:\s+-\w+)*\s*$|cut|[ef]?grep|rg|git\s+(?:grep|log|show|status|diff|ls-files)|sed\s+-n\s+[\d,$p]+)(?=\s|$)/;
+/** Options, also cut short, with which those start a program or write to a file: rg --pre sh, git grep -O, git diff --ext-diff, sort -o. */
+const STARTS = /--(?:pre|host|op|ext(?!ended)|textc|ou|com)|\s-\w*O|\bsort\b[^;&|\n]*\s-\w*o/;
 
 /**
  * The command without the words a search looks for: `grep "secrets.json" src` reads the code, not that file. Only if
  * every step of it prints and nothing more. Otherwise what is found could become a command, or the name of a file to read.
  */
 function unsearched(command: string): string {
-	const bare = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/(?:\d|&)?>\s*\/dev\/null\b|\d?>&\d/g, "");
+	const bare = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/(?:(?:\d|&)?>|>&)\s*\/dev\/null(?![^\s;|&])|\d?>&\d/g, "");
 	// What the shell puts together itself, escapes and other files to write to.
 	if (/`|\$\(|\$'/.test(command) || /[<>\\#(){}]/.test(bare)) return command;
+	if (STARTS.test(command.replace(/['"]/g, ""))) return command;
 	if (!bare.split(/[;&|\n]+/).every((step) => !step.trim() || PRINTS.test(step.trim()))) return command;
 	return command.replace(/((?:^|[;&|\n])\s*(?:git\s+)?(?:[ef]?grep|rg)(?:\s+-(?:[bcEFhHiIlLnoPqRrsvwx]*e?|[ABCm]\s*\d+))*\s+)('[^']*'|"(?:\\.|[^"\\])*"|[^\s'"$;|&-][^\s'"$;|&]*)(?![^\s;|&])/g, "$1''");
 }
