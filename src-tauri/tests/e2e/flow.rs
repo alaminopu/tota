@@ -253,6 +253,18 @@ async fn the_user_can_step_in_during_the_review() {
     assert_eq!((state(&r, "review"), state(&r, "pr"), r.status), (State::Skipped, State::Now, Status::Review), "{r:#?}");
     assert!(t.engine.skip(&id).is_err());
 
+    // Clicked twice, it skips the check alone. The second click is not for the reviewer, and doesn't end the task.
+    // Only in the sandbox does Tota run the check itself.
+    if cfg!(target_os = "macos") {
+        t.checks_with("sleep 60").await;
+        let id = t.flows(&flow("twice", json!([[plan(), write("d.txt", "x\n")]]), json!([fine()])), |_| {}).await;
+        t.until(&id, "the check", |r| state(r, "test") == State::Now).await;
+        (0..3).for_each(|_| drop(t.engine.skip(&id)));
+        let r = t.done(&id).await;
+        assert_eq!((state(&r, "test"), state(&r, "review"), reviews("twice"), r.status), (State::Skipped, State::Done, 1, Status::Review), "{r:#?}");
+        t.checks_with("").await;
+    }
+
     // Stopping it stops the task, and nothing has passed.
     let id = t.flows(&flow("stop", json!([[plan(), write("c.txt", "x\n")]]), json!([slow])), |_| {}).await;
     t.until(&id, "review", reviewing).await;

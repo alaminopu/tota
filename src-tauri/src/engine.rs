@@ -1267,7 +1267,7 @@ impl Engine {
                             break Err((None, false));
                         }
                     }
-                    Some(Cmd::Skip) if yields => break Err((None, false)),
+                    Some(Cmd::Skip) if yields && self.skips(id) => break Err((None, false)),
                     Some(Cmd::Answer { .. } | Cmd::Skip) => {}
                     None => break Err((None, true)),
                 },
@@ -1329,6 +1329,11 @@ impl Engine {
             return Ok(());
         }
         Err("There is nothing to skip right now.".into())
+    }
+
+    /// Whether the step it is at is to be skipped. `Cmd::Skip` only wakes the task: one from a second click can arrive after its step.
+    fn skips(&self, id: &str) -> bool {
+        self.get_run(id).is_ok_and(|r| r.flow.is_some_and(|f| f.skip))
     }
 
     /// A picture the agent took of the running app, as a data address.
@@ -1598,10 +1603,10 @@ impl Engine {
                         heard = true;
                     }
                     Cmd::Stop(why) => stop = Some(why),
-                    Cmd::Skip => heard = true,
-                    Cmd::Answer { .. } => {}
+                    Cmd::Answer { .. } | Cmd::Skip => {}
                 }
             }
+            heard |= self.skips(id);
             // What the user says is for the agent that made the change.
             let over = stop.map(End::Stopped).or((reviewing && heard).then_some(End::Finished));
             if let Some(end) = over {
@@ -1769,7 +1774,7 @@ impl Engine {
                         self.keep_for_later(id, text, pictures);
                         break End::Finished;
                     }
-                    Some(Cmd::Skip) if reviewing => break End::Finished,
+                    Some(Cmd::Skip) if reviewing && self.skips(id) => break End::Finished,
                     Some(Cmd::Skip) => {}
                     Some(Cmd::Steer(text, pictures)) => {
                         let mut more = self.to_say(id, &text, &pictures);
