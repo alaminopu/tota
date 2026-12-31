@@ -12,12 +12,25 @@ Tota is a desktop app for macOS, Linux and Windows. It gathers the reviews, issu
 
 - **Start the day with it.** Pull requests on GitHub or GitLab waiting for you get a written review, Slack mentions a drafted reply, and Linear and Jira issues and Sentry errors a plan. On macOS, a review can run the code and add pictures. For each kind you choose [off, prepare or do it](docs/how-it-works.md#your-day). Nothing starts until you turn it on.
 - **Hand off a change.** Describe it, answer when it needs you, and read the diff and the checks that ran. Then apply it to your files, open a pull request, ask for changes or discard it.
-- **Let it finish.** On [Autopilot](docs/how-it-works.md#autopilot), Tota opens the pull request and fixes failed checks. It merges only if you allow that for the project.
+- **Let it finish.** On [Autopilot](docs/how-it-works.md#autopilot), Tota opens the pull request and fixes failed checks. **Look after it** also takes up review comments and settles conflicts, until the pull request is merged or closed. Tota merges only if you allow that for the project.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/changes-dark.png" />
   <img src="docs/images/changes.png" alt="A finished task in Tota: what changed, which checks ran, and the diff, with buttons to apply it or open a pull request" />
 </picture>
+
+## What else it does
+
+- **Plan my day** puts your meetings and everything that waits in order, with a reason for each.
+- **Sub-threads:** a task can ask or change something in another project, and goes on when the result is back.
+- **Queue:** line up tasks for a project, and they run one after the other.
+- **Routines** start tasks on a schedule, or when a pull request, issue, error or Slack message arrives.
+- **Pages:** ask for an explanation or an overview, and get a page with diagrams. **Explain** makes one for a pull request.
+- **Just ask:** "every morning, fix failed builds" or "add the shop folder as a project". What gives more freedom waits for your OK.
+- **From any app:** a shortcut opens a small box for a new task, and the menu bar shows what needs you.
+- **In every task:** paste screenshots, see the app in a browser, and use your own terminal. ⌘K finds any task, pull request or setting.
+
+[How it works](docs/how-it-works.md) explains each of them.
 
 > **Beta.** The core workflow is tested on macOS, Linux and Windows. Only macOS has a sandbox. Tota works while the app runs, also with its window closed. Read [what it does and doesn't protect against](docs/safety.md) first.
 

@@ -124,6 +124,13 @@ const transcript: Record<string, Message[]> = {
     msg('3', 'assistant', 'The total now applies each line’s discount.\n\n- `total()` rounds **once per line**\n- Added a test that failed before the change\n\n```ts\nconst line = Math.round(item.price * item.qty * (1 - item.discount));\n```'),
   ],
   ex: [msg('1', 'user', 'Explain pull request #209 to me on a page with diagrams.'), msg('pr', 'tool', '#209 diff', { tool: 'pr_read', ok: true }), msg('pg2', 'tool', 'Ways to keep a cart', { tool: 'show_page', ok: true }), msg('pg1', 'tool', 'How saved carts work', { tool: 'show_page', ok: true }), msg('2', 'assistant', 'The page shows how it works. In short:\n\n```mermaid\nstateDiagram-v2\n  [*] --> Open\n  Open --> Saved: save\n  Saved --> Open: reopen\n  Saved --> [*]: 90 days\n```\n\nThe owner is never checked.')],
+  pr: [
+    msg('1', 'user', 'Webhooks that fail are lost. Try them again, and wait longer each time.'),
+    msg('r1', 'tool', 'src/webhooks/send.ts', { tool: 'read', ok: true, output: '…' }),
+    msg('e1', 'tool', 'src/webhooks/send.ts', { tool: 'edit', ok: true }),
+    msg('b1', 'tool', 'bun test webhooks', { tool: 'bash', ok: true, output: '18 passed' }),
+    msg('2', 'assistant', 'A webhook that fails is now sent again up to five times, first after 30 seconds and then after twice as long each time. After the last try it is kept, so you can send it by hand.'),
+  ],
   err: [msg('1', 'user', 'Summarize this repository'), msg('2', 'error', 'google/gemini-3.1-pro-preview: API key not valid. Please pass a valid API key.')],
   rv: [msg('1', 'user', 'Review pull request #209.'), msg('b5', 'tool', 'A saved cart, reopened', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('b4', 'tool', 'The same page on a phone', { tool: 'look', ok: true, output: 'http://localhost:51841/saved-carts/1 · Cart' }), msg('2', 'assistant', '**Critical** `src/cart/save.ts:42` Saved carts are looked up by id alone, so any signed-in user can open another user’s cart. Check the owner too.\n\nTo try it:\n\n```bash\n# start with a clean copy\ncd ~/projects/storefront\nfor w in cart api; do cmp .env "../$w/.env"; done\ngit branch -d feat/saved-carts \\\n  perf/faster-carts\n```\n\n```\ngit worktree list --porcelain\n```\n\n**Nit** `src/cart/save.ts:60` Unused import.')],
 };
@@ -193,7 +200,8 @@ const fresh = new URLSearchParams(location.search).has('fresh');
 if (fresh) Object.assign(boot, { runs: [], routines: [] });
 // The website starts calmer, and its tour makes the discount fix itself.
 if (site) {
-  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv', 'ex'].includes(r.id));
+  const threads = new URLSearchParams(location.search).has('threads') ? ['go', 'run-t1', 'run-t2', 'run-t3'] : [];
+  boot.runs = runs.filter((r) => ['reply', 'pr', 'rv', 'ex', ...threads].includes(r.id));
   // The one with a diagram that can't be drawn is for testing.
   transcript.ex = transcript.ex.filter((m) => m.id !== 'pg2');
   changes.warnings = [];

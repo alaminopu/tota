@@ -83,6 +83,9 @@ a { color: inherit; text-underline-offset: 3px; }
 .pair .shot { margin-top: auto; }
 .pair p { margin-bottom: 26px; }
 
+.more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px clamp(28px, 4vw, 56px); margin: 28px 0 0; padding: 0; list-style: none; color: var(--soft); }
+.more b { display: block; margin-bottom: 4px; color: var(--ink); font-size: 18.5px; font-weight: 650; line-height: 1.3; }
+
 .safety { display: grid; grid-template-columns: 1.25fr 1fr; gap: 44px clamp(32px, 6vw, 96px); padding-block: clamp(52px, 7vw, 100px); }
 .safety ul { margin: 24px 0 0; padding: 0; list-style: none; display: grid; gap: 18px; }
 .safety li b { display: block; font-size: 18.5px; }
@@ -106,7 +109,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 24px; }
   .hero { grid-template-columns: minmax(0, 1fr); padding-bottom: 196px; }
   .window { margin-top: -104px; }
   .bird { right: 10px; width: 78px; }
-  .intro, .pair, .safety, .start { grid-template-columns: minmax(0, 1fr); }
+  .intro, .pair, .more, .safety, .start { grid-template-columns: minmax(0, 1fr); }
   .pair .shot { margin-top: 0; }
   .steps { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .steps button { padding: 12px 14px 12px 20px; }
