@@ -252,7 +252,9 @@ textarea.field { resize: vertical; line-height: 1.5; display: block; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pop { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
 @keyframes ping { to { transform: scale(2.6); opacity: 0; } }
-@keyframes shimmer { to { background-position: 0 0; } }
+@keyframes breathe { to { opacity: 0.45; } }
+/* For words, which stay easy to read at their faintest. */
+@keyframes breathe-text { to { opacity: 0.66; } }
 @keyframes grow { from { transform: scaleY(0); } }
 @keyframes badge { from { opacity: 0; transform: scale(0.4); } }
 @keyframes swap { from { opacity: 0; filter: blur(3px); transform: translateY(4px); } }
@@ -399,7 +401,8 @@ button.feed-title:hover { color: var(--accent-ink); }
 .elapsed { font-size: 12.5px; }
 .pulse { position: relative; width: 7px; height: 7px; margin: 0 5px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: ping 1.6s ease-out infinite; }
-.shimmer { color: transparent; background: linear-gradient(90deg, var(--ink-3) 35%, var(--ink) 50%, var(--ink-3) 65%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; animation: shimmer 2.2s linear infinite; }
+/* What runs for as long as a task does moves only by opacity and transform. Anything else has the whole window worked out again for every frame. */
+.shimmer { color: var(--ink); animation: breathe-text 1.1s ease-in-out infinite alternate; }
 .tools { position: relative; display: flex; flex-direction: column; gap: 3px; }
 .tools-more, .tool-line { display: flex; align-items: center; gap: 9px; min-height: 26px; color: var(--ink-2); font-size: 13px; max-width: 100%; }
 .tools-more .chev { margin: 0 2px; }
@@ -781,7 +784,6 @@ button.routine-line:hover { background: var(--hover); }
 @media (max-width: 1080px) { :root { --pad: 24px; } .evidence { grid-template-columns: minmax(0, 1fr); } .form-row { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
-  .shimmer { color: inherit; background: none; }
   .spinner { animation: spin 3s linear infinite !important; }
 }
 
@@ -1273,9 +1275,8 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .flow-step.done .flow-dot, .flow-mark.done .flow-dot { background: var(--sage-bg); color: var(--sage); box-shadow: none; }
 .flow-step.failed .flow-dot, .flow-mark.failed .flow-dot { background: var(--coral-bg); color: var(--coral); box-shadow: none; }
 .flow-step.now .flow-dot, .flow-mark.now .flow-dot { background: var(--accent); color: #fff; box-shadow: 0 0 0 4px var(--accent-bg); }
-.flow-dot.live { animation: flow-live 1.8s ease-in-out infinite; }
-@keyframes flow-live { 50% { box-shadow: 0 0 0 6px var(--accent-bg); } }
-@media (prefers-reduced-motion: reduce) { .flow-dot.live { animation: none; } }
+.flow-dot.live { position: relative; }
+.flow-dot.live::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 7px var(--accent-bg); animation: breathe 0.9s ease-in-out infinite alternate; }
 .flow-text { display: flex; flex-direction: column; min-width: 0; font-size: 12px; line-height: 1.35; }
 .flow-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .flow-step:is(.todo, .skipped) .flow-name { color: var(--ink-3); font-weight: 500; }
