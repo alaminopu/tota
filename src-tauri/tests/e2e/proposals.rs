@@ -464,6 +464,14 @@ async fn a_second_review_goes_through_what_was_said_before() {
     let points = t.engine.get_run(&first.id).unwrap().before.items;
     assert!(points.iter().any(|i| i.title == "Lost update" && i.state == "fixed"), "{points:#?}");
 
+    // What it read before is still gone through when the comments can't be read again, and the report says so.
+    std::fs::write(dir.join("api-graphql"), page(json!([thread("T3", "lena", "Rename it", false)]))).unwrap();
+    assert!(goes_on().await.contains(&"Rename it".to_string()));
+    std::fs::write(dir.join("api-graphql.fail"), "GitHub is down").unwrap();
+    assert!(goes_on().await.contains(&"Rename it".to_string()));
+    let miss = t.engine.get_run(&first.id).unwrap().before.miss;
+    assert!(miss.contains("goes through the ones it read before") && !miss.contains("does not go through them"), "{miss}");
+
     let log = std::fs::read_to_string(t.repo.join("../gh.log")).unwrap();
     for never in ["mutation", "resolve", "--input", "pr review", "pr comment"] {
         assert!(!log.to_lowercase().replace("isresolved", "").contains(never), "{never}: {log}");

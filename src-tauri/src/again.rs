@@ -51,7 +51,12 @@ pub async fn gather(e: &Engine, r: &Run) {
     }
     let (comments, mut miss) = match talks {
         Ok(talks) => (talks.iter().map(comment).collect(), String::new()),
-        Err(why) => (known("comment"), format!("The open review comments could not be read, so this review does not go through them. {}", line(&why, 300))),
+        Err(why) => {
+            let old = known("comment");
+            let so = if old.is_empty() { "so this review does not go through them" } else { "so this review goes through the ones it read before. Some may be resolved, and newer ones are missing" };
+            let miss = format!("The open review comments could not be read, {so}. {}", line(&why, 300));
+            (old, miss)
+        }
     };
     let (items, left) = number(findings, comments);
     if left > 0 {
@@ -85,6 +90,7 @@ fn earlier<'a>(reports: impl Iterator<Item = &'a Report>) -> Vec<Earlier> {
             line: f.line,
             detail: f.detail.clone(),
             fix: f.fix.clone(),
+            sha: rep.sha.clone(),
             ..Default::default()
         });
         let mut here: Vec<(bool, Earlier)> = found.map(|f| (false, f)).chain(rep.earlier.iter().filter(|i| i.kind == "finding").map(|i| (true, i.clone()))).collect();
@@ -260,7 +266,7 @@ pub const GUIDE: &str = "- earlier: this pull request was reviewed or commented 
 ";
 
 /// What the agent says about each point, the open ones first. Nothing may be left out, and nothing old be sold as new.
-pub fn answers(items: &[Earlier], args: &Value) -> Result<Vec<Earlier>, String> {
+pub fn answers(items: &[Earlier], sha: &str, args: &Value) -> Result<Vec<Earlier>, String> {
     if items.is_empty() {
         return Ok(vec![]);
     }
@@ -283,7 +289,10 @@ pub fn answers(items: &[Earlier], args: &Value) -> Result<Vec<Earlier>, String> 
         i.state = state;
         // GitHub and GitLab move a comment along with its line. A finding's line is from when it was found.
         let now = a["line"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
-        i.line = now.or(i.line.filter(|_| i.kind == "comment"));
+        // At the same commit it is still there.
+        let there = i.kind == "comment" || (!sha.is_empty() && i.sha == sha);
+        i.line = now.or(i.line.filter(|_| there));
+        i.sha = if i.kind == "finding" { sha.into() } else { String::new() };
     }
     let left: Vec<Earlier> = out.iter().filter(|i| i.state.is_empty()).cloned().collect();
     if !left.is_empty() {
@@ -326,6 +335,16 @@ mod tests {
     }
 
     #[test]
+    fn a_finding_keeps_its_line_at_the_same_commit() {
+        let first = Report { findings: vec![finding("Race", "critical")], sha: "a".into(), ..Default::default() };
+        let (items, _) = number(earlier([&first].into_iter()), vec![]);
+        let done = json!({ "earlier": [{ "id": "f1", "state": "open", "proof": "Still there." }] });
+        let line = |sha: &str| answers(&items, sha, &done).unwrap()[0].line;
+        assert!(items[0].line.is_some() && line("a") == items[0].line);
+        assert_eq!((line("b"), line("")), (None, None));
+    }
+
+    #[test]
     fn every_earlier_finding_comes_back_once() {
         let first = Report { findings: vec![finding("Race", "critical"), finding("Leak", "warning"), finding("Name", "nit")], ..Default::default() };
         let was = |title: &str, state: &str| Earlier { kind: "finding".into(), title: title.into(), file: "a.rs".into(), detail: "Why.".into(), state: state.into(), proof: "Seen.".into(), ..Default::default() };
@@ -346,9 +365,9 @@ mod tests {
     fn a_review_answers_every_point_with_proof() {
         let (items, _) = number(earlier([&Report { findings: vec![finding("Race", "critical"), finding("Name", "nit")], ..Default::default() }].into_iter()), vec![comment(&talk("lena", "Rename it"))]);
         let a = |id: &str, state: &str, proof: &str| json!({ "id": id, "state": state, "proof": proof });
-        let try_it = |all: Vec<Value>, new: &[Finding]| answers(&items, &json!({ "earlier": all, "findings": new }));
+        let try_it = |all: Vec<Value>, new: &[Finding]| answers(&items, "", &json!({ "earlier": all, "findings": new }));
         let all = || vec![a("f1", "fixed", "It holds a lock\nnow."), a("[f2]", "open", "Same name."), a("c1", "Open", "Still old.")];
-        assert!(answers(&items, &json!({})).unwrap_err().contains("f1, f2, c1"));
+        assert!(answers(&items, "", &json!({})).unwrap_err().contains("f1, f2, c1"));
         assert!(try_it(all()[..2].to_vec(), &[]).unwrap_err().ends_with("Missing in `earlier`: c1."));
         assert!(try_it(vec![a("f9", "fixed", "x")], &[]).unwrap_err().contains("no earlier point f9"));
         assert!(try_it(vec![a("f1", "probably", "x")], &[]).unwrap_err().contains("fixed, open or gone"));
@@ -359,7 +378,7 @@ mod tests {
         let out = try_it(all(), &[]).unwrap();
         assert_eq!(out.iter().map(|i| (i.id.as_str(), i.state.as_str())).collect::<Vec<_>>(), [("c1", "open"), ("f2", "open"), ("f1", "fixed")]);
         assert_eq!((out[2].proof.as_str(), out[2].line, out[0].line), ("It holds a lock now.", None, Some(9)), "an old line number is not shown as if it were right");
-        assert!(answers(&[], &json!({ "earlier": all() })).unwrap().is_empty());
+        assert!(answers(&[], "", &json!({ "earlier": all() })).unwrap().is_empty());
     }
 
     fn at(title: &str, line: u32) -> Finding {
@@ -377,7 +396,7 @@ mod tests {
         let first = report(vec![at("SQL injection", 4), at("SQL injection", 90)], vec![]);
         let (items, _) = number(earlier([&first].into_iter()), vec![]);
         assert_eq!((titles(&items), lines(&items)), (vec![("f1", "SQL injection"), ("f2", "SQL injection")], vec![Some(4), Some(90)]));
-        assert!(answers(&items, &json!({ "earlier": [{ "id": "f1", "state": "fixed", "proof": "Escaped." }] })).unwrap_err().contains("Missing in `earlier`: f2"));
+        assert!(answers(&items, "", &json!({ "earlier": [{ "id": "f1", "state": "fixed", "proof": "Escaped." }] })).unwrap_err().contains("Missing in `earlier`: f2"));
 
         // The next report took both over, wherever they are now, and found a third. All three come back once.
         let moved = |n: usize, line| Earlier { line, state: "open".into(), ..items[n].clone() };
@@ -409,7 +428,7 @@ mod tests {
         let with = |title: &str, line: u32, differs: &str| {
             let mut f = json!(at(title, line));
             f["differs"] = json!(differs);
-            answers(&items, &json!({ "earlier": done, "findings": [f] }))
+            answers(&items, "", &json!({ "earlier": done, "findings": [f] }))
         };
         for (title, line, id) in [("SQL injection.", 300, "f1"), ("SQL injection in the query", 300, "f1"), ("Input is not escaped", 4, "f1"), ("Input is not escaped", 41, "f1"), ("Race with the other writer", 9, "c1")] {
             assert!(with(title, line, "").unwrap_err().contains(&format!("looks like {id}")), "{title}:{line}");

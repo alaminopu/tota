@@ -222,6 +222,8 @@ pub struct Earlier {
     /// open | fixed | gone. Empty: nobody has looked yet.
     pub state: String,
     pub proof: String,
+    /// The commit in which a finding is at that line. Empty: not known.
+    pub sha: String,
 }
 
 /// What a review has to go through.
@@ -256,8 +258,9 @@ pub struct Report {
     pub earlier: Vec<Earlier>,
     /// What this review could not go through.
     pub missed: String,
-    /// When it was handed in. 0 on reports from older versions.
+    /// When it was handed in, and the commit it is about. Unset on reports from older versions.
     pub at: u64,
+    pub sha: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

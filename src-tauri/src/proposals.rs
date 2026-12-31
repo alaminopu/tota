@@ -117,9 +117,9 @@ pub fn report(e: &Engine, run: &str, args: &Value) -> Value {
             return Err("Only reviews have a report.".into());
         }
         let mut report = parse_report(args)?;
-        report.earlier = crate::again::answers(&r.before.items, args)?;
+        report.earlier = crate::again::answers(&r.before.items, r.reviewed_sha.as_deref().unwrap_or_default(), args)?;
         report.missed = r.before.miss.clone();
-        report.at = now_ms();
+        (report.at, report.sha) = (now_ms(), r.reviewed_sha.clone().unwrap_or_default());
         let body = render(&report);
         e.update(run, |r| r.report = Some(report));
         if let Some(s) = pull(&r) {
