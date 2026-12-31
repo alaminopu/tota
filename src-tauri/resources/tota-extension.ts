@@ -101,6 +101,24 @@ const RISKY: [RegExp, string][] = [
 	[/\.ssh\b|\.aws\b|\.gnupg\b|\.netrc\b|auth\.json|mcp\.json|secrets\.json|\bsecurity\s+find-/, CREDENTIALS],
 ];
 
+/** Prints what it reads, and does nothing else with it, except with what `STARTS` finds. */
+const PRINTS = /^(?:cd|echo|ls|pwd|true|cat|head|tail|wc|sort|uniq(?:\s+--?\w[\w=-]*)*\s*$|cut|[ef]?grep|rg|git\s+(?:grep|log|show|status|diff|ls-files)|sed\s+-n\s+[\d,$p]+)(?=\s|$)/;
+/** Options, also cut short, with which those start a program or write to a file: rg --pre sh, git grep -O, git diff --ext-diff, sort -o. */
+const STARTS = /--(?:pre(?!tty)|host|op|ext(?!ended)|textc|ou|com)|\s-\w*O|\bsort\b[^;&|\n]*\s-\w*o/;
+
+/**
+ * The command without the words a search looks for: `grep "secrets.json" src` reads the code, not that file. Only if
+ * every step of it prints and nothing more. Otherwise what is found could become a command, or the name of a file to read.
+ */
+function unsearched(command: string): string {
+	const bare = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''").replace(/(?:(?:\d|&)?>|>&)\s*\/dev\/null(?![^\s;|&])|\d?>&\d/g, "");
+	// What the shell puts together itself, escapes and other files to write to.
+	if (/`|\$\(|\$'/.test(command) || /[<>\\#(){}]/.test(bare)) return command;
+	if (STARTS.test(command.replace(/['"]/g, ""))) return command;
+	if (!bare.split(/[;&|\n]+/).every((step) => !step.trim() || PRINTS.test(step.trim()))) return command;
+	return command.replace(/((?:^|[;&|\n])\s*(?:git\s+)?(?:[ef]?grep|rg)(?:\s+-(?:[bcEFhHiIlLnoPqRrsvwx]*e?|[ABCm]\s*\d+))*\s+)('[^']*'|"(?:\\.|[^"\\])*"|[^\s'"$;|&-][^\s'"$;|&]*)(?![^\s;|&])/g, "$1''");
+}
+
 /** gh as a shell command, also after another one. */
 const SHELL_GH = /((?:^|[;&|(`\n])\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
 
@@ -457,7 +475,8 @@ export default function (pi: any) {
 			if (why) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
-			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);
+			const searched = unsearched(command);
+			const risks = RISKY.filter(([re, why]) => re.test(why === CREDENTIALS ? searched : command) && !harmless(why)).map(([, why]) => why);
 			const held = (why: string) => HELD.includes(why) && !!policy.sandbox && !policy.approveCommands;
 			const risk = risks.find((why) => !held(why)) ?? risks[0];
 			if (risk && policy.tryout) return { block: true, reason: `Not allowed while nobody is watching: ${risk.toLowerCase()}. Find another way, or leave it out and say so.` };

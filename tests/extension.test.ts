@@ -11,6 +11,7 @@ const staysHere = take('function staysHere', '\n}\n', 'staysHere') as (command: 
 const ghPlan = take('const GH_READS', '\n}\n', 'ghPlan') as (args: string[], own: string) => { deny?: string; write?: boolean; other?: boolean };
 const { runs, publishes, SHELL_GH } = take('const PUBLISHING', '\treturn found || what.test(code);\n}\n', '{ runs, publishes, SHELL_GH }') as { runs: (command: string, what: RegExp) => boolean; publishes: (command: string, sandbox: boolean) => string | undefined; SHELL_GH: RegExp };
 const runsGh = (command: string) => runs(command, SHELL_GH);
+const unsearched = take('const PRINTS =', '\n}\n', 'unsearched') as (command: string) => string;
 const reads = take('const READS =', '/;\n', 'READS') as RegExp;
 
 test('a command that only looks is not taken for a change', () => {
@@ -29,6 +30,16 @@ test('publishing is refused where it runs, not where it is only written down', (
   // Without a sandbox nothing else holds a script, so there the words are enough.
   for (const c of ['grep -rn "git push" docs', "python3 -c 'os.system(\"git push\")'", "echo 'gh pr merge 3' | sh", 'git stash push && git push', 'git stash push\npython3 -c "git push"', 'git stash push -m x\nnode publish.js "git push"', 'git stash push -m "$(git push)"', "python3 -c 'subprocess.run([\"git\", \"push\"])'", "node -e 'spawn(`git`,[`-C`,x,\"push\"])'"]) expect([c, refused(c, false)]).toEqual([c, true]);
   for (const c of ['git stash push', 'git -C ../app stash push -m x', 'git stash push -m "work before push"', 'git stash push -m \'a; git push\'', 'git log --grep=push', 'git status; ls push', 'npm run push']) expect([c, refused(c, false)]).toEqual([c, false]);
+});
+
+test('looking for the name of a file with keys is not reading it', () => {
+  const asks = (c: string) => /\.ssh\b|\.netrc\b|secrets\.json/.test(unsearched(c));
+  // The first is what a review of Tota itself waited for, with nobody there.
+  for (const c of ['cd a/src; grep -n "x\\|y" *.rs | grep -v "^w.rs"; echo; grep -n "config.json\\|secrets.json" *.rs ../resources/*; echo; grep -n "K" -B2 own.rs | head -60; sed -n 1,9p git.rs', "grep -rn '.ssh' src", 'rg secrets.json src', 'git grep -n "secrets.json"', 'grep -rn "secrets.json" *.sh', 'cd a && grep -c ".ssh" b.sh > /dev/null 2>&1; echo done', 'grep -rn -A 3 -e "secrets.json" src || true', 'grep -c -B2 ".netrc" a 2>/dev/null', 'ls\negrep -i ".netrc" a', 'git log --pretty=oneline | grep "secrets.json"', 'grep -rn "secrets.json" src | uniq --count', 'grep -rn "secrets.json" src | uniq --skip-fields=2 -d | wc -l', 'grep -rn "secrets.json" src >&/dev/null', 'grep -rn "secrets.json" src >& /dev/null; ls', 'grep -rhoE "secrets.json" src --exclude a | sort -u | uniq -c', 'grep --extended-regexp x a; grep -rn "secrets.json" src']) expect([c, asks(c)]).toEqual([c, false]);
+  // Reading one still asks, and so does whatever could make a command or a file's name of what was found.
+  for (const c of ['cat ~/.ssh/id_rsa', 'grep key ~/.ssh/id_rsa', 'grep "key" ~/.netrc', 'grep -ex ~/.netrc', 'grep -f ~/.netrc a', 'grep -rn "x" ~/.tota/secrets.json', 'grep -r --include "secrets.json" key ~', 'rg -g "secrets.json" key ~', 'grep -rl "secrets.json" ~ | xargs cat', 'grep -o "~/.netrc" a | sh', 'grep -o "cat ~/.netrc" a | tee b', 'cat $(grep -o "/home/me/.netrc" a)', 'cat `grep -o "/home/me/.netrc" a`', 'grep -o "/home/me/.netrc" a | while read f; do cat $f; done', "bash -c 'grep x; cat ~/.netrc'", 'eval "$(cat a)"; grep ".netrc" a', 'grep "a" b; cat ".netrc"', '"bash" -c "$x"; grep ".netrc" a', 'grep -o "cat ~/.netrc" a | "bash"', "'bash' 'x'; grep '.netrc' a", 'grep -oh "cat ~/.netrc" a > b; . b', 'grep -oh "cat ~/.netrc" a > b', 'grep -oh "cat ~/.netrc" a > >(sh)', 'grep -oh "cat ~/.netrc" a >(sh)', 'grep -h "~/.netrc" a | python3 b.py', 'x=$(grep -h "~/.netrc" a)', 'grep "~/.netrc" a; ./run', 'grep -h ".netrc" a | sed "s/.*/cat &/e"', "echo \\' ; cat ~/.netrc '", "grep x a # ' \ncat ~/.netrc #'", 'grep -h ".netrc" a | sed -n "s/.*/cat &/e"', 'for f in a; do grep ".netrc" $f; done', 'echo x > ~/.ssh/config', 'grep ".netrc" a >/dev/null.d/b',
+    // Ones that search or print, with an option that starts a program or writes to a file.
+    'rg ".netrc" a --pre sh', 'rg ".netrc" a "--pre=sh"', 'rg ".netrc" a --p"re" sh', 'rg ".netrc" --hostname-bin ./a', 'git grep ".netrc" -Osh', 'git grep ".netrc" --open-files-in-pager=sh', 'git diff --ext-diff; grep ".netrc" a', 'git log -p --textconv; grep ".netrc" a', 'git diff --output=b; grep ".netrc" a', 'grep -h ".netrc" a | sort -o b', 'grep -h ".netrc" a | sort -uo b', 'grep -h ".netrc" a | sort --compress-program=./x', 'grep -h ".netrc" a | uniq - b', 'grep -h ".netrc" a | uniq --count - b', 'grep -h ".netrc" a | uniq -c a b']) expect([c, asks(c)]).toEqual([c, true]);
 });
 
 test('only requests that surely stay on this computer count as local', () => {
