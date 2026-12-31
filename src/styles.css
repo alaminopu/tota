@@ -230,10 +230,10 @@ select.field { padding-right: 30px; background-image: var(--chevron); background
 textarea.field { resize: vertical; line-height: 1.5; display: block; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
 .check { cursor: pointer; }
-.check input { appearance: none; -webkit-appearance: none; display: grid; width: 15px; height: 15px; margin: 0; border: 1px solid var(--ink-3); border-radius: 4.5px; background: var(--sheet); cursor: pointer; flex-shrink: 0; transition: background-color 0.15s, border-color 0.15s, transform 0.12s; }
-.check input::before { content: ''; background: #fff; -webkit-mask: var(--tick) center / 12px no-repeat; mask: var(--tick) center / 12px no-repeat; clip-path: inset(0 100% 0 0); transition: clip-path 0.2s var(--ease); }
-.check input:checked { background: var(--accent); border-color: var(--accent); }
-.check input:checked::before { clip-path: inset(0); }
+.check input, .pick input { appearance: none; -webkit-appearance: none; display: grid; width: 15px; height: 15px; margin: 0; border: 1px solid var(--ink-3); border-radius: 4.5px; background: var(--sheet); cursor: pointer; flex-shrink: 0; transition: background-color 0.15s, border-color 0.15s, transform 0.12s; }
+.check input::before, .pick input::before { content: ''; background: #fff; -webkit-mask: var(--tick) center / 12px no-repeat; mask: var(--tick) center / 12px no-repeat; clip-path: inset(0 100% 0 0); transition: clip-path 0.2s var(--ease); }
+.check input:checked, .pick input:checked { background: var(--accent); border-color: var(--accent); }
+.check input:checked::before, .pick input:checked::before { clip-path: inset(0); }
 .check:active input { transform: scale(0.88); }
 .toggle { position: relative; width: 38px; height: 22px; border-radius: 11px; background: #2a9468; flex-shrink: 0; transition: background-color 0.15s; }
 .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 9px; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transform: translateX(16px); transition: transform 0.24s var(--ease), width 0.16s; }
@@ -568,6 +568,17 @@ button.feed-title:hover { color: var(--accent-ink); }
 .going { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 16px; font-size: 13px; color: var(--ink-2); }
 .going summary { display: flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px; }
 .going ul { max-height: 130px; margin: 6px 0 0; padding-left: 19px; overflow: auto; color: var(--ink-3); }
+.picks { min-width: 0; margin: 0; padding: 0; border: 0; }
+.picks legend { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 0; font-size: 13px; color: var(--ink-2); }
+.picks .shots { gap: 12px; }
+.shot.pick { width: 150px; cursor: pointer; }
+.pick-face { position: relative; display: block; height: 94px; border-radius: 9px; background: var(--subtle); box-shadow: 0 0 0 1px var(--line-2); overflow: hidden; transition: box-shadow 0.15s; }
+.pick-face img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; animation: fade 0.2s; }
+.shot .pick-face input { position: absolute; top: 7px; left: 7px; width: 19px; height: 19px; border-radius: 6px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); }
+.pick:hover .pick-face { box-shadow: 0 0 0 1px var(--ink-3); }
+.pick:has(:checked) .pick-face { box-shadow: 0 0 0 2px var(--accent); }
+.pick:has(:focus-visible) .pick-face { outline: 2px solid var(--accent); outline-offset: 3px; }
+.pick-name { display: -webkit-box; margin-top: 6px; font-size: 12px; line-height: 1.35; color: var(--ink-3); overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .pr-form-foot { display: flex; align-items: center; gap: 16px; }
 .pr-form-foot .btns { margin-left: auto; }
 

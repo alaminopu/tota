@@ -95,14 +95,18 @@ pub fn base_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
+fn throwaway() -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("tota-index-{}-{n}", std::process::id()))
+}
+
 /// Snapshot the full state of a checkout (tracked, untracked, committed) as a
 /// tree object using a throwaway index. The real index is not touched.
 /// `sandbox` is the macOS profile to use for a checkout an agent has edited:
 /// filters and nested repositories can make git run commands.
 pub async fn snapshot_tree(cwd: &Path, sandbox: Option<&Path>) -> Result<String, String> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let index = std::env::temp_dir().join(format!("tota-index-{}-{n}", std::process::id()));
+    let index = throwaway();
     let index_s = index.display().to_string();
     let env = [("GIT_INDEX_FILE", index_s.as_str())];
     let profile = sandbox.map(|p| p.display().to_string());
@@ -446,6 +450,30 @@ pub async fn push(repo: &Path, commit: &str, branch: &str) -> Result<(), String>
     let spec = format!("{commit}:refs/heads/{branch}");
     run_env("git", &["push", "origin", &spec], repo, &[], 180).await?;
     Ok(())
+}
+
+/// Push these pictures in a commit of their own, `1.png` and on, and give the commit. It is on no branch, so it
+/// is in nobody's list or history, and starts no checks. Each has a name of its own, so none is ever replaced.
+pub async fn push_pictures(repo: &Path, pictures: &[Vec<u8>]) -> Result<String, String> {
+    let index = throwaway();
+    let file = index.with_extension("png");
+    let (index_s, file_s) = (index.display().to_string(), file.display().to_string());
+    let env = [("GIT_INDEX_FILE", index_s.as_str())];
+    let tree = async {
+        for (n, bytes) in pictures.iter().enumerate() {
+            std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+            let blob = git(repo, &["hash-object", "-w", "--no-filters", &file_s]).await?;
+            run_env("git", &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{}.png", n + 1)], repo, &env, 60).await?;
+        }
+        run_env("git", &["write-tree"], repo, &env, 60).await
+    }
+    .await;
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&index);
+    let sha = commit(repo, tree?.trim(), &[], "Pictures for a pull request", "").await?;
+    // The project's hooks are about its code.
+    run_env("git", &["push", "--no-verify", "origin", &format!("{sha}:refs/tota/pictures/{sha}")], repo, &[], 180).await?;
+    Ok(sha)
 }
 
 /// Bring the task's branch and index to the pushed commit, so git in its

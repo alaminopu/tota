@@ -94,6 +94,7 @@ pub fn service(path: &str, head: &str, body: &Value) -> Option<(u16, &'static st
             f.opened = Some(body.clone());
             Some((201, JSON, json!({ "iid": 10 }).to_string()))
         }
+        ("POST", "uploads") => ok(json!({ "url": format!("/uploads/{}/picture.png", f.calls.iter().filter(|(c, _)| c == "POST uploads").count()) })),
         ("PUT", "merge_requests/10") => {
             f.opened.as_mut().unwrap()["title"] = body["title"].clone();
             if let Some(sha) = f.push_next.take() {
@@ -225,9 +226,12 @@ async fn merge_requests_work_like_pull_requests() {
     let id = t.start(&tools(&[("write", json!({ "path": "x.txt", "content": "x" }))]), "code").await;
     t.done(&id).await;
     let tree = e.changes(&id, false).await.unwrap().tree;
-    let (pr, _) = e.publish(PublishRequest { run_id: id.clone(), tree, title: "Add x".into(), body: "Why".into(), draft: true, ..Default::default() }).await.unwrap();
+    let pictures = took_pictures(&t, &id, &["Cart", "Paid"]);
+    let (pr, warning) = e.publish(PublishRequest { run_id: id.clone(), tree, title: "Add x".into(), body: "Why".into(), draft: true, pictures, ..Default::default() }).await.unwrap();
+    assert_eq!(warning, None);
     assert_eq!(pr.url, "https://gitlab.com/acme/web/shop/-/merge_requests/10");
     let opened = sent("POST merge_requests")[0].clone();
+    assert_eq!(opened["description"], "Why\n\n**What it looks like**\n\nCart\n\n![Cart](/uploads/1/picture.png)\n\nPaid\n\n![Paid](/uploads/2/picture.png)");
     let r = e.get_run(&id).unwrap();
     let pushed = r.published_sha.clone().unwrap();
     assert_eq!((opened["title"].as_str(), opened["target_branch"].as_str(), opened["source_branch"].as_str()), (Some("Draft: Add x"), Some("main"), r.branch.as_deref()));

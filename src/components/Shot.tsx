@@ -21,6 +21,21 @@ export default function Shot({ run, m }: { run: string; m: Message }) {
   );
 }
 
+/** One to add to a pull request, or not. */
+export function PickShot({ run, m, on, onChange }: { run: string; m: Message; on: boolean; onChange: (on: boolean) => void }) {
+  const { src, gone } = useKept(`${run}:${m.id}`, () => api.shot(run, m.id));
+  if (gone) return null;
+  return (
+    <label className="shot pick" title={m.text}>
+      <span className="pick-face">
+        {src && <img src={src} alt="" />}
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
+      </span>
+      <span className="pick-name">{m.text}</span>
+    </label>
+  );
+}
+
 export function Full({ src, caption, onClose }: { src: string; caption: string; onClose: () => void }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => box.current?.showModal(), []);

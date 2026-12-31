@@ -1874,6 +1874,60 @@ async fn live_catalog() {
 /// One pixel, as a data address.
 const PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
+/// As if the agent had looked at the app this often.
+fn took_pictures(t: &T, id: &str, captions: &[&str]) -> Vec<String> {
+    let folder = t.engine.paths.shots(id);
+    std::fs::create_dir_all(&folder).unwrap();
+    captions.iter().enumerate().map(|(n, c)| {
+        let name = format!("look{n}");
+        std::fs::write(folder.join(format!("{name}.txt")), PIXEL).unwrap();
+        let m = Message { id: name.clone(), role: "tool".into(), tool: Some("look".into()), text: c.to_string(), ok: Some(true), ..Default::default() };
+        t.engine.update(id, |r| r.messages.push(m));
+        name
+    }).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_shows_only_the_pictures_that_were_chosen() {
+    let Some(t) = setup("proof") else { return };
+    sh(&t.repo, "git clone -q --bare . ../remote.git");
+    let base = t.repo.parent().unwrap().display().to_string().replace('\\', "/");
+    std::fs::write(t.repo.join("../ssh.sh"), format!("for a in \"$@\"; do last=$a; done\nexec git \"$(echo \"$last\" | cut -d' ' -f1 | sed s/^git-//)\" '{base}/remote.git'\n")).unwrap();
+    sh(&t.repo, &format!("git remote add origin git@github.com:acme/app.git && git config core.sshCommand \"sh '{base}/ssh.sh'\""));
+    std::fs::create_dir_all(t.repo.join("../gh.d")).unwrap();
+    let bare = |cmd: &str| sh(&t.repo, &format!("git --git-dir ../remote.git {cmd}"));
+    let open = async |pictures: &dyn Fn(Vec<String>) -> Vec<String>| {
+        let id = t.start("COMMIT it", "code").await;
+        t.done(&id).await;
+        let tree = t.engine.changes(&id, false).await.unwrap().tree;
+        let pictures = pictures(took_pictures(&t, &id, &["Before", "After"]));
+        let (_, warning) = t.engine.publish(PublishRequest { run_id: id.clone(), tree: tree.clone(), title: "Add it".into(), body: "Why".into(), pictures, ..Default::default() }).await.unwrap();
+        (t.engine.get_run(&id).unwrap(), tree, warning)
+    };
+    let kept = || bare("for-each-ref --format='%(objectname)' refs/tota");
+
+    // None is sent unless it was chosen.
+    let (_, _, warning) = open(&|_| vec![]).await;
+    assert_eq!((warning, kept().as_str()), (None, ""));
+
+    let (r, tree, warning) = open(&|p| p[1..].to_vec()).await;
+    assert_eq!(warning, None);
+    let sha = kept();
+    assert_eq!(bare(&format!("ls-tree --name-only {sha}")), "1.png");
+    assert_eq!(bare(&format!("cat-file -s {sha}:1.png")), "70", "the picture as it was");
+    assert_eq!(bare(&format!("rev-list --count {sha}")), "1", "nothing of the project is in it");
+    // Not in the code, nor in what the commit says.
+    let branch = r.branch.unwrap();
+    assert_eq!(bare(&format!("rev-parse '{branch}^{{tree}}'")), tree);
+    assert_eq!(bare(&format!("log -1 --format=%B {branch}")).trim(), "Add it\n\nWhy");
+    #[cfg(unix)]
+    assert!(std::fs::read_to_string(t.repo.join("../gh.log")).unwrap().contains(&format!("--body Why\n\n**What it looks like**\n\nAfter\n\n![After](https://github.com/acme/app/blob/{sha}/1.png?raw=true) --base main")));
+
+    // One that is gone is no reason to lose the pull request.
+    let (r, _, warning) = open(&|_| vec!["../../config".into()]).await;
+    assert!(warning.unwrap().contains("without the pictures") && r.pr.is_some());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn pictures_go_with_the_message_to_either_agent() {
     let Some(t) = setup("pictures") else { return };

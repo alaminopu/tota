@@ -6,6 +6,7 @@ use crate::git;
 use crate::integrations;
 use crate::line;
 use crate::mcp::Mcp;
+use crate::proof;
 use crate::proposals::{self, Offer};
 use crate::store::*;
 use crate::own;
@@ -118,6 +119,8 @@ pub struct PublishRequest {
     pub commits: usize,
     /// The branch the user was told it goes to. Empty when nobody was asked.
     pub base: String,
+    /// The pictures the user chose to show in it, by the message that took them.
+    pub pictures: Vec<String>,
 }
 
 type Live<'a> = std::sync::MutexGuard<'a, HashMap<String, Owner>>;
@@ -416,7 +419,8 @@ impl Engine {
     }
 
     /// Change a run, save it, and tell the UI. `None` if it was deleted.
-    pub(crate) fn update<T>(&self, id: &str, f: impl FnOnce(&mut Run) -> T) -> Option<T> {
+    #[doc(hidden)]
+    pub fn update<T>(&self, id: &str, f: impl FnOnce(&mut Run) -> T) -> Option<T> {
         // Taken first so that saves reach the disk in the order they happened.
         let io = self.io.lock().unwrap();
         let (out, summary, full) = {
@@ -2217,6 +2221,7 @@ impl Engine {
                 report_back: false,
                 commits: p["commits"].as_array().map_or(0, Vec::len),
                 base: s("base"),
+                pictures: vec![],
             })
             .await?;
         Ok(format!("Done: {}{}", pr.url, warning.map(|w| format!("\n{w}")).unwrap_or_default()))
@@ -2286,8 +2291,16 @@ impl Engine {
         });
         self.audit("push", &format!("{target} to origin"), Some(id));
 
+        let mut warning = None;
         let url = match (&r.pr, &to) {
-            (_, Some(to)) => integrations::open_pr(self, title, req.body.trim(), &to.base, &branch, req.draft, &repo).await?,
+            (_, Some(to)) => {
+                let mut body = req.body.trim().to_string();
+                match proof::share(self, id, &req.pictures, &repo).await {
+                    Ok(pictures) => body += &pictures,
+                    Err(e) => warning = Some(format!("The pull request is open, but without the pictures: {e}")),
+                }
+                integrations::open_pr(self, title, body.trim(), &to.base, &branch, req.draft, &repo).await?
+            }
             (Some(pr), None) => pr.url.clone(),
             (None, None) => return Err("The pull request to update is gone.".into()),
         };
@@ -2308,14 +2321,13 @@ impl Engine {
         self.audit(if fresh { "open_pr" } else { "update_pr" }, &url, Some(id));
         self.say(id, "info", if fresh { format!("Opened {url}") } else { format!("Pushed updates to {url}") });
 
-        let mut warning = None;
         if let (true, true, Some(src)) = (req.report_back, fresh, &r.source) {
             match integrations::report_back(self, src, &format!("Pull request ready for review: {url}")).await {
                 Ok(()) => {
                     self.audit("report_back", &format!("{} {}", src.kind, src.label), Some(id));
                     self.say(id, "info", format!("Posted the link to {}.", src.label));
                 }
-                Err(e) => warning = Some(format!("The pull request is open, but posting to {} failed: {e}", src.label)),
+                Err(e) => warning = Some([warning, Some(format!("The pull request is open, but posting to {} failed: {e}", src.label))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
             }
         }
         Ok((pr, warning))
