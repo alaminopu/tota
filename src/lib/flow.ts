@@ -1,5 +1,6 @@
-import type { Config, Flow, FlowReview, Run, Workflow } from './types';
+import type { Config, Flow, FlowReview, FlowStep, Run, Workflow } from './types';
 import { isActive } from './format';
+import { prLabel } from './pr';
 import BUILTIN from './workflows.json';
 
 /** Tota's own workflows. The engine reads the same file. */
@@ -66,7 +67,14 @@ export function flowOf(run: Run): Flow | null {
   const f = run.flow;
   if (!f?.steps.length) return null;
   const begun = isActive(run.status) || f.goals.length > 0 || run.filesChanged > 0 || f.steps.some((s) => s.state === 'done');
-  return begun ? f : null;
+  if (!begun) return null;
+  // Settled: nothing is going on, also when you didn't wait for a step.
+  if (run.status !== 'done' || !run.outcome || run.outcome === 'discarded') return f;
+  const settle = (s: FlowStep): FlowStep => {
+    if (s.id === 'pr') return run.outcome === 'pr' ? { ...s, state: 'done', note: run.pr?.number ? prLabel(run.pr.url, run.pr.number) : '' } : { ...s, state: 'skipped', note: 'Applied' };
+    return s.state === 'now' || s.state === 'todo' ? { ...s, state: 'skipped', note: s.state === 'now' ? 'Not finished' : '' } : s;
+  };
+  return { ...f, steps: f.steps.map(settle) };
 }
 
 const WORKS = ['plan', 'reproduce', 'code', 'fix', 'pr'];

@@ -58,8 +58,10 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     tota_lib::warm::cool(&t.engine).await;
     assert!(there("node_modules") && there("rust/target"));
     // One that has ended is in nobody's way, unless it left something behind that still runs.
+    // Finding what still runs takes `ps`.
+    let sees = cfg!(unix) && !inside_a_task();
     let watcher = format!("sleep 9{}", std::process::id());
-    if cfg!(unix) {
+    if sees {
         t.engine.term_write(&id, term.key, &format!("(nohup {watcher} >/dev/null 2>&1 &)\r")).unwrap();
         for _ in 0..200 {
             if running(&watcher) {
@@ -78,7 +80,7 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     }
 
     assert!(t.engine.term_open(&id, 80, 24, false).unwrap().ended);
-    if cfg!(unix) {
+    if sees {
         tota_lib::warm::cool(&t.engine).await;
         assert!(there("node_modules") && there("rust/target"));
         // Not through a shell, which would have these words in its own command.
