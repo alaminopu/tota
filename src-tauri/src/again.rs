@@ -138,6 +138,24 @@ fn repeats(f: &Finding, i: &Earlier, listed: Option<u32>) -> bool {
     (f.file == i.file || f.file.is_empty() || i.file.is_empty()) && (within(&a, &b) || within(&b, &a))
 }
 
+/// Without `![name](address)`, and without the link around it if there is one.
+fn without_pictures(s: &str) -> String {
+    let mut out = s.to_string();
+    for start in ["![", "[]("] {
+        let mut from = 0;
+        while let Some(at) = out[from..].find(start).map(|n| n + from) {
+            // All of it is on one line, or it is none.
+            let rest = out[at..].lines().next().unwrap_or_default();
+            let end = rest.find("](").and_then(|n| Some(n + rest[n..].find(')')? + 1));
+            match end {
+                Some(n) => out.replace_range(at..at + n, ""),
+                None => from = at + start.len(),
+            }
+        }
+    }
+    out
+}
+
 /// Without HTML. A `<` that starts no tag is text, as in `a < b` or `Vec<u8>` within quotes.
 fn without_tags(s: &str) -> String {
     let (mut out, mut rest, mut code) = (String::new(), s, false);
@@ -158,7 +176,7 @@ fn without_tags(s: &str) -> String {
 fn comment(t: &Talk) -> Earlier {
     let said = t.text.strip_prefix(&format!("{}: ", t.by)).unwrap_or(&t.text);
     // Bots start with marks that nobody sees, or with a picture.
-    let plain = without_tags(said);
+    let plain = without_pictures(&without_tags(said));
     let first = plain.lines().map(|l| l.trim_matches(|c: char| c.is_whitespace() || "*#_>`".contains(c))).find(|l| !l.is_empty());
     Earlier {
         kind: "comment".into(),
@@ -412,6 +430,9 @@ mod tests {
             ("When a < b and `Vec<u8>` is empty", "When a < b and `Vec<u8>` is empty"),
             ("Not closed <a", "Not closed <a"),
             ("<img src=\"x\">", "A comment"),
+            ("![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat) **Badge first**", "Badge first"),
+            ("[![high](https://a.b/high.svg)](https://a.b/docs) Linked badge", "Linked badge"),
+            ("Use `a[0]` ![not closed", "Use `a[0]` ![not closed"),
         ] {
             assert_eq!(comment(&talk("bot", body)).title, title, "{body}");
         }
