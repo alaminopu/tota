@@ -9,6 +9,6 @@ export function saysNo(m: Message): boolean {
   // What is in quotes or handed to a command as text has no command of its own.
   const code = m.text.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, '$3').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
   const last = code.replace(/\\\n/g, ' ').trim().split(/&&|\|\||[;|\n]/).pop() ?? '';
-  // Before && or with pipefail, something else could have ended it.
-  return ASKS.test(last.trim()) && !/&&|pipefail|set\s+-\w*e/.test(code);
+  // Before &&, with pipefail or when the shell stops at the first error, something else could have ended it.
+  return ASKS.test(last.trim()) && !/&&|pipefail|errexit|set\s[^;\n]*-\w*e/.test(code);
 }
