@@ -10,10 +10,14 @@
 - **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. That has to come before the fix, or Tota doesn't accept it. If no test can show the bug, it has to say why.
 - **Test:** Tota runs the project's check command itself where the macOS sandbox holds it. Elsewhere, and in tasks that ask you before each command, Tota wants to have seen the agent run it successfully after its last edit. If no check command is known, the step is skipped and says so.
 - **Review:** a second agent, which has not seen the conversation, tries the change, looks for proof of each point, and reads the code. It can't change your files: what it leaves behind is taken back, and kept as a patch in case it was yours.
-- **Going back:** what fails goes back to the first agent, up to three times after each message from you. If the same problem is still there, or the agent changes nothing about it, Tota asks you right away.
+- **Going back:** what fails goes back to the first agent, up to three times after each message from you, or as often as the workflow says. If the same problem is still there, or the agent changes nothing about it, Tota asks you right away.
 - **Pull request:** Autopilot opens only what has passed. The pull request says what was proven and what could not be checked. You can always open it yourself, or skip the tests or the review while they run.
 
-Changes to documentation only go through without tests or review. The second agent uses your model too, so a task takes longer and costs more. Tasks that Tota or a routine starts, and rounds of **Look after it**, have no workflow yet.
+Changes to documentation only go through without tests or review. The second agent uses your model too, so a task takes longer and costs more. Rounds of **Look after it** go through no workflow.
+
+**Your own workflows:** in **Settings → Workflows** you change Feature and Bug fix, or make your own. Choose how it starts, what the agent should know, whether the project's check runs, and how often it goes back. Add up to five reviews, such as one for security, each with its own instructions and model. They run one after the other, each by a fresh agent, and all of them have to pass the same files. A task keeps the workflow it started with. No workflow lets a task do more than you allowed.
+
+Each project has a usual workflow, in its settings. New tasks start with it, and so do issues Tota takes up, queued tasks and threads that change code. Errors start with Bug fix. You change both in **Settings → Automation**. Routines you already had keep running without one until you choose it there.
 
 **Pull requests:** choose **Open pull request** on a finished task, or just write "open a pull request". The agent then shows you the title, where it goes and what is in it, and it opens once you agree. If the branch you started from is not on GitHub or GitLab, the pull request goes to the main branch instead. Earlier commits of yours that would be in it are listed first.
 
