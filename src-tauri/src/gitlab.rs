@@ -315,11 +315,11 @@ fn review(merge_status: Option<&str>, approved: bool) -> String {
     .into()
 }
 
-/// Open threads whose last word is not the user's.
+/// Open threads whose last word is not the user's. Without a name in `me`, everyone's, also the user's own.
 fn waiting(m: &Value, me: &str) -> Comments {
     // Anyone can comment on a public project. Only people who may change it, and GitLab's own reviewer, are listened to.
     let known = |n: &Value| {
-        matches!(n["maxAccessLevelOfAuthor"].as_str(), Some("Developer" | "Maintainer" | "Owner")) || (n["author"]["bot"] == true && n["author"]["username"] == "GitLabDuo")
+        me.is_empty() || matches!(n["maxAccessLevelOfAuthor"].as_str(), Some("Developer" | "Maintainer" | "Owner")) || (n["author"]["bot"] == true && n["author"]["username"] == "GitLabDuo")
     };
     let mine = |n: &Value| n["author"]["username"] == me && !me.is_empty();
     let mut out = Comments::default();
@@ -344,7 +344,7 @@ fn waiting(m: &Value, me: &str) -> Comments {
         }
         // `gid://gitlab/Discussion/<id>`, of which the rest of its interface knows the end.
         let id = text(&d["id"]).rsplit('/').next().unwrap_or_default().to_string();
-        out.talks.push(Talk { id, last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, answered, ..Default::default() });
+        out.talks.push(Talk { id, last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, answered, by: text(&notes[0]["author"]["username"]), file: text(&at["filePath"]), line: at["newLine"].as_u64().map(|l| l as u32), url: format!("#note_{}", text(&notes[0]["id"]).rsplit('/').next().unwrap_or_default()), ..Default::default() });
     }
     out.open = parts.len() as u32;
     out.text = parts.join("\n\n");
@@ -537,6 +537,28 @@ impl Request {
         let query = format!("query($path: ID!) {{ project(fullPath: $path) {{ mergeRequest(iid: \"{}\") {{ {TALK} }} }} }}", self.iid);
         let v = self.repo.graphql(&query).await?;
         Ok(waiting(&v["mergeRequest"], &self.repo.login.user).talks)
+    }
+
+    /// Every open thread, whoever started it.
+    pub async fn review_talks(&self) -> Result<Vec<Talk>, String> {
+        let (mut all, mut after) = (vec![], String::new());
+        for _ in 0..20 {
+            let talk = TALK.replacen("first: 60) {", &format!("first: 60{after}) {{ pageInfo {{ hasNextPage endCursor }}"), 1);
+            let v = self.repo.graphql(&format!("query($path: ID!) {{ project(fullPath: $path) {{ mergeRequest(iid: \"{}\") {{ {talk} }} }} }}", self.iid)).await?;
+            let mr = &v["mergeRequest"];
+            if !mr["discussions"]["nodes"].is_array() {
+                return Err("GitLab's answer could not be read.".into());
+            }
+            all.extend(waiting(mr, "").talks);
+            let page = &mr["discussions"]["pageInfo"];
+            if page["hasNextPage"] != true {
+                break;
+            }
+            after = format!(", after: {}", page["endCursor"]);
+        }
+        let url = format!("https://{}/{}{MR}{}", self.repo.login.host, self.repo.path, self.iid);
+        all.iter_mut().for_each(|t| t.url = format!("{url}{}", t.url));
+        Ok(all)
     }
 
     pub async fn answer(&self, t: &Talk, reply: &str) -> Result<(), String> {

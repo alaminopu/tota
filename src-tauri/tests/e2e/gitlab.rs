@@ -200,7 +200,7 @@ async fn merge_requests_work_like_pull_requests() {
         ("pr_read", json!({ "number": 5, "part": "description" })),
         ("pr_read", json!({ "number": 5, "part": "diff" })),
         ("pr_read", json!({ "number": 5, "part": "checks" })),
-        ("submit_review", json!({ "verdict": "approve", "summary": "Fine.", "walkthrough": [], "findings": [] })),
+        ("submit_review", json!({ "verdict": "approve", "summary": "Fine.", "walkthrough": [], "findings": [], "impact": [], "breaking": [], "gaps": [], "earlier": [{ "id": "c1", "state": "open", "proof": "It has the old name." }] })),
         ("propose", json!({ "kind": "gitlab_issue", "title": "Later", "body": "Do more" })),
     ]);
     let source = d.items.iter().find(|i| i.kind == "review").unwrap().source.clone();
@@ -209,6 +209,11 @@ async fn merge_requests_work_like_pull_requests() {
     let read: Vec<&str> = r.messages.iter().filter(|m| m.tool.as_deref() == Some("pr_read")).filter_map(|m| m.output.as_deref()).collect();
     assert!(read[0].contains("Is this right?") && read[1].contains("+three") && read[2].contains("test\tfailed"), "{r:#?}");
     assert_eq!(r.reviewed_sha.as_deref(), Some(sha.as_str()));
+    // An open thread is gone through, and stays as it is.
+    let said = &r.report.as_ref().unwrap().earlier[0];
+    assert_eq!((said.title.as_str(), said.by.as_str(), said.url.as_str(), said.state.as_str(), said.line), ("Rename it", "lena", format!("{url}#note_n1").as_str(), "open", Some(2)));
+    let changed = fake(|f| f.calls.iter().filter(|(c, _)| c.contains("discussions")).count());
+    assert_eq!(changed, 0, "nothing is answered or resolved");
     let kinds: Vec<_> = r.proposals.iter().map(|p| (p.kind.as_str(), p.target.as_str())).collect();
     assert_eq!(kinds, [("pr_review", "MR !5"), ("gitlab_issue", "acme/web/shop")]);
     for p in &r.proposals {

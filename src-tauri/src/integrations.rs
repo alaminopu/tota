@@ -652,6 +652,11 @@ pub struct Talk {
     pub at: u64,
     pub place: String,
     pub text: String,
+    /// Who started it, and where it can be read.
+    pub by: String,
+    pub url: String,
+    pub file: String,
+    pub line: Option<u32>,
     /// About the whole change.
     pub whole: bool,
     /// The user or Tota had the last word. It is still open, which is for the reviewer to change.
@@ -727,6 +732,7 @@ async fn open_comments(prs: &[(u64, &str)], ours: &[String], cwd: &Path) -> Resu
     Ok(prs.iter().map(|(n, _)| (*n, waiting(&v["data"]["repository"][format!("p{n}")], me, ours, v["data"]["repository"]["isPrivate"] == true))).collect())
 }
 
+/// Without a name in `me`, it is about everyone's open comments, also the user's own.
 /// `ours` are links to what Tota said in the user's name, which is no word of theirs about what others wrote meanwhile.
 fn waiting(pr: &Value, me: &str, ours: &[String], private: bool) -> Comments {
     // Anyone can comment on a public repository. Only people who may change it, and apps installed there, are listened to.
@@ -734,6 +740,7 @@ fn waiting(pr: &Value, me: &str, ours: &[String], private: bool) -> Comments {
     let known = |c: &Value| private || c["author"]["__typename"] == "Bot" || matches!(c["authorAssociation"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
     let mine = |c: &Value| c["author"]["login"] == me && !me.is_empty();
     let list = |v: &Value| v["nodes"].as_array().cloned().unwrap_or_default();
+    let by = |c: &Value| Talk { by: text(&c["author"]["login"]), url: text(&c["url"]), ..Default::default() };
     let mut out = Comments::default();
     let mut heard = |c: &Value| {
         out.at = text(&c["createdAt"]).max(std::mem::take(&mut out.at));
@@ -748,12 +755,13 @@ fn waiting(pr: &Value, me: &str, ours: &[String], private: bool) -> Comments {
             heard(last);
         }
         let line = t["line"].as_u64().map(|l| format!(":{l}")).unwrap_or_else(|| " (the line has changed since)".into());
+        let whose = said.clone();
         let talk: Vec<String> = said.iter().map(|c| format!("{}: {}", text(&c["author"]["login"]), crate::util::truncate(text(&c["body"]).trim(), 3000))).collect();
         let (place, said) = (format!("{}{line}", text(&t["path"])), talk.join("\n\n"));
         if !answered {
             parts.push(format!("## {place}\n{said}"));
         }
-        talks.push(Talk { id: text(&t["id"]), last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, answered, ..Default::default() });
+        talks.push(Talk { id: text(&t["id"]), last: text(&last["id"]), at: crate::desk::iso_time(&text(&last["createdAt"])), place, text: said, answered, file: text(&t["path"]), line: t["line"].as_u64().map(|l| l as u32), ..by(&whose[0]) });
     }
     for r in list(&pr["latestReviews"]).iter().filter(|r| r["state"] == "CHANGES_REQUESTED" && known(r) && !mine(r)) {
         let body = text(&r["body"]);
@@ -761,7 +769,7 @@ fn waiting(pr: &Value, me: &str, ours: &[String], private: bool) -> Comments {
             heard(r);
             let said = format!("{}: {}", text(&r["author"]["login"]), crate::util::truncate(body.trim(), 3000));
             parts.push(format!("## About the whole change\n{said}"));
-            talks.push(Talk { id: text(&r["id"]), last: text(&r["id"]), at: crate::desk::iso_time(&text(&r["createdAt"])), place: "About the whole change".into(), text: said, whole: true, ..Default::default() });
+            talks.push(Talk { id: text(&r["id"]), last: text(&r["id"]), at: crate::desk::iso_time(&text(&r["createdAt"])), place: "About the whole change".into(), text: said, whole: true, ..by(r) });
         }
     }
     // What people say beside the lines. Bots post their reports there, and what they want changed is in their threads.
@@ -772,7 +780,7 @@ fn waiting(pr: &Value, me: &str, ours: &[String], private: bool) -> Comments {
         let body = text(&c["body"]);
         if known(&c) && !mine(&c) && c["author"]["__typename"] != "Bot" && !body.trim().is_empty() && text(&c["createdAt"]) > until {
             let said = format!("{}: {}", text(&c["author"]["login"]), crate::util::truncate(body.trim(), 3000));
-            talks.push(Talk { id: text(&c["id"]), last: text(&c["id"]), at: crate::desk::iso_time(&text(&c["createdAt"])), place: "About the whole change".into(), text: said, whole: true, loose: true, ..Default::default() });
+            talks.push(Talk { id: text(&c["id"]), last: text(&c["id"]), at: crate::desk::iso_time(&text(&c["createdAt"])), place: "About the whole change".into(), text: said, whole: true, loose: true, ..by(&c) });
         }
     }
     out.open = parts.len() as u32;
@@ -788,6 +796,15 @@ pub async fn talks(e: &Engine, url: &str, ours: &[String], cwd: &Path) -> Result
     }
     let n = url.rsplit('/').next().and_then(|n| n.parse().ok()).ok_or("That is not a pull request.")?;
     Ok(open_comments(&[(n, url)], ours, cwd).await?.remove(&n).unwrap_or_default().talks)
+}
+
+/// Every open review comment on a pull request, whoever wrote it, for someone who reviews it. Not what was only said beside the review.
+pub async fn review_talks(e: &Engine, url: &str, cwd: &Path) -> Result<Vec<Talk>, String> {
+    if let Some(mr) = gitlab::at(e, url)? {
+        return mr.review_talks().await;
+    }
+    let all = waiting(&crate::pr::threads(url, cwd).await?, "", &[], true).talks;
+    Ok(all.into_iter().filter(|t| !t.loose).collect())
 }
 
 /// Answer a talk. Whether that settles it is for the reviewer to say. Gives the link to an answer that stands by itself.
@@ -1129,6 +1146,9 @@ mod tests {
         assert_eq!((all.open, all.ids.len()), (1, 1), "the morning screen only counts review comments");
         // The user's own answer settles what was said beside the lines.
         assert_eq!(of(&waiting(&pr, "me", &[], false)).len(), 3);
+        // Someone who reviews it goes through every open one, also their own and a stranger's. None can be settled by an answer.
+        let every = waiting(&pr, "", &[], true);
+        assert_eq!(every.talks.iter().filter(|t| !t.loose).map(|t| (t.id.as_str(), t.by.as_str(), t.url.as_str(), t.answered)).collect::<Vec<_>>(), [("T1", "maya", "https://x/t1", false), ("T2", "maya", "https://x/t2", false), ("T3", "me", "https://x/t4", false)]);
         // In a private repository everyone is known.
         assert!(of(&waiting(&pr, "me", &ours, true)).contains(&is("f", false, true)));
     }

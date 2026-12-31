@@ -97,6 +97,26 @@ export interface Finding {
   fix: string;
 }
 
+/** Something short about the change, with its place in the code if there is one. */
+export interface Point {
+  text: string;
+  file: string;
+  line?: number | null;
+}
+
+/** A finding or review comment from before this review, and what became of it. */
+export interface Earlier extends Omit<Finding, 'severity'> {
+  id: string;
+  kind: 'finding' | 'comment';
+  /** Empty on a comment that did not come from a finding. */
+  severity: Finding['severity'] | '';
+  /** Who wrote the comment, and where it is. */
+  by: string;
+  url: string;
+  state: 'open' | 'fixed' | 'gone';
+  proof: string;
+}
+
 export interface Report {
   verdict: 'approve' | 'comment' | 'changes';
   summary: string;
@@ -104,6 +124,14 @@ export interface Report {
   findings: Finding[];
   /** What was run to try the change, and what came of it. */
   tried?: string;
+  /** What changes, what could break and what is missing. Empty: nothing does. Unset on older reports. */
+  impact?: Point[] | null;
+  breaking?: Point[] | null;
+  gaps?: Point[] | null;
+  /** The open ones first. */
+  earlier?: Earlier[];
+  /** What the review could not go through. */
+  missed?: string;
 }
 
 /** How far Tota goes by itself: not at all, get it ready for you, or finish it. */

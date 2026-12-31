@@ -362,6 +362,7 @@ button.feed-title:hover { color: var(--accent-ink); }
 /* ---- run ---- */
 .run-head { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
 .run-head-text { flex: 1; min-width: 0; margin-left: 4px; }
+@media (max-width: 1120px) { .run-head .if-room, .run-head .bit:has(> .lucide-footprints) { display: none; } }
 .run-head h1 { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-head p { font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabs { position: relative; display: flex; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
@@ -381,6 +382,13 @@ button.feed-title:hover { color: var(--accent-ink); }
 .term-screen .xterm-viewport { background: transparent !important; }
 .tab-body { animation: fade 0.18s ease-out; }
 .tabs button { display: flex; align-items: center; gap: 6px; padding: 7px 0 8px; color: var(--ink-2); font-weight: 500; transition: color 0.15s; }
+/* With little room they scroll by themselves, so the page doesn't. */
+@media (max-width: 760px) {
+  .tabs { overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs::after { bottom: 0; }
+  .tabs button { flex: none; }
+}
 .tabs button:hover { color: var(--ink); }
 .tabs button[aria-selected='true'] { color: var(--ink); }
 .count { padding: 0 6px; border-radius: 9px; background: var(--hover); font-size: 12px; }
@@ -895,12 +903,34 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .finding-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--hover); color: var(--ink-3); flex-shrink: 0; }
 .finding-icon.coral { background: var(--coral-bg); color: var(--coral); }
 .finding-icon.amber { background: var(--amber-bg); color: var(--amber); }
+.finding-icon.sage { background: var(--sage-bg); color: var(--sage); }
 .finding-text { flex: 1; min-width: 0; display: grid; }
 .finding-text .mono { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finding-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0 16px 14px 54px; }
 .finding-fix { display: flex; gap: 10px; padding: 10px 12px; border-radius: 9px; background: var(--subtle); }
 .finding-fix > svg { margin-top: 3px; color: var(--sage); }
 .finding-fix .md { flex: 1; min-width: 0; }
+/* Something from before: what became of it is what counts, so that is always in view. */
+.earlier .finding-head { align-items: flex-start; }
+.earlier .finding-head > .chev { margin-top: 6px; }
+.earlier .finding-text { gap: 2px; }
+.earlier:not(.open) .setting-title { color: var(--ink-2); }
+.earlier .finding-text .md { color: var(--ink-2); }
+.earlier .finding-text .md strong:first-child { font-weight: 550; }
+.earlier.open .finding-text .md strong:first-child { color: var(--amber); }
+.earlier.fixed .finding-text .md strong:first-child { color: var(--sage); }
+.earlier-from { display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; font-size: 12px; }
+.earlier-link { justify-self: start; }
+.report-missed { margin: 14px 0 0; }
+.matters { margin: 0; }
+.matters > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 4px 16px; padding: 12px 16px; }
+.matters > div + div { border-top: 1px solid var(--line); }
+.matters dt { font-weight: 550; }
+.matters .breaks dt { color: var(--coral); }
+.matters dd { display: grid; gap: 8px; margin: 0; max-width: 78ch; }
+.matter { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+.matter .md { min-width: 0; }
+@media (max-width: 760px) { .matters > div { grid-template-columns: minmax(0, 1fr); } }
 .walk { margin: 0; padding: 0; list-style: none; counter-reset: walk; }
 .walk > li { position: relative; max-width: 84ch; padding: 0 0 20px 38px; counter-increment: walk; }
 .walk > li::before { content: counter(walk); position: absolute; left: 0; top: -2px; width: 24px; height: 24px; border-radius: 50%; background: var(--sage-bg); color: var(--sage); font: 600 12px/24px var(--sans); text-align: center; }

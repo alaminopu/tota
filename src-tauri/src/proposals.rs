@@ -6,7 +6,7 @@ use crate::engine::Engine;
 use crate::git::has_credential;
 use crate::integrations as api;
 use crate::pr::{self, ReviewPost};
-use crate::store::{Finding, Proposal, Report, Run, Source, Status, WalkStep};
+use crate::store::{Earlier, Finding, Point, Proposal, Report, Run, Source, Status, WalkStep};
 use crate::util::{now_ms, run as exec};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -19,6 +19,8 @@ const MAX_BODY: usize = 20_000;
 const MAX_REVIEW: usize = 28_000;
 const MAX_STEPS: usize = 12;
 const MAX_FINDINGS: usize = 30;
+/// Of each kind. These are to be read at a glance.
+const MAX_POINTS: usize = 8;
 
 /// Something this run can prepare, and where that would go.
 pub struct Offer {
@@ -114,7 +116,9 @@ pub fn report(e: &Engine, run: &str, args: &Value) -> Value {
         if r.mode != "review" {
             return Err("Only reviews have a report.".into());
         }
-        let report = parse_report(args)?;
+        let mut report = parse_report(args)?;
+        report.earlier = crate::again::answers(&r.before.items, args)?;
+        report.missed = r.before.miss.clone();
         let body = render(&report);
         e.update(run, |r| r.report = Some(report));
         if let Some(s) = pull(&r) {
@@ -191,7 +195,7 @@ fn add(e: &Engine, run: &str, mut p: Proposal) -> Result<(), String> {
     .unwrap_or_else(|| Err("That task no longer exists.".into()))
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     let s = s.trim();
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", s[..i].trim_end()),
@@ -200,7 +204,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 /// Clipped, and on one line.
-fn line(s: &str, max: usize) -> String {
+pub(crate) fn line(s: &str, max: usize) -> String {
     clip(&s.split_whitespace().collect::<Vec<_>>().join(" "), max)
 }
 
@@ -240,6 +244,18 @@ pub(crate) fn findings(v: &Value) -> Vec<Finding> {
     findings
 }
 
+/// Short points about the change. None if they were not given, which is not the same as there being none.
+fn points(v: &Value) -> Option<Vec<Point>> {
+    let given = v.as_array()?;
+    let one = |p: &Value| Point {
+        text: line(p["text"].as_str().unwrap_or(""), 400),
+        file: file(p["file"].as_str().unwrap_or("")),
+        line: p["line"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0),
+    };
+    let all: Vec<Point> = given.iter().map(one).filter(|p| !p.text.is_empty()).take(MAX_POINTS).collect();
+    (given.is_empty() || !all.is_empty()).then_some(all)
+}
+
 fn parse_report(v: &Value) -> Result<Report, String> {
     let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
     let summary = clip(&s(v, "summary"), 1500);
@@ -259,31 +275,30 @@ fn parse_report(v: &Value) -> Result<Report, String> {
         walkthrough: walkthrough.filter(|w| !w.title.is_empty() || !w.text.is_empty()).take(MAX_STEPS).collect(),
         findings,
         tried,
+        impact: points(&v["impact"]),
+        breaking: points(&v["breaking"]),
+        gaps: points(&v["gaps"]),
+        ..Default::default()
     })
 }
 
 const SEVERITIES: [(&str, &str); 3] = [("critical", "Critical"), ("warning", "Warnings"), ("nit", "Nits")];
 
+fn place(file: &str, at: Option<u32>) -> String {
+    match (file, at) {
+        ("", _) => String::new(),
+        (file, Some(n)) => format!(" (`{file}:{n}`)"),
+        (file, None) => format!(" (`{file}`)"),
+    }
+}
+
 /// The report as a comment on the pull request.
 fn render(r: &Report) -> String {
     let mut out = r.summary.clone();
-    let indent = |s: &str| s.lines().map(|l| if l.is_empty() { String::new() } else { format!("  {l}") }).collect::<Vec<_>>().join("\n");
     let mut left_out = 0;
-    for (id, heading) in SEVERITIES {
+    let mut add = |heading: &str, items: Vec<String>| {
         let mut first = true;
-        for f in r.findings.iter().filter(|f| f.severity == id) {
-            let place = match (f.file.as_str(), f.line) {
-                ("", _) => String::new(),
-                (file, Some(n)) => format!(" (`{file}:{n}`)"),
-                (file, None) => format!(" (`{file}`)"),
-            };
-            let mut item = format!("- **{}**{place}", f.title.replace("**", ""));
-            if !f.detail.is_empty() && f.detail != f.title {
-                item += &format!("\n\n{}", indent(&f.detail));
-            }
-            if !f.fix.is_empty() {
-                item += &format!("\n\n{}", indent(&format!("**Fix:** {}", f.fix)));
-            }
+        for item in items {
             if out.chars().count() + item.chars().count() > MAX_REVIEW {
                 left_out += 1;
                 continue;
@@ -291,9 +306,40 @@ fn render(r: &Report) -> String {
             if std::mem::take(&mut first) {
                 out += &format!("\n\n### {heading}");
             }
-            out += &format!("\n\n{item}");
+            out += &format!("\n\n- {item}");
         }
+    };
+    // A comment is on the page already, so it is pointed to instead of repeated.
+    let about = |i: &Earlier| {
+        let title = i.title.replace("**", "");
+        let what = match (i.kind.as_str(), i.url.as_str()) {
+            ("comment", "") => format!("Comment by {}", or(&i.by, "someone")),
+            ("comment", url) => format!("[Comment by {}]({url})", or(&i.by, "someone")),
+            _ => format!("**{title}**"),
+        };
+        format!("{what}{}: {}", place(&i.file, i.line), i.proof)
+    };
+    let of = |state: &str| r.earlier.iter().filter(|i| i.state == state).map(about).collect::<Vec<_>>();
+    add("Still open", of("open"));
+    let indent = |s: &str| s.lines().map(|l| if l.is_empty() { String::new() } else { format!("  {l}") }).collect::<Vec<_>>().join("\n");
+    for (id, heading) in SEVERITIES {
+        let one = |f: &Finding| {
+            let mut item = format!("**{}**{}", f.title.replace("**", ""), place(&f.file, f.line));
+            if !f.detail.is_empty() && f.detail != f.title {
+                item += &format!("\n\n{}", indent(&f.detail));
+            }
+            if !f.fix.is_empty() {
+                item += &format!("\n\n{}", indent(&format!("**Fix:** {}", f.fix)));
+            }
+            item
+        };
+        add(heading, r.findings.iter().filter(|f| f.severity == id).map(one).collect());
     }
+    let short = |all: &Option<Vec<Point>>| all.iter().flatten().map(|p| format!("{}{}", p.text, place(&p.file, p.line))).collect::<Vec<_>>();
+    add("Breaking changes", short(&r.breaking));
+    add("Gaps", short(&r.gaps));
+    add("Fixed since", of("fixed"));
+    add("No longer applies", of("gone"));
     if left_out > 0 {
         out += &format!("\n\n{left_out} more did not fit here.");
     }
@@ -594,6 +640,9 @@ pub fn guidance(r: &Run, offers: &[Offer]) -> String {
     let mut p = String::new();
     if r.mode == "review" {
         p += REVIEW_GUIDE;
+        if !r.before.items.is_empty() {
+            p += crate::again::GUIDE;
+        }
     }
     if offers.is_empty() {
         return p;
@@ -612,6 +661,7 @@ const REVIEW_GUIDE: &str = "When you are done, call submit_review once, then clo
 - summary: what the change does and whether it is sound, in 1-3 sentences.
 - walkthrough: lets a busy reviewer understand the change in under two minutes. 2-6 steps in the order it is best read, starting where the behavior starts, not file by file. Each says what changed and why it matters, in a few sentences.
 - findings: only real problems you checked in the code. Say what goes wrong and when, point to the line, and give a concrete fix. Never quote the value of a key or password. No praise, no padding, no guesses. An approval without findings is a fine result.
+- impact, breaking, gaps: for the person who has to decide, who may not know this code. impact is what changes for users and for other code. breaking is what could stop working for whoever depends on it, such as a caller, an API, a setting or stored data: look for who uses what was changed before you say there is nothing. gaps is what is missing, such as tests, docs or a case that is not handled, unless it is a finding already. Each point is one plain sentence, with its place in the code where that helps. At most five of each, and an empty list where there is nothing.
 - verdict: changes if something must be fixed first, comment if the findings are worth a look, otherwise approve.
 In later messages, submit again only if the review itself changed.
 ";
@@ -669,6 +719,38 @@ mod tests {
         r.findings = (0..30).map(|_| f("warning", "Long", "a", None, &"x".repeat(2000), "")).collect();
         let long = render(&r);
         assert!(long.chars().count() < MAX_REVIEW + 100 && long.ends_with("did not fit here."), "{}", long.len());
+    }
+
+    #[test]
+    fn a_report_says_what_it_means_for_others() {
+        let r = parse_report(&json!({ "summary": "s", "impact": [{ "text": "Carts can\nbe saved.", "file": "./a.rs", "line": 3 }, {}], "breaking": [], "gaps": [{}] })).unwrap();
+        assert_eq!(r.impact, Some(vec![Point { text: "Carts can be saved.".into(), file: "a.rs".into(), line: Some(3) }]));
+        // None at all is something else than not being told.
+        assert_eq!((r.breaking, r.gaps), (Some(vec![]), None));
+        let many = parse_report(&json!({ "summary": "s", "gaps": vec![json!({ "text": "x".repeat(900) }); 20] })).unwrap().gaps.unwrap();
+        assert_eq!((many.len(), many[0].text.chars().count()), (MAX_POINTS, 401));
+        // A report from before this still opens.
+        let old: Report = serde_json::from_value(json!({ "verdict": "approve", "summary": "s", "walkthrough": [], "findings": [] })).unwrap();
+        assert!(old.impact.is_none() && old.breaking.is_none() && old.gaps.is_none() && old.earlier.is_empty());
+    }
+
+    #[test]
+    fn a_second_review_says_what_became_of_the_first() {
+        let i = |kind: &str, title: &str, state: &str, url: &str| Earlier { kind: kind.into(), title: title.into(), file: "a.rs".into(), line: Some(2), by: "lena".into(), url: url.into(), state: state.into(), proof: "Seen.".into(), ..Default::default() };
+        let point = |t: &str| Some(vec![Point { text: t.into(), ..Default::default() }]);
+        let r = Report {
+            summary: "Better.".into(),
+            earlier: vec![i("comment", "@all look", "open", "https://x/1"), i("finding", "Race", "fixed", ""), i("comment", "Name", "gone", "")],
+            findings: vec![Finding { severity: "nit".into(), title: "New".into(), ..Default::default() }],
+            impact: point("Not for here"),
+            breaking: point("Old carts"),
+            gaps: Some(vec![]),
+            ..Default::default()
+        };
+        assert_eq!(
+            render(&r),
+            "Better.\n\n### Still open\n\n- [Comment by lena](https://x/1) (`a.rs:2`): Seen.\n\n### Nits\n\n- **New**\n\n### Breaking changes\n\n- Old carts\n\n### Fixed since\n\n- **Race** (`a.rs:2`): Seen.\n\n### No longer applies\n\n- Comment by lena (`a.rs:2`): Seen."
+        );
     }
 
     #[test]
