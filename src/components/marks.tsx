@@ -188,7 +188,7 @@ const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
   look_after: [HeartHandshake, 'sage'], look_after_off: [HeartHandshake, ''], answer_comments: [MessageSquareReply, 'sage'],
   autopilot_fix: [Wrench, 'amber'], autopilot_stopped: [Ban, 'coral'], post_review: [SearchCheck, 'sage'], report_back: [Link2, 'blue'], slack_reply: [MessageSquareReply, 'violet'],
   linear_issue: [CirclePlus, 'amber'], jira_issue: [CirclePlus, 'amber'], github_issue: [CirclePlus, 'amber'], gitlab_issue: [CirclePlus, 'amber'],
-  linear_comment: [MessageSquareText, 'violet'], jira_comment: [MessageSquareText, 'violet'], sentry_comment: [MessageSquareText, 'violet'],
+  linear_comment: [MessageSquareText, 'violet'], jira_comment: [MessageSquareText, 'violet'], sentry_comment: [MessageSquareText, 'violet'], github_comment: [MessageSquareText, 'violet'],
   discard: [Trash2, ''], pause_all: [Pause, 'coral'], resume_all: [Play, 'sage'],
 };
 export function ActionIcon({ action }: { action: string }) {

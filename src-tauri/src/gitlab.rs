@@ -401,6 +401,7 @@ impl Request {
             conflicts: v["has_conflicts"] == true,
             base: text(&v["target_branch"]),
             checked_at: now_ms(),
+            merged_at: crate::desk::iso_time(&text(&v["merged_at"])),
         })
     }
 

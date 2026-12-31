@@ -1257,6 +1257,38 @@ kbd.key, .review-keys kbd, .review-start kbd { display: inline-grid; place-items
 .day-plan li.done .run-title { font-weight: 450; color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--line-2); }
 .step-why { color: var(--ink-2); font-size: 13px; line-height: 1.4; }
 .transcript .day-plan { margin-bottom: 0; }
+/* The last day you worked, above it. Its rows are one line where there is room. */
+.brief { margin-bottom: 14px; padding-bottom: 12px; container-type: inline-size; }
+.brief .day-plan-head { flex-wrap: wrap; gap: 4px 14px; }
+.brief-title { display: flex; align-items: center; gap: 6px; margin: 8px 0 1px; color: var(--ink-2); }
+.brief-title .count { font-weight: 550; color: var(--ink-3); }
+.brief ul { padding: 0; list-style: none; }
+.brief-row { position: relative; display: flex; align-items: flex-start; gap: 10px; margin: 0 -8px 0 -10px; padding: 4px 6px 4px 10px; border-radius: 8px; }
+.brief-row:hover { background: var(--subtle); }
+/* Easier to hit than it looks. */
+.brief-row .check { align-self: stretch; align-items: flex-start; margin: -4px -10px -4px -10px; padding: 7px 10px 4px; }
+.brief-dot { flex: none; width: 5px; height: 5px; margin: 8px 5px 0; border-radius: 50%; background: var(--sage); }
+.brief .desk-main { flex-flow: row; align-items: center; justify-content: space-between; gap: 0 18px; }
+.brief-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.brief-text .desk-out { margin-left: 5px; vertical-align: -1px; }
+.brief .run-meta { flex: 0 1 auto; flex-wrap: nowrap; max-width: 46%; margin: 0; }
+.brief .bit { max-width: 210px; }
+.brief-row:hover .desk-out { opacity: 1; }
+.brief-row.done .brief-text { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--line-2); }
+.brief-away { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: -2px 0; border-radius: 7px; color: var(--ink-3); opacity: 0; transition: opacity 0.15s; }
+.brief-row:is(:hover, :focus-within) .brief-away { opacity: 1; }
+.brief-away:hover { background: var(--hover); color: var(--ink); }
+.brief .show-more { padding: 6px 0 0; }
+@container (max-width: 560px) { .brief .desk-main { flex-flow: column; align-items: flex-start; } .brief-text { flex: none; max-width: 100%; } .brief .run-meta { flex-wrap: wrap; max-width: 100%; } }
+/* Next to the sidebar in a very small window, only the words get the room. */
+@container (max-width: 160px) {
+  .brief-title, .brief .head { flex-wrap: wrap; }
+  .brief-row { flex-wrap: wrap; gap: 2px 8px; }
+  .brief-row .desk-main { order: 1; flex: 1 0 100%; }
+  .brief-dot { display: none; }
+}
+@media (max-width: 460px) { .brief { padding-inline: 10px; } }
+@media (hover: none) { .brief-away, .brief .desk-out { opacity: 1; } }
 .day-starts { display: flex; flex-direction: column; gap: 10px; }
 .day-starts > div { display: flex; align-items: center; gap: 12px; }
 .day-starts .dim { font-size: 12.5px; white-space: nowrap; }

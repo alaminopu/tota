@@ -3,6 +3,7 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Boot, Changes, Desk, DeskItem, FlowGoal, FlowStep, Integration, Message, Run } from '../lib/types';
 import { dayKey } from '../lib/desk';
+import { briefFor, lastDay } from './brief';
 import { HEAD, prFile, prView } from './pr';
 import { firstReview, secondReview, secondText, reviewText } from './reviews';
 import { simulate } from './sim';
@@ -261,14 +262,18 @@ const day = (date: string) => {
   };
 };
 
+// What an agent adds to it comes with a plan.
+if (!site && !fresh) desk.brief = { day: lastDay(dayKey(now)), recap: '', facts: { finished: 2, failed: 0, opened: 1, merged: 0, sent: 2 }, decisions: [], followUps: [] };
+
 const sim = simulate({ boot, transcript, changes, integrations, desk });
 // ?plan: with a plan for today, of which one thing is done.
-if (!site && new URLSearchParams(location.search).has('plan')) {
+if (!site && !fresh && new URLSearchParams(location.search).has('plan')) {
   // The question it asks before it starts something.
   const ask = boot.runs.find((r) => r.id === 'tool')!;
   Object.assign(ask, { title: 'What should I work on?', mode: 'ask', gates: [{ id: 'g', kind: 'day', payload: { kinds: [], items: desk.items.filter((i) => ['ENG-112', 'STOREFRONT-4F'].includes(i.source.label)) } }] });
   const step = (i: DeskItem, why: string) => ({ key: i.key, kind: i.kind, title: i.title, why, url: i.url, workspace: i.workspace, source: i.source });
   const of = (title: string, why: string) => step(desk.items.find((i) => i.title.startsWith(title))!, why);
+  desk.brief = briefFor(desk.brief!, desk, boot.runs);
   desk.plan = {
     at: now - 5e6, runId: 'ask', intro: 'Two people wait for you, so clear those before your 1:1 with Maya. The rest of the afternoon is free for the search fix.',
     steps: [
@@ -321,7 +326,7 @@ mockIPC(
           : changes;
       case 'get_run_file': return args.path.includes('test') ? changes.diff.split('+++ b/src/cart/total.test.ts\n')[1].split('\n').slice(1).map((l) => l.slice(1)).join('\n') : totalFile;
       case 'get_pr': {
-        const item = desk.items.find((i) => i.url === args.url);
+        const item = [...desk.items, ...desk.open].find((i) => i.url === args.url);
         const view = prView(args.url, item?.title ?? 'Add saved carts', item?.who || 'you');
         return new Promise((r) => setTimeout(() => r(view), 350));
       }

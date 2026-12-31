@@ -7,7 +7,7 @@ export const PLAN_TITLE = 'Plan my day';
 export const planRequest: Omit<StartRequest, 'workspace'> = {
   title: PLAN_TITLE,
   mode: 'ask',
-  prompt: 'What should I work on today? Look at my calendar, what waits for me and what is new, and put it in the best order.',
+  prompt: 'What should I work on today? Look at what came of the last day I worked, what was decided and what I have to follow up on. Then look at my calendar, what waits for me and what is new, and put it in the best order.',
 };
 /** What it may do is asked for in the same words, so that the plan and the work belong together. */
 export const planFor = (starts: boolean): typeof planRequest =>
