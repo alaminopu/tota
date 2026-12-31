@@ -148,6 +148,39 @@ async fn the_agent_sees_the_app_and_so_does_the_user() {
     assert!(!t.engine.paths.shots(&id).exists());
 }
 
+/// Thirty seconds of steps fit. One that never ends still leaves the picture and a video of what it did.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_that_takes_too_long_is_kept_until_there() {
+    if inside_a_task() {
+        return;
+    }
+    let one = async |name: &str, script: &str| {
+        let t = setup(name)?;
+        let port = free_port();
+        std::fs::write(t.repo.join("app.cjs"), "require('http').createServer((q, r) => r.end('<title>Box</title>box')).listen(process.env.PORT, '127.0.0.1')").unwrap();
+        sh(&t.repo, "git add -A && git commit -qm page");
+        let steps = tools(&[
+            ("serve", json!({ "op": "start", "command": "node app.cjs", "port": port })),
+            ("look", json!({ "caption": "Long", "url": format!("http://127.0.0.1:{port}/"), "record": true, "script": script })),
+        ]);
+        let id = t.start(&steps, "code").await;
+        let r = t.done(&id).await;
+        let m = tool(&r, "look")[0].clone();
+        let said = m.output.clone().unwrap_or_default();
+        if said.contains("No Chrome") {
+            assert!(std::env::var("CI").is_err(), "CI has a browser");
+            return None;
+        }
+        assert!(m.ok == Some(true) && m.video && t.engine.shot(&id, &m.id).is_ok() && t.engine.video(&id, &m.id).is_ok(), "{r:#?}");
+        Some(said)
+    };
+    let (full, endless) = tokio::join!(one("full", "for (let i = 0; i < 30; i++) await pause(); return 'all of it'"), one("endless", "for (;;) await pause()"));
+    if let (Some(full), Some(endless)) = (full, endless) {
+        assert!(full.contains("all of it") && !full.contains("ends there"), "{full}");
+        assert!(endless.contains("the video ends there") && endless.contains("can play the video"), "{endless}");
+    }
+}
+
 /// Records with the browser for real, and has a browser play what the window would get.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_user_can_play_a_video_of_the_steps() {

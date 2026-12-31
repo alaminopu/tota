@@ -1277,6 +1277,8 @@ interface Browser {
 	look(p: any, signal: any): Promise<{ said: string; png: string; video?: string }>;
 }
 
+const LATE = "The page did not answer in time.";
+
 /** What a video of the app may be at most. Times are in milliseconds. */
 const VIDEO = { script: 30_000, length: 35_000, side: 1280, bytes: 12_000_000, gap: 50 };
 
@@ -1414,7 +1416,7 @@ async function connect(b: Browser): Promise<void> {
 			const id = ++next;
 			const late = setTimeout(() => {
 				calls.delete(id);
-				no(new Error("The page did not answer in time."));
+				no(new Error(LATE));
 			}, ms);
 			const done = (f: (v: any) => void) => (v: any) => {
 				clearTimeout(late);
@@ -1484,7 +1486,12 @@ async function connect(b: Browser): Promise<void> {
 			}
 			if (p.script) {
 				const script = `((pause) => (async () => {\n${p.script}\n})())((ms = 1000) => new Promise((r) => setTimeout(r, ms)))`;
-				const r = await call("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true, userGesture: true }, VIDEO.script).catch(async (e) => {
+				const r = await call("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true, userGesture: true }, VIDEO.script + (film ? 2000 : 0)).catch(async (e) => {
+					// What was recorded until then is worth more than nothing.
+					if (film && e.message === LATE) {
+						answer += `\nThe script took more than ${VIDEO.script / 1000} seconds, so the video ends there. Show fewer steps, or wait less.`;
+						return { result: {} };
+					}
 					await film?.().catch(() => {});
 					throw e;
 				});
