@@ -522,7 +522,7 @@ async fn a_workflow_can_be_made_ones_own() {
     };
     let mut c = t.engine.config();
     c.workflows = vec![mine];
-    c.workspaces.entry(t.repo.display().to_string()).or_default().workflow = "careful".into();
+    c.workspaces.entry(t.place().await).or_default().workflow = "careful".into();
     t.engine.save_config(c).unwrap();
     let leaves_out = json!([["submit_verdict", { "summary": "Read it.", "points": [], "findings": [] }]]);
     let work = json!([[plan(), write("a.txt", "bad\n")], [write("a.txt", "good\n")]]);

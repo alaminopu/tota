@@ -90,7 +90,8 @@ async function play() {
       await pause(2600);
       await click(button('Send reply'));
       await pause(1700);
-      const review = await until(() => [...document.querySelectorAll<HTMLElement>('.run-row')].find((r) => r.textContent?.includes('PR #209')));
+      // Unfolded in place: a click on the row itself would leave Today, and the next step types into its message box.
+      const review = await until(() => [...document.querySelectorAll<HTMLElement>('.run-fold')].find((r) => r.getAttribute('aria-label')?.includes('PR #209')));
       if (review.getAttribute('aria-expanded') !== 'true') await click(() => review);
       await pause(3200);
       document.querySelector('.scroll')!.scrollTo({ top: 0, behavior: 'smooth' });

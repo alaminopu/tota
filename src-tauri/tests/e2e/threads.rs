@@ -68,7 +68,7 @@ async fn a_thread_may_do_no_more_than_the_one_that_starts_it() {
     let dir = other(&t);
     // The project it works in says which workflow its changes go through. Here that is none.
     let mut c = t.engine.config();
-    c.workspaces.entry(dir.display().to_string()).or_default().workflow = "none".into();
+    c.workspaces.entry(tota_lib::git::inspect(&dir.display().to_string()).await.path).or_default().workflow = "none".into();
     t.engine.save_config(c).unwrap();
     // On Autopilot nobody is asked. The change in the other project still waits for the user there.
     let id = t.start_with("FAN_CODE", "code", |r| r.autopilot = true).await;
