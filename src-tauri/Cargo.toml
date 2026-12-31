@@ -50,3 +50,12 @@ chrono-tz = "0.10"
 proptest = { version = "1", default-features = false, features = ["std"] }
 stateright = "0.31"
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+
+# Debug builds only need to say in which line something went wrong, and only in Tota's own code. That keeps the folder small.
+[profile.dev]
+debug = "line-tables-only"
+# One file next to each program, in place of thousands of small ones.
+split-debuginfo = "packed"
+
+[profile.dev.package."*"]
+debug = false

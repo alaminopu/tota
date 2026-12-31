@@ -18,3 +18,7 @@ test:
     bunx tsc --noEmit
     bun test tests
     cargo test --manifest-path src-tauri/Cargo.toml
+
+# Free the space that builds of older versions and other copies of the code left behind.
+tidy:
+    cargo clean --manifest-path src-tauri/Cargo.toml --package tota
