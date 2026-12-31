@@ -759,6 +759,9 @@ pub struct Run {
     /// This review runs the pull request's code, at this commit. See `tryout`.
     #[serde(default)]
     pub tries: Option<String>,
+    /// What tools made in its copy was deleted to free space. Going on with the task makes it again. See `warm`.
+    #[serde(default)]
+    pub cold: bool,
     /// The desk item this task was started for by itself.
     #[serde(default)]
     pub desk_key: Option<String>,

@@ -400,10 +400,10 @@ impl Engine {
         let (out, summary, full) = {
             let mut runs = self.runs.lock().unwrap();
             let r = runs.get_mut(id)?;
-            let (before, seen, archived, at) = (r.status, r.seen, r.archived, r.updated_at);
+            let (before, seen, archived, cold, at) = (r.status, r.seen, r.archived, r.cold, r.updated_at);
             let out = f(r);
-            // Looking at a task or putting it away is not activity, and a new failure is news again.
-            r.updated_at = if (r.seen && !seen) || r.archived != archived { at } else { now_ms() };
+            // Looking at a task, putting it away or freeing its space is not activity, and a new failure is news again.
+            r.updated_at = if (r.seen && !seen) || r.archived != archived || (r.cold && !cold) { at } else { now_ms() };
             r.archived &= !r.active();
             r.seen &= r.status == Status::Error && before == Status::Error;
             (out, r.summary(), r.clone())
@@ -558,6 +558,7 @@ impl Engine {
             line_why: String::new(),
             line_at: None,
             sets_up: req.sets_up,
+            cold: false,
             depth: req.parent.as_deref().and_then(|p| self.get_run(p).ok()).map_or(0, |p| p.depth + 1),
             parent: req.parent.filter(|p| self.get_run(p).is_ok()),
             report_to: req.report_to,
@@ -1134,11 +1135,16 @@ impl Engine {
             return Ok(None);
         }
         if let (Some(wt), Some(branch)) = (&r.worktree, &r.branch) {
-            if !Path::new(wt).exists() {
-                git::restore_worktree(&repo, Path::new(wt), branch).await?;
+            let wt = Path::new(wt);
+            let gone = !wt.exists();
+            if gone {
+                git::restore_worktree(&repo, wt, branch).await?;
             }
-            git::verify_worktree(&repo, Path::new(wt)).await?;
-            return Ok(None);
+            git::verify_worktree(&repo, wt).await?;
+            if !gone && !r.cold {
+                return Ok(None);
+            }
+            return self.make_ready(&r, wt, rx).await;
         }
         let short = id.trim_start_matches("run-");
         let dest = self.paths.worktrees().join(base_name(&repo)).join(short);
@@ -1159,8 +1165,19 @@ impl Engine {
         if let Some(f) = r.session_file.as_deref().filter(|f| Path::new(f).exists()) {
             move_session(Path::new(f), &dest)?;
         }
+        self.make_ready(&r, &dest, rx).await
+    }
 
-        let (ok, end) = self.set_up(&r, &dest, rx).await?;
+    /// What a new copy needs before the agent can start, also when it was freed or deleted meanwhile.
+    async fn make_ready(&self, r: &Run, dest: &Path, rx: &mut Inbox) -> Result<Option<End>, String> {
+        // The first task of a project finds out how to get there from nothing.
+        if !r.sets_up {
+            crate::warm::up(Path::new(&r.workspace), dest).await;
+        }
+        let (ok, end) = self.set_up(r, dest, rx).await?;
+        if ok {
+            self.update(&r.id, |r| r.cold = false);
+        }
         if !ok && end.is_none() {
             return Err("The setup command for this workspace failed. Fix it in Settings → Workspace, then retry.".into());
         }

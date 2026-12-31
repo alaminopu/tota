@@ -243,6 +243,10 @@ impl Engine {
         }
     }
 
+    pub(crate) fn term_is_open(&self, id: &str) -> bool {
+        self.terms.0.lock().unwrap().contains_key(id)
+    }
+
     /// End the task's terminal and what runs in it, before its folder goes.
     pub(crate) async fn term_close(&self, id: &str) -> Closed<'_> {
         let (term, closed) = {
