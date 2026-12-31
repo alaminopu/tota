@@ -119,6 +119,7 @@ pub fn report(e: &Engine, run: &str, args: &Value) -> Value {
         let mut report = parse_report(args)?;
         report.earlier = crate::again::answers(&r.before.items, args)?;
         report.missed = r.before.miss.clone();
+        report.at = now_ms();
         let body = render(&report);
         e.update(run, |r| r.report = Some(report));
         if let Some(s) = pull(&r) {

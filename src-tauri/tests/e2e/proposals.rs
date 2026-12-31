@@ -460,6 +460,9 @@ async fn a_second_review_goes_through_what_was_said_before() {
         let points = goes_on().await;
         assert!(points.len() == n && points.contains(&"New".to_string()), "{sha}: {points:?}");
     }
+    // The other review is newer than its own report, so what that one said about it counts.
+    let points = t.engine.get_run(&first.id).unwrap().before.items;
+    assert!(points.iter().any(|i| i.title == "Lost update" && i.state == "fixed"), "{points:#?}");
 
     let log = std::fs::read_to_string(t.repo.join("../gh.log")).unwrap();
     for never in ["mutation", "resolve", "--input", "pr review", "pr comment"] {

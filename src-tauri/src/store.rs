@@ -256,6 +256,8 @@ pub struct Report {
     pub earlier: Vec<Earlier>,
     /// What this review could not go through.
     pub missed: String,
+    /// When it was handed in. 0 on reports from older versions.
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

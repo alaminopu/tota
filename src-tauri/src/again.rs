@@ -39,8 +39,11 @@ pub async fn gather(e: &Engine, r: &Run) {
     // About the same commit its own findings are not from before, and what it was given then still is. If it can't be told
     // whether it is the same, they count as from before, so that none gets lost. Once it can, they don't any more.
     let same_commit = moved == Some(false);
-    let own = r.report.clone().map(|own| if same_commit { Report { earlier: known("finding"), ..Default::default() } } else { own });
-    let mut findings = earlier(own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())));
+    let own = r.report.clone().map(|own| if same_commit { Report { earlier: known("finding"), at: own.at, ..Default::default() } } else { own });
+    // Of what several say about one thing the newest counts, whichever task it is from.
+    let mut reports: Vec<&Report> = own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())).collect();
+    reports.sort_by_key(|r| std::cmp::Reverse(r.at));
+    let mut findings = earlier(reports.into_iter());
     if same_commit {
         // Also not when another review took one over. Its words stay, and its line may be left out.
         let mine: Vec<&Finding> = r.report.iter().flat_map(|own| &own.findings).collect();
