@@ -58,6 +58,12 @@ async fn made(top: &Path) -> Vec<(PathBuf, &'static Made)> {
     list.split('\0').filter_map(known).collect()
 }
 
+/// The folders with installed packages in a copy.
+pub async fn packages(copy: &Path) -> Vec<String> {
+    let Some(top) = top(copy).await else { return vec![] };
+    made(&top).await.into_iter().filter(|(_, m)| m.installed).map(|(p, _)| p.display().to_string()).collect()
+}
+
 /// Give a task's new copy the project's own. The disk keeps one copy of what stays the same, so this takes no space and
 /// only a moment. Where the disk can't do that, nothing happens.
 pub async fn up(repo: &Path, copy: &Path) {
@@ -107,9 +113,7 @@ pub async fn cool(e: &Arc<Engine>) {
         if top(&copy).await.as_ref() != Some(&copy) {
             continue;
         }
-        // Packages only go if they come back: by the install command, or from the project itself.
-        let project = if cfg!(target_os = "macos") { top(Path::new(&r.workspace)).await } else { None };
-        let comes_back = |p: &Path, m: &Made| !m.installed || e.has_setup(&r.workspace) || (m.moves && project.as_ref().is_some_and(|t| kind(&t.join(p)).is_some() && is_folder(&t.join(p))));
+        let comes_back = |p: &Path, m: &Made| !m.installed || r.packages.iter().any(|had| Path::new(had) == p);
         let found: Vec<PathBuf> = made(&copy).await.into_iter().filter(|(p, m)| comes_back(p, m)).map(|(p, _)| p).collect();
         // The user may be running something there, or go on with it right now.
         let (false, Some(_shut), Ok(_held)) = (found.is_empty(), e.term_bar(&r.id), e.reserve(&r.id)) else { continue };

@@ -570,6 +570,7 @@ impl Engine {
             line_at: None,
             sets_up: req.sets_up,
             cold: false,
+            packages: vec![],
             depth: req.parent.as_deref().and_then(|p| self.get_run(p).ok()).map_or(0, |p| p.depth + 1),
             parent: req.parent.filter(|p| self.get_run(p).is_ok()),
             report_to: req.report_to,
@@ -1187,7 +1188,9 @@ impl Engine {
         }
         let (ok, end) = self.set_up(r, dest, rx).await?;
         if ok {
-            self.update(&r.id, |r| r.cold = false);
+            // After a cleanup, what the agent installed is still there, and that doesn't come by itself.
+            let packages = if r.cold { r.packages.clone() } else { crate::warm::packages(dest).await };
+            self.update(&r.id, |r| (r.cold, r.packages) = (false, packages));
         }
         if !ok && end.is_none() {
             return Err("The setup command for this workspace failed. Fix it in Settings → Workspace, then retry.".into());
@@ -1216,12 +1219,6 @@ impl Engine {
             self.say(&r.id, "info", "The setup command failed for this pull request. The review goes on without it.");
         }
         Ok(end)
-    }
-
-    /// Whether a task's copy gets its packages from a command.
-    pub(crate) fn has_setup(&self, workspace: &str) -> bool {
-        let cfg = self.config();
-        cfg.workspaces.get(workspace).is_some_and(|w| !w.setup_command.trim().is_empty()) || (tryout::possible(&cfg) && !crate::howto::of(self, workspace).setup.is_empty())
     }
 
     /// Run the project's setup command, if it has one, in a task's new copy.
