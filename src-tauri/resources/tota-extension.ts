@@ -665,13 +665,40 @@ A good page starts with the answer in one or two sentences, then the one diagram
 	}
 
 	if (policy.day) {
+		/** How a note stands to those that were saved before. */
+		const others = {
+			replaces: Type.Optional(Type.String({ description: "The id of a saved one that this changes, such as a decision that was turned around. That one goes" })),
+			new: Type.Optional(Type.Boolean({ description: "Only after save said that it looks like another one: true if it is about something else, or came up again after it was ticked off or replaced" })),
+		};
 		pi.registerTool({
 			name: "your_day",
 			label: "Your day",
 			description:
-				"The user's day across all their projects and tools. 'look' gives today's calendar and everything that waits for them: reviews, their pull requests, issues, errors, messages, and Tota's own tasks. 'plan' shows them what to do in which order, at the top of Today, and replaces the plan before. 'start' has Tota work on some of it, once the user agrees.",
+				"The user's day across all their projects and tools. 'look' gives what happened since the last day they worked, what was saved before, today's calendar and everything that waits for them: reviews, their pull requests, issues, errors, messages, and Tota's own tasks. 'save' keeps a recap of that last day, decisions and follow-ups, at the top of Today and for later plans. It changes nothing else. 'plan' shows them what to do in which order, at the top of Today, and replaces the plan before. 'start' has Tota work on some of it, once the user agrees.",
 			parameters: Type.Object({
-				op: Type.Union(["look", "plan", "start"].map((v) => Type.Literal(v))),
+				op: Type.Union(["look", "save", "plan", "start"].map((v) => Type.Literal(v))),
+				recap: Type.Optional(Type.String({ description: "For save: one or two sentences on the last day the user worked: what got done and what is left open. Speak to the user, and don't name the day" })),
+				decisions: Type.Optional(
+					Type.Array(
+						Type.Object({
+							text: Type.String({ description: "What was settled, in one short sentence that makes sense without the rest" }),
+							item: Type.String({ description: "Where: the id that look gives in brackets" }),
+							...others,
+						}),
+						{ description: "For save: what the user decided or agreed to and is not saved yet. Not every approval is one: only what someone would want to look up later" },
+					),
+				),
+				followUps: Type.Optional(
+					Type.Array(
+						Type.Object({
+							text: Type.String({ description: "What the user still has to do, in one short sentence that starts with a verb" }),
+							who: Type.Optional(Type.String({ description: "The person they have to get back to, if look names one" })),
+							item: Type.String({ description: "Where it comes from: the id that look gives in brackets" }),
+							...others,
+						}),
+						{ description: "For save: what the user still has to get back to and is not saved yet" },
+					),
+				),
 				intro: Type.Optional(Type.String({ description: "For plan: one sentence on what today is about. Leave it out if it says nothing new" })),
 				steps: Type.Optional(
 					Type.Array(
