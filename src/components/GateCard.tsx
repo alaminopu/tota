@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CalendarCheck, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, Split, Terminal, X, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Eye, FileDiff, FileWarning, Folder, Gauge, GitPullRequest, Pencil, Plug, Send, ListTree, Terminal, X, Trash2 } from 'lucide-react';
 import type { Change, DeskItem, Gate, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
@@ -192,7 +192,7 @@ export default function GateCard({ run, gate, tota }: { run: Run; gate: Gate; to
   if (gate.kind === 'thread') {
     const send = p.op === 'send';
     return (
-      <Shell tone="violet" icon={<Split size={16} />} title={send ? `Send this to “${p.title}”?` : p.elsewhere ? `Start a thread in ${p.project}?` : 'Start a sub-thread?'}>
+      <Shell tone="violet" icon={<ListTree size={16} />} title={send ? `Send this to “${p.title}”?` : p.elsewhere ? `Start a thread in ${p.project}?` : 'Start a sub-thread?'}>
         <Bits>
           <Bit icon={Folder} name="Project">{String(p.project)}</Bit>
           {!send && <Bit icon={p.mode === 'code' ? Pencil : Eye} tone={p.mode === 'code' ? 'blue' : ''} name="What it may do">{p.mode === 'code' ? 'Edits in its own copy' : 'Only reads'}</Bit>}

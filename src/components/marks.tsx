@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { AlertTriangle, AtSign, CalendarCheck, CornerDownRight, Split, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderCog, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, ListOrdered, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, HeartHandshake, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
+import { AlertTriangle, AtSign, CalendarCheck, CornerDownRight, ListTree, Ban, Bell, BookMarked, BookOpen, Bug, CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleHelp, CirclePlus, CircleStop, CircleX, ClipboardCheck, ClipboardList, Coffee, Eye, FileCheck2, FileDiff, FileText, FileWarning, Flame, Folder, FolderCog, FolderSearch, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Hammer, Hourglass, ListOrdered, Link2, MessageSquareDot, MessageSquareReply, MessageSquareText, MessageSquareWarning, MonitorSmartphone, NotebookPen, Pause, Pencil, Play, Presentation, Plug, Rocket, SearchCheck, Search, SignalHigh, SignalLow, SignalMedium, Terminal, Trash2, Undo2, UploadCloud, Users, HeartHandshake, Wrench, type LucideIcon, Settings, Repeat, ScrollText } from 'lucide-react';
 import type { DeskItem, PrTarget, Run } from '../lib/types';
 import { itemState, type BriefKind, type BriefPart } from '../lib/desk';
 import { baseName, isActive, plural, statusText } from '../lib/format';
@@ -84,7 +84,7 @@ const GATE_MARKS: Record<string, Mark> = {
   steps: { icon: Gauge, tone: 'amber', short: 'Limit' },
   tool: { icon: Plug, tone: 'amber', short: 'Tool' },
   pr: { icon: GitPullRequest, tone: 'sage', short: 'Pull request' },
-  thread: { icon: Split, tone: 'violet', short: 'Thread' },
+  thread: { icon: ListTree, tone: 'violet', short: 'Thread' },
   day: { icon: CalendarCheck, tone: 'blue', short: 'Start' },
 };
 const SEND_MARKS: Record<string, Mark> = {
@@ -179,11 +179,11 @@ export function Glance({ parts, text }: { parts: BriefPart[]; text: string }) {
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   read: Eye, write: FileText, edit: Pencil, bash: Terminal, grep: Search, find: FolderSearch, ls: FolderTree, git_read: GitBranch, pr_read: GitPullRequest, github: GitPullRequest, setup: Hammer,
-  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, show_page: Presentation, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: Split, your_day: CalendarCheck, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText, tota_projects: FolderCog, tota_tasks: ListOrdered, tota_connections: Plug,
+  submit_evidence: ClipboardCheck, submit_review: SearchCheck, propose: MessageSquareReply, serve: Play, look: MonitorSmartphone, show_page: Presentation, save_project_notes: BookMarked, open_pull_request: GitPullRequest, threads: ListTree, your_day: CalendarCheck, tota_settings: Settings, tota_routines: Repeat, tota_rules: ScrollText, tota_projects: FolderCog, tota_tasks: ListOrdered, tota_connections: Plug,
 };
 
 const ACTION_MARKS: Record<string, [LucideIcon, Tone]> = {
-  thread: [Split, 'violet'], day: [CalendarCheck, 'blue'], setting: [Settings, 'blue'], plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
+  thread: [ListTree, 'violet'], day: [CalendarCheck, 'blue'], setting: [Settings, 'blue'], plan: [ClipboardList, 'violet'], command: [Terminal, 'amber'], sensitive_path: [FileWarning, 'coral'], project_notes: [NotebookPen, 'blue'], step_limit: [Gauge, 'amber'], question: [CircleHelp, 'amber'], prompt: [MessageSquareDot, 'amber'],
   apply: [FileCheck2, 'sage'], push: [UploadCloud, 'blue'], open_pr: [GitPullRequest, 'sage'], update_pr: [GitPullRequest, 'blue'], merge: [GitMerge, 'violet'],
   look_after: [HeartHandshake, 'sage'], look_after_off: [HeartHandshake, ''], answer_comments: [MessageSquareReply, 'sage'],
   autopilot_fix: [Wrench, 'amber'], autopilot_stopped: [Ban, 'coral'], post_review: [SearchCheck, 'sage'], report_back: [Link2, 'blue'], slack_reply: [MessageSquareReply, 'violet'],
