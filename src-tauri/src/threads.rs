@@ -279,6 +279,10 @@ pub fn reports(runs: &HashMap<String, Run>, id: &str) -> Vec<String> {
     match runs.get(id) {
         // It still waits for threads of its own.
         Some(r) if r.active() || (matches!(r.status, Status::Done | Status::Review) && waits_in(runs, id)) => vec![],
+        // In a circle, it speaks only to those it waits for itself. Anyone else hears how it ends.
+        Some(r) if matches!(r.status, Status::Done | Status::Review) && of(runs, id).next().is_some() => {
+            r.report_to.iter().filter(|to| waits_on(runs, id, to, &mut HashSet::new())).cloned().collect()
+        }
         r => r.map_or(vec![], |r| r.report_to.clone()),
     }
 }

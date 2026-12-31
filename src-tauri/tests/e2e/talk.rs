@@ -1,4 +1,4 @@
-//! Every order in which three tasks can ask each other something, and answer. What decides is the real code of `threads`.
+//! Every order in which four tasks can ask each other something, and answer. What decides is the real code of `threads`.
 
 use super::*;
 use stateright::{Checker, Model, Property};
@@ -32,7 +32,8 @@ struct Talk {
     down: bool,
 }
 
-const N: usize = 3;
+/// Three can wait for each other in a circle, and one more for one of them.
+const N: usize = 4;
 
 fn id(i: usize) -> String {
     format!("t{i}")
@@ -56,12 +57,21 @@ fn list(r: &Run) -> Vec<usize> {
     r.report_to.iter().map(|t| index(t)).collect()
 }
 
+/// Whether an answer to one task has to come from the other, directly or through more of them.
+fn needs(open: &BTreeSet<(usize, usize)>, one: usize, other: usize) -> bool {
+    let mut met = BTreeSet::from([one]);
+    while let Some((_, b)) = open.iter().find(|(a, b)| met.contains(a) && !met.contains(b)) {
+        met.insert(*b);
+    }
+    met.contains(&other)
+}
+
 impl Model for Talk {
     type State = State;
     type Action = Act;
 
     fn init_states(&self) -> Vec<State> {
-        vec![State { works: vec![true, false, false], report_to: vec![vec![]; N], telling: vec![], open: BTreeSet::new(), left: self.asks, early: false }]
+        vec![State { works: (0..N).map(|i| i == 0).collect(), report_to: vec![vec![]; N], telling: vec![], open: BTreeSet::new(), left: self.asks, early: false }]
     }
 
     fn actions(&self, s: &State, acts: &mut Vec<Act>) {
@@ -110,11 +120,12 @@ impl Model for Talk {
             }
             Act::Tell(n) => {
                 let who = s.telling.get(n)?.0;
-                let to = s.telling[n].1.as_mut()?.pop()?;
+                // One after the other, in the order of `reports`.
+                let to = s.telling[n].1.as_mut().filter(|t| !t.is_empty())?.remove(0);
                 // As it is now, like `Engine::bring`.
                 if threads::reports(&runs(last), &id(who)).contains(&id(to)) {
-                    // Whether it speaks for others that it has not heard from.
-                    s.early = self.down && s.open.iter().any(|(a, _)| *a == who);
+                    // Whether it speaks for others that it has not heard from. Only to someone they wait for it can, or all would wait forever.
+                    s.early |= s.open.iter().any(|(a, _)| *a == who) && !needs(&s.open, who, to);
                     s.works[to] = true;
                     s.open.remove(&(to, who));
                     s.report_to[who].retain(|t| *t != to);
@@ -146,7 +157,7 @@ fn check(asks: u8, down: bool) {
 
 #[test]
 fn everyone_hears_an_answer_whatever_the_order() {
-    check(5, false);
+    check(4, false);
 }
 
 #[test]
