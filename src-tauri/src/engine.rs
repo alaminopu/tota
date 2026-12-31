@@ -3205,6 +3205,10 @@ mod tests {
     fn nothing_escapes_while_it_is_being_started() {
         use std::io::Read;
         use std::process::{Command, Stdio};
+        // In a sandbox, such as a Tota task's, nobody may see which programs run.
+        if Command::new("ps").output().is_err() {
+            return;
+        }
         for round in 0..20u32 {
             let mark = format!("{}.{round}", 700_000 + std::process::id());
             // Says that it starts a command, and then does.
