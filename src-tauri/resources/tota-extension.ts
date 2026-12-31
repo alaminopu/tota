@@ -60,9 +60,18 @@ const home = os.homedir();
 
 /** Command patterns that always belong to the human, through Tota's own buttons. */
 const PUBLISHING: [RegExp, string][] = [
-	[/\bgit\b[^|;&\n]*\spush\b/, "Call open_pull_request instead: Tota pushes the result once the user agrees."],
+	// The options of git itself can have a value of their own. `git stash push` stays here.
+	[/\bgit(?:\s+-\S+(?:\s+(?!push\b)[^-\s;&|]\S*)?)*\s+(?:subtree\s+|lfs\s+)?push\b/, "Call open_pull_request instead: Tota pushes the result once the user agrees."],
 	[/\bgh\s+(pr\s+(create|merge|close|comment|review|edit)|release|repo\s+(delete|edit)|workflow\s+run)\b/, "To open or update a pull request, call open_pull_request. For the rest use the github tool. The user merges."],
 ];
+
+/** What to do instead, if this command publishes something. Without the sandbox the text alone is enough, wherever in it the words are. */
+function publishes(command: string, sandbox: boolean): string | undefined {
+	// A stash stays here, whatever its message says. Only up to the end of its line: the next one is another command.
+	const said = command.replace(/\\\r?\n/g, " ").replace(/\bstash[ \t]+push\b(?:[ \t]+(?:"[^"$`]*"|'[^']*'|[^\s"'`$;&|]+))*/g, "stash");
+	const inText = (re: RegExp, i: number) => re.test(said) || (i === 0 && /\bgit\b[^\n;&|]*[\s,]["']?push\b/.test(said));
+	return PUBLISHING.find(([re], i) => runs(command, re) || (!sandbox && inText(re, i)))?.[1];
+}
 
 const SENDS = "Sends data to another server";
 const DELETES = "Deletes files recursively";
@@ -91,8 +100,8 @@ const RISKY: [RegExp, string][] = [
 /** gh as a shell command, also after another one. */
 const SHELL_GH = /((?:^|[;&|(`\n])\s*|\b(?:then|do|else|xargs|env|command)\s+)(?:\w+=\S*\s+)*(?:\S*\/)?gh\s+[a-z]/;
 
-/** Whether a shell command runs gh, not counting text it only writes down. It is read the way a shell reads it. */
-function runsGh(command: string): boolean {
+/** Whether a shell command runs `what`, not counting text it only writes down. It is read the way a shell reads it. */
+function runs(command: string, what: RegExp): boolean {
 	const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3");
 	let at = 0;
 	let found = false;
@@ -120,7 +129,7 @@ function runsGh(command: string): boolean {
 				// The $ is part of the quote.
 				if (dollar) code = code.slice(0, -1);
 				// A script given to another shell runs too.
-				if (script) found ||= runsGh(text.slice(from, at - 1));
+				if (script) found ||= runs(text.slice(from, at - 1), what);
 				word = true;
 				// A plain word is the same with and without quotes, except the ones that are part of the language.
 				const plain = text.slice(from, at - 1);
@@ -148,13 +157,13 @@ function runsGh(command: string): boolean {
 				if (c === "$") at++;
 				const code = commands(c === "`" ? "`" : ")");
 				at++;
-				if (look) found ||= SHELL_GH.test(code);
+				if (look) found ||= what.test(code);
 			}
 		}
 		at++;
 	};
 	const code = commands();
-	return found || SHELL_GH.test(code);
+	return found || what.test(code);
 }
 
 const GH_READS: Record<string, string[]> = {
@@ -438,8 +447,10 @@ export default function (pi: any) {
 			shellUsed = true;
 			const command = String(input.command ?? "");
 			// In the sandbox it would only say that nobody is signed in. Without one it could write without anyone being asked.
-			if (!policy.gitlab && !policy.tryout && runsGh(command)) return { block: true, reason: "gh is not for the shell here. Use the github tool, which has the sign-in: the same arguments, without gh. To open a pull request, call open_pull_request." };
-			for (const [re, why] of PUBLISHING) if (re.test(command)) return { block: true, reason: why };
+			if (!policy.gitlab && !policy.tryout && runs(command, SHELL_GH)) return { block: true, reason: "gh is not for the shell here. Use the github tool, which has the sign-in: the same arguments, without gh. To open a pull request, call open_pull_request." };
+			// The sandbox has no sign-ins, so what a script does with such a text gets nowhere. Without it, the text alone is enough.
+			const why = publishes(command, !!policy.sandbox);
+			if (why) return { block: true, reason: why };
 			const harmless = (why: string) => (why === SENDS && staysHere(command)) || (why === DELETES && !!policy.tryout);
 			// One command can do several of these, and each of them counts.
 			const risks = RISKY.filter(([re, why]) => re.test(command) && !harmless(why)).map(([, why]) => why);
