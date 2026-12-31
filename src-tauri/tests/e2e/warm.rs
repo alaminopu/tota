@@ -83,7 +83,8 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
         setup(&t, "echo set>>setups");
         tota_lib::warm::cool(&t.engine).await;
         assert!(there("own/node_modules"));
-        sh(&t.repo, &format!("pkill -f '{watcher}'"));
+        // Not through a shell, which would have these words in its own command.
+        assert!(Command::new("pkill").args(["-f", &watcher]).status().unwrap().success());
         gone(&watcher).await;
     }
 
