@@ -1412,6 +1412,12 @@ impl Engine {
         if text.starts_with("data:image/png;base64,") { Ok(text) } else { Err("This is not a picture.".into()) }
     }
 
+    /// The video it recorded along with that picture.
+    pub fn video(&self, id: &str, msg: &str) -> Result<String, String> {
+        let text = self.kept(id, msg, "look", "video").ok_or("This video is no longer there.")?;
+        if ["data:video/mp4;base64,", "data:video/webm;base64,"].iter().any(|t| text.starts_with(t)) { Ok(text) } else { Err("This is not a video.".into()) }
+    }
+
     /// A page the agent made with `show_page`.
     pub fn page(&self, id: &str, msg: &str) -> Result<String, String> {
         self.kept(id, msg, crate::pages::TOOL, "html").ok_or("This page is no longer there.".into())
@@ -1421,14 +1427,20 @@ impl Engine {
     fn kept(&self, id: &str, msg: &str, tool: &str, ending: &str) -> Option<String> {
         let r = self.get_run(id).ok()?;
         r.messages.iter().find(|m| m.id == msg && m.tool.as_deref() == Some(tool))?;
+        std::fs::read_to_string(self.kept_at(&r.id, msg, ending)).ok()
+    }
+
+    fn kept_at(&self, id: &str, msg: &str, ending: &str) -> PathBuf {
         let name: String = msg.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).take(120).collect();
-        std::fs::read_to_string(self.paths.shots(&r.id).join(format!("{name}.{ending}"))).ok()
+        self.paths.shots(id).join(format!("{name}.{ending}"))
     }
 
     fn finish_tool(&self, id: &str, msg_id: &str, ok: bool, output: String) {
+        let video = ok && self.kept_at(id, msg_id, "video").exists();
         let m = self.update(id, |r| {
             let m = r.messages.iter_mut().rev().find(|m| m.id == msg_id)?;
             m.ok = Some(ok);
+            m.video = video && m.tool.as_deref() == Some("look");
             m.output = Some(output).filter(|o| !o.is_empty());
             Some(m.clone())
         });

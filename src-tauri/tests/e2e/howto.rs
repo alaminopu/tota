@@ -148,6 +148,98 @@ async fn the_agent_sees_the_app_and_so_does_the_user() {
     assert!(!t.engine.paths.shots(&id).exists());
 }
 
+/// Records with the browser for real, and has a browser play what the window would get.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_can_play_a_video_of_the_steps() {
+    if inside_a_task() {
+        return;
+    }
+    let Some(t) = setup("record") else { return };
+    let port = free_port();
+    let film = t.repo.parent().unwrap().join("film.txt");
+    std::fs::write(t.repo.join("page.html"), "<title>Box</title><body style='margin:0;background:#fff'><div style='position:absolute;top:0;left:0;width:200px;height:400px;background:#00f'></div>").unwrap();
+    std::fs::write(t.repo.join("play.html"), "<title>Play</title><video muted></video>").unwrap();
+    // Shows both pages and the video. Asked to, it closes the window of this task's browser that makes the video.
+    let app = r#"const fs = require('fs'), os = require('os'), port = process.env.PORT;
+const close = async () => {
+  for (const d of fs.readdirSync(os.tmpdir()).filter((d) => d.startsWith('tota-browser-'))) try {
+    const at = 'http://127.0.0.1:' + fs.readFileSync(`${os.tmpdir()}/${d}/DevToolsActivePort`, 'utf8').split('\n')[0] + '/json/';
+    const pages = await (await fetch(at + 'list')).json();
+    if (!pages.some((p) => p.url.includes(`:${port}/`))) continue;
+    for (const p of pages.filter((p) => p.url === 'about:blank')) return (await fetch(at + 'close/' + p.id)).text();
+  } catch {}
+  return 'nothing to close';
+};
+const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f) : '');
+require('http').createServer(async (q, r) => r.end(q.url === '/close' ? await close() : read(q.url === '/video' ? process.env.FILM : '.' + q.url))).listen(port, '127.0.0.1');"#;
+    std::fs::write(t.repo.join("app.cjs"), app).unwrap();
+    sh(&t.repo, "git add -A && git commit -qm page");
+    let serve = ("serve", json!({ "op": "start", "command": format!("FILM='{}' node app.cjs", film.display()), "port": port }));
+    let look = |args: Value| ("look", args);
+    let page = |p: &str| format!("http://127.0.0.1:{port}/{p}");
+    let steps = tools(&[
+        serve.clone(),
+        look(json!({ "caption": "The box moves", "url": page("page.html"), "width": 800, "height": 400, "record": true,
+            "script": "document.querySelector('div').style.left = '600px'; await pause(1500); return 'moved'" })),
+        look(json!({ "caption": "No steps", "record": true })),
+        look(json!({ "caption": "Broken", "script": "nothing.here", "record": true })),
+        look(json!({ "caption": "Cut off", "script": "return await (await fetch('/close')).text()", "record": true })),
+        look(json!({ "caption": "Once more", "script": "return 'still works'", "record": true, "width": 391 })),
+        look(json!({ "caption": "Only a picture", "script": "return document.title" })),
+    ]);
+    let id = t.start(&steps, "code").await;
+    let r = t.done(&id).await;
+    let all = tool(&r, "look");
+    let out = |n: usize| all[n].output.clone().unwrap_or_default();
+    if out(0).contains("No Chrome") {
+        assert!(std::env::var("CI").is_err(), "CI has a browser");
+        return;
+    }
+    assert!(all[0].video && out(0).contains("The user can play the video") && out(0).contains("returned: \"moved\""), "{r:#?}");
+    assert!(all[1].ok == Some(false) && !all[1].video && out(1).contains("Give the script"), "{r:#?}");
+    assert!(all[2].ok == Some(false) && !all[2].video && out(2).contains("nothing is not defined"), "{r:#?}");
+    // It says so when there is no video, and the picture is there all the same.
+    assert!(all[3].ok == Some(true) && !all[3].video && out(3).contains("could not be recorded") && out(3).contains("closing"), "{r:#?}");
+    assert!(all[4].video && out(4).contains("still works"), "{r:#?}");
+    assert!(all[5].ok == Some(true) && !all[5].video && !out(5).contains("video"), "{r:#?}");
+    for m in [0, 3, 4, 5] {
+        assert!(t.engine.shot(&id, &all[m].id).unwrap().starts_with("data:image/png;base64,iVBOR"));
+    }
+    assert!(t.engine.video(&id, &all[5].id).is_err() && t.engine.video(&id, "../../config").is_err());
+    let video = t.engine.video(&id, &all[0].id).unwrap();
+
+    // Played back, it starts with the box on the left, ends with it on the right, and takes as long as the steps did.
+    std::fs::write(&film, &video).unwrap();
+    let play = "const v = document.querySelector('video'); const on = (e) => new Promise((ok, no) => { v.addEventListener(e, ok, { once: true }); setTimeout(() => no(new Error('no ' + e)), 20000); }); \
+        const ready = on('loadeddata'); v.src = await (await fetch('/video')).text(); await ready; \
+        const c = document.createElement('canvas'); [c.width, c.height] = [800, 400]; const g = c.getContext('2d'); \
+        const box = () => { g.drawImage(v, 0, 0); return [100, 700].map((x) => { const [r, , b] = g.getImageData(x, 200, 1, 1).data; return b > 150 && r < 90 ? 'box' : 'empty'; }).join(); }; \
+        const there = on('seeked'); v.currentTime = 0.01; await there; const first = box(); const ended = on('ended'); await v.play(); await ended; return [v.videoWidth, v.videoHeight, first, box(), v.currentTime].join(' ')";
+    let steps = tools(&[serve.clone(), look(json!({ "caption": "Played", "url": page("play.html"), "script": play }))]);
+    let r = t.done(&t.start(&steps, "code").await).await;
+    let said = tool(&r, "look")[0].output.clone().unwrap_or_default();
+    let (_, said) = said.split_once("returned: \"").unwrap_or_else(|| panic!("{r:#?}"));
+    let said: Vec<&str> = said.split('"').next().unwrap().split(' ').collect();
+    println!("{} of {} bytes: {said:?}", video.split(',').next().unwrap(), video.len() * 3 / 4);
+    assert_eq!(said[..4], ["800", "400", "box,empty", "empty,box"]);
+    // One second before the steps, one and a half of them and as much after. A busy computer takes longer.
+    let length: f64 = said[4].parse().unwrap();
+    assert!((3.5..15.0).contains(&length), "{length}");
+
+    // Claude Code gets the same through Tota's bridge.
+    let mut c = t.engine.config();
+    c.agent = "claude-code".into();
+    t.engine.save_config(c).unwrap();
+    let steps = tools(&[serve, look(json!({ "caption": "Claude's", "url": page("page.html"), "script": "await pause(200)", "record": true }))]);
+    let r = t.done(&t.start(&steps, "code").await).await;
+    let m = tool(&r, "look")[0];
+    assert!(r.model.as_deref().is_some_and(|m| m.starts_with("claude-code")) && m.video, "{r:#?}");
+    assert!(t.engine.video(&r.id, &m.id).unwrap().starts_with("data:video/"));
+
+    t.engine.delete(&id).await.unwrap();
+    assert!(!t.engine.paths.shots(&id).exists());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_project_is_set_up_without_anyone_watching() {
     let Some(t) = setup("setup-alone") else { return };

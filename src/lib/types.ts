@@ -21,6 +21,8 @@ export interface Message {
   tool?: string;
   output?: string;
   ok?: boolean;
+  /** There is a video with the picture it took. */
+  video?: boolean;
   change?: Change;
 }
 
