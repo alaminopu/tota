@@ -157,6 +157,40 @@ async fn what_was_discarded_or_deleted_starts_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn applied_files_reach_a_part_past_one_that_only_looked() {
+    let Some(t) = setup("research-chain") else { return };
+    let e = &t.engine;
+    let r = t.research(json!([part("Changes", "BUILD it", &[]), part("Looks", "ECHO looks", &[1]), part("Last", "ECHO last", &[2])]), |_| {}).await;
+    research::start(e, &r.id, &ids(&r)).await.unwrap();
+    let made = t.made(&r.id);
+    t.done(&made[0].id).await;
+    let c = e.changes(&made[0].id, false).await.unwrap();
+    e.apply(&made[0].id, &c.tree).await.unwrap();
+    assert!(t.done(&made[1].id).await.outcome.is_none());
+    let last = t.done(&made[2].id).await;
+    assert!(Path::new(last.worktree.as_ref().unwrap()).join("hello.txt").exists(), "{last:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_taken_off_the_list_holds_nobody() {
+    let Some(t) = setup("research-off") else { return };
+    let e = &t.engine;
+    let r = t.research(json!([part("Fails", "FAIL", &[]), part("Needs it", "ECHO on", &[1]), part("Late", "ECHO late", &[1])]), |_| {}).await;
+    let all = ids(&r);
+    research::start(e, &r.id, &all[..2]).await.unwrap();
+    let made = t.made(&r.id);
+    t.done(&made[0].id).await;
+    e.delete(&made[0].id).await.unwrap();
+    t.until(&made[1].id, "deleted", |r| r.lined() && r.line_why.contains("was deleted")).await;
+    // Nothing starts as if the deleted one had been done.
+    assert!(research::start(e, &r.id, &all[2..]).await.unwrap_err().contains("deleted"));
+    research::remove(e, &r.id, &all[0]).await.unwrap();
+    assert_eq!(t.done(&made[1].id).await.status, Status::Done);
+    research::start(e, &r.id, &all[2..]).await.unwrap();
+    assert_eq!(t.done(&t.made(&r.id)[1].id).await.status, Status::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn text_of_others_stays_marked_in_the_parts() {
     let Some(t) = setup("research-others") else { return };
     let e = &t.engine;

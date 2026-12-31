@@ -86,6 +86,9 @@ fn read(args: &Value, kept: &[Part]) -> Result<Vec<Part>, String> {
         all.push(kept.iter().find(same).cloned().unwrap_or(p));
     }
     all.retain(|p| !kept.iter().any(|k| k.id == p.id));
+    if kept.len() + all.len() > MOST {
+        return Err(format!("{} parts have started and stay, so there is room for {} new ones.", kept.len(), MOST.saturating_sub(kept.len())));
+    }
     Ok([kept, &all].concat())
 }
 
@@ -128,7 +131,13 @@ pub async fn remove(e: &Engine, id: &str, part: &str) -> Result<(), String> {
         all.remove(at);
         all.iter_mut().for_each(|p| p.needs.retain(|n| n != part));
         Ok(())
-    })
+    })?;
+    // Also those that wait in the queue already.
+    let waiting: Vec<String> = e.peek(|runs| runs.values().filter(|r| r.parent.as_deref() == Some(id) && r.part.as_ref().is_some_and(|p| p.needs.iter().any(|n| n == part))).map(|r| r.id.clone()).collect());
+    for w in waiting {
+        e.update(&w, |r| r.part.iter_mut().for_each(|p| p.needs.retain(|n| n != part)));
+    }
+    Ok(())
 }
 
 fn change(e: &Engine, id: &str, part: &str, f: impl FnOnce(&mut Vec<Part>, usize) -> Result<(), String>) -> Result<(), String> {
@@ -158,10 +167,11 @@ fn choose(parts: &[Part], ids: &[String], started: impl Fn(&str) -> bool) -> Res
         for need in p.needs.iter().filter_map(|n| parts.iter().find(|o| o.id == *n)) {
             if started(&need.id) || picked.contains(&need.id) {
                 needs.push(need.id.clone());
-            } else if need.run.is_none() {
-                return Err(format!("\u{201c}{}\u{201d} needs \u{201c}{}\u{201d}. Start that one too, or change what it needs.", p.title, need.title));
+            } else {
+                // Nobody knows how far a deleted task got, so the user decides.
+                let (gone, again) = if need.run.is_some() { (", whose task was deleted", " again") } else { ("", "") };
+                return Err(format!("\u{201c}{}\u{201d} needs \u{201c}{}\u{201d}{gone}. Start that one{again} too, or change what it needs.", p.title, need.title));
             }
-            // Else the user deleted its task, so there is nothing to wait for.
         }
         p.needs = needs;
     }
@@ -235,9 +245,24 @@ pub(crate) fn blocked(runs: &HashMap<String, Run>, r: &Run) -> Option<String> {
     Some(if rank == 0 { format!("{why}, so this does not start by itself") } else { why })
 }
 
-/// What a task needs was applied to the user's files. It starts from those, or it would not have it.
+/// What this task builds on. Behind one that satisfies `past` is also what that one needed itself.
+fn behind<'a>(runs: &'a HashMap<String, Run>, r: &Run, past: &impl Fn(&Run) -> bool) -> Vec<&'a Run> {
+    let mut all: Vec<&Run> = vec![];
+    for x in r.part.iter().flat_map(|p| &p.needs).filter_map(|n| made(runs, r.parent.as_deref(), n)) {
+        // First what came first.
+        let before = if past(x) { behind(runs, x, past) } else { vec![] };
+        for x in before.into_iter().chain([x]) {
+            if !all.iter().any(|a| a.id == x.id) {
+                all.push(x);
+            }
+        }
+    }
+    all
+}
+
+/// Something this builds on was applied to the user's files. It starts from those, or it would not have it.
 pub(crate) fn needs_files(e: &Engine, r: &Run) -> bool {
-    e.peek(|runs| r.part.as_ref().is_some_and(|p| p.needs.iter().filter_map(|n| made(runs, r.parent.as_deref(), n)).any(|x| x.outcome.as_deref() == Some("applied"))))
+    e.peek(|runs| behind(runs, r, &|_| true).iter().any(|x| x.outcome.as_deref() == Some("applied")))
 }
 
 /// For the instructions of a research that has parts, and of a task that was made from one.
@@ -258,7 +283,8 @@ pub fn guidance(e: &Engine, r: &Run) -> String {
                 _ => format!("- \"{title}\": {}. Look whether what it changed is in your copy.\n", threads::state(x)),
             }
         };
-        r.part.iter().flat_map(|p| &p.needs).filter_map(|n| made(runs, r.parent.as_deref(), n)).map(one).collect::<String>()
+        // One that changed nothing only passes on what it had. The pull request of any other has that in it.
+        behind(runs, r, &|x| x.published_sha.is_none()).into_iter().map(one).collect::<String>()
     });
     if needs.is_empty() {
         return needs;
@@ -325,6 +351,10 @@ mod tests {
         assert_eq!(new.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["A", "New", "Last"]);
         assert_eq!(new[0], old[0]);
         assert_eq!(new[2].needs, [new[1].id.clone(), new[0].id.clone()]);
+        // They count too.
+        let many = |n: usize| (0..n).map(|i| part(&format!("P{i}"), &[])).collect::<Vec<_>>();
+        assert_eq!(hand_in(&many(MOST - 1), &old[..1]).unwrap().len(), MOST);
+        assert!(hand_in(&many(MOST), &old[..1]).unwrap_err().contains("room for 11"));
     }
 
     #[test]
@@ -342,7 +372,8 @@ mod tests {
         assert!(choose(&all, &["gone".into()], |_| false).is_err());
         // The user deleted the task of the first one.
         all[0].run = Some("run-1".into());
-        assert!(choose(&all, &id[1..2], |_| false).unwrap()[0].needs.is_empty());
+        assert!(choose(&all, &id[1..2], |_| false).unwrap_err().contains("deleted"));
+        assert_eq!(ids(&choose(&all, &id[..2], |_| false).unwrap()), id[..2]);
     }
 
     fn run(id: &str, status: &str, line: Option<u64>, part: Option<(&str, &[&str])>) -> (String, Run) {
@@ -376,6 +407,18 @@ mod tests {
         let mut runs = HashMap::from([run("one", "done", None, Some(("p1", &[]))), run("two", "queued", Some(2), Some(("p2", &["p1"])))]);
         runs.get_mut("one").unwrap().parent = Some("another".into());
         assert!(blocked(&runs, &runs["two"]).unwrap().contains("deleted"));
+    }
+
+    #[test]
+    fn what_a_part_builds_on_goes_past_one_that_changed_nothing() {
+        let mut runs = HashMap::from([run("a", "done", None, Some(("a", &[]))), run("b", "done", None, Some(("b", &["a"]))), run("c", "done", None, Some(("c", &["a", "b"]))), run("d", "queued", Some(1), Some(("d", &["c"])))]);
+        let of = |runs: &HashMap<String, Run>, past: &dyn Fn(&Run) -> bool| behind(runs, &runs["d"], &past).iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(of(&runs, &|_| true), ["a", "b", "c"]);
+        assert_eq!(of(&runs, &|_| false), ["c"]);
+        runs.get_mut("b").unwrap().published_sha = Some("sha".into());
+        assert_eq!(of(&runs, &|x| x.published_sha.is_none()), ["a", "b", "c"], "c needs a by itself");
+        runs.get_mut("c").unwrap().published_sha = Some("sha".into());
+        assert_eq!(of(&runs, &|x| x.published_sha.is_none()), ["c"]);
     }
 
     #[test]

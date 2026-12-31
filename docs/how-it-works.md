@@ -31,7 +31,7 @@ It ends with the work split into up to 12 parts, in the task's **Parts** tab. Ea
 
 - Each part becomes a sub-thread in the project's queue, with the access that new Code tasks have there. The list then shows whether it waits, works, needs you or is done, and a click opens it. A part never gets a second task, unless you deleted the first one.
 - A part waits until the ones it needs are done: applied, with a pull request, or finished without changes. While one of them waits for your decision, the rest of the queue goes on.
-- If an earlier part failed or was stopped, discarded or deleted, what needs it does not start by itself, and the list says why. Try the earlier one again, or open the part and choose **Start now**.
+- If an earlier part failed or was stopped, discarded or deleted, what needs it does not start by itself, and the list says why. Try the earlier one again, take it off the list, or open the part and choose **Start now**.
 - What you applied but did not commit is in the copy of the parts that need it, with your other uncommitted changes. If the earlier part has a pull request that is not merged, the agent is told which commit to build on.
 - Ask for changes to the design or the parts in the same task. A new list replaces the parts that have not started, also what you edited in them.
 
