@@ -1478,6 +1478,7 @@ async function connect(b: Browser): Promise<void> {
 			await wait(500);
 			let answer = "";
 			let video: string | undefined;
+			let runaway = false;
 			let film: (() => Promise<string>) | undefined;
 			const failed = (e: any) => (answer += `\nThe video could not be recorded: ${e.message}. The user has only the picture.`);
 			if (p.record) {
@@ -1489,7 +1490,8 @@ async function connect(b: Browser): Promise<void> {
 				const r = await call("Runtime.evaluate", { expression: script, awaitPromise: true, returnByValue: true, userGesture: true }, VIDEO.script + (film ? 2000 : 0)).catch(async (e) => {
 					// What was recorded until then is worth more than nothing.
 					if (film && e.message === LATE) {
-						answer += `\nThe script took more than ${VIDEO.script / 1000} seconds, so the video ends there. Show fewer steps, or wait less.`;
+						runaway = true;
+						answer += `\nThe script took more than ${VIDEO.script / 1000} seconds, so the video ends there, and the page was loaded again to end it. Show fewer steps, or wait less.`;
 						return { result: {} };
 					}
 					await film?.().catch(() => {});
@@ -1508,6 +1510,12 @@ async function connect(b: Browser): Promise<void> {
 			}
 			const at = (await call("Runtime.evaluate", { expression: "location.href + ' · ' + document.title" })).result.value;
 			const png = (await call("Page.captureScreenshot", { format: "png" })).data;
+			if (runaway) {
+				// Nothing else surely ends a script that waits in between, and it would get in the way of the next one.
+				const before = loads;
+				await call("Page.reload");
+				for (let i = 0; i < 200 && loads === before; i++) await wait(100);
+			}
 			const wrong = errors.length ? `\nErrors in its console:\n${[...new Set(errors)].slice(0, 20).join("\n")}`.slice(0, 4000) : "\nNo errors in its console.";
 			return { said: `${at}${answer}${wrong}`, png, video };
 		} finally {

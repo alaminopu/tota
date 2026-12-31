@@ -154,7 +154,7 @@ async fn a_recording_that_takes_too_long_is_kept_until_there() {
     if inside_a_task() {
         return;
     }
-    let one = async |name: &str, script: &str| {
+    let one = async |name: &str, script: &str, after: &str| {
         let t = setup(name)?;
         let port = free_port();
         std::fs::write(t.repo.join("app.cjs"), "require('http').createServer((q, r) => r.end('<title>Box</title>box')).listen(process.env.PORT, '127.0.0.1')").unwrap();
@@ -162,6 +162,7 @@ async fn a_recording_that_takes_too_long_is_kept_until_there() {
         let steps = tools(&[
             ("serve", json!({ "op": "start", "command": "node app.cjs", "port": port })),
             ("look", json!({ "caption": "Long", "url": format!("http://127.0.0.1:{port}/"), "record": true, "script": script })),
+            ("look", json!({ "caption": "After", "script": after })),
         ]);
         let id = t.start(&steps, "code").await;
         let r = t.done(&id).await;
@@ -172,12 +173,15 @@ async fn a_recording_that_takes_too_long_is_kept_until_there() {
             return None;
         }
         assert!(m.ok == Some(true) && m.video && t.engine.shot(&id, &m.id).is_ok() && t.engine.video(&id, &m.id).is_ok(), "{r:#?}");
-        Some(said)
+        Some((said, tool(&r, "look")[1].output.clone().unwrap_or_default()))
     };
-    let (full, endless) = tokio::join!(one("full", "for (let i = 0; i < 30; i++) await pause(); return 'all of it'"), one("endless", "for (;;) await pause()"));
-    if let (Some(full), Some(endless)) = (full, endless) {
+    let (full, endless) = tokio::join!(one("full", "window.n = 0; for (let i = 0; i < 30; i++) await pause(), n++; return 'all of it'", "return n"),
+        // It would go on in the page while the next one runs.
+        one("endless", "window.n = 0; for (;;) await pause(200), window.n++", "const at = window.n; await pause(1000); return at === window.n ? 'ended' : 'goes on'"));
+    if let (Some((full, kept)), Some((endless, after))) = (full, endless) {
         assert!(full.contains("all of it") && !full.contains("ends there"), "{full}");
         assert!(endless.contains("the video ends there") && endless.contains("can play the video"), "{endless}");
+        assert!(kept.contains("returned: 30") && after.contains("returned: \"ended\""), "{kept} {after}");
     }
 }
 
