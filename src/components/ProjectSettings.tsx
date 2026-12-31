@@ -8,9 +8,10 @@ import { CLAUDE_CODE, CLAUDE_MODELS, modelName } from '../lib/agent';
 import { api } from '../lib/api';
 import { LEVELS } from '../lib/desk';
 import { isActive, timeAgo } from '../lib/format';
+import { usualOf } from '../lib/flow';
 import { retie, shortKey, tied, type Tie } from '../lib/projects';
 import { LEVEL_MARKS, Levels, ROWS } from './Automation';
-import { ACCESS } from './Composer';
+import { ACCESS, FlowPicker } from './Composer';
 import Logo from './Logo';
 import { Act, Bits, Head, Hint, type Tone } from './marks';
 import Picker from './Picker';
@@ -160,6 +161,9 @@ export default function ProjectSettings({ tota, ws, onOpen, onAutomation, onRemo
             options={(Object.keys(ACCESS) as Access[]).map((a) => ({ value: a, label: ACCESS[a].label, icon: ACCESS[a].icon, note: ACCESS[a].note.code }))}
             onChange={(access) => void set({ access })}
           />
+        </Setting>
+        <Setting icon={Workflow} tone="sage" title="Workflow" more="What a new task goes through before its pull request. You choose another for a single task in its box, and change the workflows in Settings, Workflows.">
+          <FlowPicker tota={tota} label="Workflow" value={usualOf(c, ws.path)} onChange={(workflow) => void set({ workflow })} />
         </Setting>
         <Setting icon={Cpu} tone="violet" title="Model">
           <Picker

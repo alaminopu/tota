@@ -72,3 +72,13 @@ test('a routine that plans the day is known by what it does, not only by its nam
   expect(plans({ title: 'x', instruction: 'x', startsWork: true })).toBe(true);
   expect(plans({ title: 'Weekly summary', instruction: 'Sum up the week' })).toBe(false);
 });
+
+test('a template keeps everything it says', async () => {
+  const { TEMPLATES, fill, blank } = await import('../src/components/RoutinesView');
+  for (const t of TEMPLATES) {
+    const { name, trigger, ...rest } = t;
+    const r = fill({ ...blank('/shop'), title: 'Old', workflow: 'none' }, t);
+    expect({ name, ...r, trigger: r.trigger }).toMatchObject({ name, ...rest, trigger, workspace: '/shop' });
+    if (!t.workflow) expect(r.workflow).toBe(blank('/shop').workflow);
+  }
+});

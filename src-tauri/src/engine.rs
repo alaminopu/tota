@@ -93,7 +93,7 @@ pub struct StartRequest {
     pub report_to: Vec<String>,
     /// Wait in the project's queue instead of starting right away.
     pub queue: bool,
-    /// The workflow for a Code task: feature or bug. Empty: none. See `flow`.
+    /// The workflow for a Code task, by its id. `usual`: the project's. Empty: none. See `workflow`.
     pub flow: String,
 }
 
@@ -266,6 +266,7 @@ impl Engine {
     fn keep_config(&self, now: &mut Config, mut cfg: Config) -> Result<(), String> {
         cfg.version = 2;
         cfg.rev = now.rev + 1;
+        crate::workflow::tidy(&mut cfg.workflows);
         cfg.max_concurrent = cfg.max_concurrent.clamp(1, 10);
         cfg.max_steps_per_run = cfg.max_steps_per_run.clamp(1, 2000);
         if !cfg.daily_cap_usd.is_finite() || cfg.daily_cap_usd < 0.0 {
@@ -481,7 +482,7 @@ impl Engine {
         let title = Some(req.title.trim())
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| prompt.lines().next().unwrap_or("Task"));
-        let flow = if edits && req.mode == "code" && !req.sets_up { crate::flow::Flow::new(&req.flow) } else { None };
+        let flow = (edits && req.mode == "code" && !req.sets_up).then(|| crate::workflow::find(&self.config(), &ws.path, &req.flow)).flatten().map(crate::flow::Flow::new);
         let model = req.model.filter(|m| !m.trim().is_empty()).or_else(|| self.own_model(&ws.path));
         if !req.queue {
             // What is in the way now may be over when its turn comes.
@@ -1310,6 +1311,9 @@ impl Engine {
 
     /// Have someone who has not seen the conversation look at the change.
     pub(crate) async fn review(self: &Arc<Self>, id: &str, question: &str, rx: &mut Inbox) -> Result<(), End> {
+        // It can have a model of its own, which may be billed where the task's is not.
+        let r = self.get_run(id).map_err(End::Failed)?;
+        self.check_can_run_with(model_of(&r, true)).map_err(End::Failed)?;
         match self.work(id, rx, &mut None, Some(question)).await {
             End::Finished => Ok(()),
             end => Err(end),
@@ -1319,7 +1323,7 @@ impl Engine {
     /// The user does not want to wait for the tests or the review.
     pub fn skip(&self, id: &str) -> Result<(), String> {
         use crate::flow::State;
-        let at = |r: &Run| r.active() && r.flow.as_ref().is_some_and(|f| ["test", "review"].iter().any(|s| f.state(s) == Some(State::Now)));
+        let at = |r: &Run| r.active() && r.flow.as_ref().is_some_and(|f| f.state("test") == Some(State::Now) || f.at_review().is_some());
         // Noted first, so it is known by the time the step ends.
         if self.update(id, |r| at(r) && r.flow.as_mut().is_some_and(|f| std::mem::replace(&mut f.skip, true) || f.skip)) == Some(true) && self.command(id, Cmd::Skip) {
             return Ok(());
@@ -1487,7 +1491,8 @@ impl Engine {
             system_prompt(r, &cfg, &services, offers) + &crate::flow::guidance(r) + &threads::guidance(self, r) + &own::guidance(self, r) + &crate::pages::guidance(r) + &crate::plan::guidance(r) + &crate::care::guidance(r) + &crate::howto::guidance(r, &howto)
         };
         let session = r.session_file.as_deref().filter(|_| !reviewing).filter(|f| Path::new(f).exists());
-        let claude = self.claude_model(r.model.as_deref());
+        let own = model_of(r, reviewing);
+        let claude = self.claude_model(own);
         let name = if claude.is_some() { "Claude Code" } else { "pi" };
         let mut cmd = if let Some(model) = claude {
             claude_code::worker(claude_code::Job {
@@ -1522,8 +1527,8 @@ impl Engine {
             if let Some(f) = session {
                 cmd.arg("--session").arg(f);
             }
-            let model = match &r.model {
-                Some(m) => Some(m.clone()),
+            let model = match own {
+                Some(m) => Some(m.to_string()),
                 None => crate::pi_config::automatic_model().await,
             };
             if let Some(m) = model {
@@ -1565,7 +1570,7 @@ impl Engine {
             crate::job::hold(pid, h);
         }
         self.pids.lock().unwrap().insert(id.into(), pid);
-        let free = self.on_plan(r.model.as_deref());
+        let free = self.on_plan(model_of(&r, reviewing));
         let mut stdin = child.stdin.take();
         let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
         let mut stderr = child.stderr.take().expect("piped");
@@ -3196,6 +3201,12 @@ fn can_branch(ws: &git::Workspace) -> Result<(), String> {
 
 /// How often Autopilot tries to fix failing checks before it stops.
 const MAX_FIXES: u32 = 3;
+
+/// The model of the agent that does the work, or of the one that looks at it now.
+fn model_of(r: &Run, reviewing: bool) -> Option<&str> {
+    let own = r.flow.as_ref().filter(|_| reviewing).and_then(crate::flow::Flow::at_review).map(|r| r.model.as_str());
+    own.filter(|m| !m.is_empty()).or(r.model.as_deref())
+}
 
 fn system_prompt(r: &Run, cfg: &Config, services: &[String], offers: &[Offer]) -> String {
     let mut p = String::from("You are working inside Tota, a desktop app where a developer hands you tasks and reviews the result.\n");

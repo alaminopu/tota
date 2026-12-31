@@ -4,6 +4,7 @@ pub mod day;
 pub mod desk;
 pub mod engine;
 pub mod flow;
+pub mod workflow;
 pub mod git;
 pub mod gitlab;
 pub mod howto;

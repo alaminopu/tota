@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, AppWindow, Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Keyboard, Layers, Monitor, Moon, Palette, Plug, Repeat, ScrollText, ShieldCheck, Sun, Zap, type LucideIcon } from 'lucide-react';
+import { Activity, AppWindow, Bell, BellRing, Bot, Box, Coins, FileWarning, Footprints, Keyboard, Layers, Monitor, Moon, Palette, Plug, Repeat, ScrollText, ShieldCheck, Sun, Workflow, Zap, type LucideIcon } from 'lucide-react';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { money } from '../lib/format';
@@ -9,12 +9,14 @@ import AgentTab from './AgentTab';
 import AutomationTab from './Automation';
 import IntegrationsView, { type InboxSource } from './IntegrationsView';
 import { Head, type Tone } from './marks';
+import WorkflowsTab from './Workflows';
 import { Rules } from './ProjectSettings';
 import { radio, radioKeys, SavedInput, Setting, Toggle, useMarker } from './ui';
 
-export type SettingsTab = 'agent' | 'automation' | 'integrations' | 'rules' | 'limits' | 'appearance' | 'activity';
+export type SettingsTab = 'agent' | 'workflows' | 'automation' | 'integrations' | 'rules' | 'limits' | 'appearance' | 'activity';
 export const TABS: [SettingsTab, string, LucideIcon, Tone][] = [
   ['agent', 'Agent', Bot, 'blue'],
+  ['workflows', 'Workflows', Workflow, 'sage'],
   ['automation', 'Automation', Zap, 'violet'],
   ['integrations', 'Integrations', Plug, 'sage'],
   ['rules', 'Rules', ScrollText, 'blue'],
@@ -60,6 +62,7 @@ export default function SettingsView({
         ))}
       </div>
       {tab === 'agent' && <AgentTab tota={tota} />}
+      {tab === 'workflows' && <WorkflowsTab tota={tota} />}
       {tab === 'automation' && <AutomationTab tota={tota} onProject={onProject} />}
       {tab === 'integrations' && <IntegrationsView tota={tota} source={source} onSource={onSource} />}
       {tab === 'rules' && <RulesTab tota={tota} />}

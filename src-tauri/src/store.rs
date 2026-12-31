@@ -45,6 +45,8 @@ pub struct Config {
     /// For Claude Code. Empty: its own choice.
     pub claude_model: String,
     pub claude_effort: String,
+    /// Workflows the user made or changed. See `workflow`.
+    pub workflows: Vec<crate::workflow::Workflow>,
     /// What Tota does by itself with the user's work.
     pub desk: DeskConfig,
     /// Inbox items the user put away, and when. Newer activity brings them back.
@@ -82,6 +84,7 @@ impl Default for Config {
             agent: String::new(),
             claude_model: String::new(),
             claude_effort: String::new(),
+            workflows: vec![],
             desk: DeskConfig::default(),
             inbox_dismissed: BTreeMap::new(),
         }
@@ -122,6 +125,8 @@ pub struct DeskConfig {
     pub projects: BTreeMap<String, String>,
     /// What the user wants done for each kind of work, by the names of the levels (`reviews`, `errors`).
     pub notes: BTreeMap<String, String>,
+    /// The workflow of the tasks for issues and errors, by those names. Unset: the project's for issues, Bug fix for errors.
+    pub workflows: BTreeMap<String, String>,
     /// The user's own Slack member id.
     pub slack_user: String,
     /// List direct messages too, and new replies in threads the user wrote in. They never start a task by themselves.
@@ -141,6 +146,7 @@ impl Default for DeskConfig {
             per_day: 12,
             projects: BTreeMap::new(),
             notes: BTreeMap::new(),
+            workflows: BTreeMap::new(),
             slack_user: String::new(),
             slack_direct: true,
             slack_threads: true,
@@ -219,6 +225,8 @@ pub struct WorkspaceConfig {
     pub model: String,
     /// What a new Code task may do, as the task box calls it. Empty: edit.
     pub access: String,
+    /// The workflow of a new Code task. Empty: Feature. `none`: none.
+    pub workflow: String,
     /// Reviews of pull requests from this repository run their code. See `tryout`.
     pub run_reviews: bool,
     /// It was just added, and waits to be set up.
@@ -415,6 +423,8 @@ pub struct Routine {
     pub mode: String,
     /// For Code: open and look after the pull request without asking.
     pub autopilot: bool,
+    /// For Code: a workflow. Empty: none.
+    pub workflow: String,
     /// For Ask: what it picks from the user's day starts without asking.
     pub starts_work: bool,
     pub created_at: u64,

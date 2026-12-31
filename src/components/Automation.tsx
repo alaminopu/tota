@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { AtSign, Bug, CalendarCheck, CircleDot, FilePen, Folder, FolderCog, GitPullRequest, NotebookPen, NotebookText, Power, PowerOff, SearchCheck, Sparkles, Workflow, Zap, type LucideIcon } from 'lucide-react';
+import { AtSign, Bug, CalendarCheck, CircleDot, FilePen, Folder, FolderCog, GitBranch, GitPullRequest, NotebookPen, NotebookText, Power, PowerOff, SearchCheck, Sparkles, Workflow, Zap, type LucideIcon } from 'lucide-react';
 import type { DeskConfig, Level, WorkLevels } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { LEVEL_NOTES, LEVELS } from '../lib/desk';
 import { baseName } from '../lib/format';
 import { homeName, homeOf, projectFor } from '../lib/projects';
+import { USUAL } from '../lib/flow';
+import { FlowPicker } from './Composer';
 import Logo from './Logo';
 import { Head, type Tone } from './marks';
 import Picker from './Picker';
@@ -151,6 +153,15 @@ export default function AutomationTab({ tota, onProject }: { tota: Tota; onProje
       <Head icon={Zap} tone="violet">How far it goes</Head>
       <div className={`panel ${c.desk.on ? '' : 'asleep'}`}>
         <Levels desk={c.desk} set={(change) => void set(change)} notes={c.desk.notes} onNotes={(n) => void tota.updateConfig((now) => ({ desk: { ...now.desk, notes: { ...now.desk.notes, ...n } } }))} />
+      </div>
+      <Head icon={GitBranch} tone="sage">What its changes go through</Head>
+      <div className="panel">
+        <Setting icon={CircleDot} tone="amber" title="Workflow for issues" more="A workflow has a change tested and reviewed before you see it. That costs more than one agent alone.">
+          <FlowPicker usual tota={tota} label="Workflow for issues" value={c.desk.workflows?.issues || USUAL} onChange={(issues) => void tota.updateConfig((now) => ({ desk: { ...now.desk, workflows: { ...now.desk.workflows, issues } } }))} />
+        </Setting>
+        <Setting icon={Bug} tone="coral" title="Workflow for errors">
+          <FlowPicker usual tota={tota} label="Workflow for errors" value={c.desk.workflows?.errors || 'bug'} onChange={(errors) => void tota.updateConfig((now) => ({ desk: { ...now.desk, workflows: { ...now.desk.workflows, errors } } }))} />
+        </Setting>
       </div>
       {own.length > 0 && (
         <p className="foot-note">

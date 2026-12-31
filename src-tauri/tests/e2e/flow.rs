@@ -2,7 +2,8 @@
 
 use super::*;
 use std::collections::HashMap;
-use tota_lib::flow::{Flow, MAX_ROUNDS, Next, State};
+use tota_lib::flow::{Flow, Next, State};
+use tota_lib::workflow::{Review, Workflow};
 use tota_lib::howto;
 
 /// How many reviews each scenario had.
@@ -276,19 +277,24 @@ async fn the_user_can_step_in_during_the_review() {
 
 use stateright::{Checker, Model, Property};
 
-/// Any agent, any test, any reviewer and any user, against the real rules.
-struct Rules;
+/// Any agent, any test, any reviewers and any user, against the real rules, for any workflow.
+struct Rules {
+    test: bool,
+    reviews: u8,
+    rounds: u32,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Now {
     files: u8,
-    /// tested, reviewed, passed, failed, trouble, held, round
-    flow: (String, String, String, String, String, String, u32),
+    /// tested, reviews, passed, failed, trouble, held, round
+    flow: (String, std::collections::BTreeMap<String, String>, String, String, String, String, u32),
     agent: bool,
     messages: u8,
     /// The files that a test, or a reviewer, really said yes to.
     test_said_yes: u32,
-    reviewer_said_yes: u32,
+    /// For each reviewer.
+    reviewer_said_yes: Vec<u32>,
     /// Files something was wrong with, until the user has a word.
     said_no: u32,
     turns: u8,
@@ -306,16 +312,19 @@ enum Does {
 
 const FILES: u8 = 6;
 
+impl Rules {
+    fn flow(&self, s: &Now) -> Flow {
+        let (tested, reviews, passed, failed, trouble, held, round) = s.flow.clone();
+        let by = Workflow { test: self.test, rounds: self.rounds, reviews: (0..self.reviews).map(|n| Review { id: n.to_string(), ..Default::default() }).collect(), ..Default::default() };
+        Flow { tested, reviews, passed, failed, trouble, held, round, ..Flow::new(by) }
+    }
+    fn next(&self, s: &Now) -> Next {
+        self.flow(s).next(&s.files.to_string())
+    }
+}
 impl Now {
-    fn rules(&self) -> Flow {
-        let (tested, reviewed, passed, failed, trouble, held, round) = self.flow.clone();
-        Flow { tested, reviewed, passed, failed, trouble, held, round, ..Flow::new("feature").unwrap() }
-    }
     fn keep(&mut self, f: Flow) {
-        self.flow = (f.tested, f.reviewed, f.passed, f.failed, f.trouble, f.held, f.round);
-    }
-    fn next(&self) -> Next {
-        self.rules().next(&self.files.to_string())
+        self.flow = (f.tested, f.reviews, f.passed, f.failed, f.trouble, f.held, f.round);
     }
 }
 
@@ -324,7 +333,7 @@ impl Model for Rules {
     type Action = Does;
 
     fn init_states(&self) -> Vec<Now> {
-        vec![Now { files: 0, flow: Default::default(), agent: true, messages: 0, test_said_yes: 0, reviewer_said_yes: 0, said_no: 0, turns: 0 }]
+        vec![Now { files: 0, flow: Default::default(), agent: true, messages: 0, test_said_yes: 0, reviewer_said_yes: vec![0; self.reviews as usize], said_no: 0, turns: 0 }]
     }
 
     fn actions(&self, s: &Now, out: &mut Vec<Does>) {
@@ -335,7 +344,7 @@ impl Model for Rules {
             }
             return;
         }
-        match s.next() {
+        match self.next(s) {
             Next::Test | Next::Review => {
                 out.push(Does::Good);
                 for what in 0..2 {
@@ -352,25 +361,26 @@ impl Model for Rules {
 
     fn next_state(&self, s: &Now, a: Does) -> Option<Now> {
         let mut n = s.clone();
-        let mut f = s.rules();
+        let mut f = self.flow(s);
         let tree = s.files.to_string();
         match a {
             Does::Changes => (n.files, n.agent) = (s.files + 1, false),
             Does::Nothing => n.agent = false,
-            Does::Good if s.next() == Next::Test => {
+            Does::Good if self.next(s) == Next::Test => {
                 f.tested = tree;
                 n.test_said_yes |= 1 << s.files;
             }
             Does::Good => {
-                f.reviewed = tree;
-                n.reviewer_said_yes |= 1 << s.files;
+                let who = f.reviewer(&tree).unwrap().id.clone();
+                n.reviewer_said_yes[who.parse::<usize>().unwrap()] |= 1 << s.files;
+                f.reviews.insert(who, tree);
             }
             Does::Bad { what, again } => {
                 n.agent = f.fail(&tree, &what.to_string(), again).is_ok();
                 n.turns += n.agent as u8;
                 n.said_no |= 1 << s.files;
             }
-            Does::Moves if s.next() == Next::Stuck => f.held = "nothing changed".into(),
+            Does::Moves if self.next(s) == Next::Stuck => f.held = "nothing changed".into(),
             Does::Moves => f.passed = tree,
             Does::Writes => {
                 f.heard();
@@ -383,25 +393,28 @@ impl Model for Rules {
 
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
-            Property::always("only what was tested and reviewed passes", |_, s: &Now| {
+            Property::always("only what was tested and seen by every reviewer passes", |m: &Self, s: &Now| {
                 let ok = |yes: u32| s.flow.2.parse::<u8>().map_or(true, |t| yes >> t & 1 == 1);
-                ok(s.test_said_yes) && ok(s.reviewer_said_yes)
+                (!m.test || ok(s.test_said_yes)) && s.reviewer_said_yes.iter().all(|y| ok(*y))
             }),
             Property::always("nobody is asked again until they say yes", |_, s: &Now| s.flow.2.parse::<u8>().map_or(true, |t| s.said_no >> t & 1 == 0)),
-            Property::always("it goes back a few times at most", |_, s: &Now| s.turns as u32 <= MAX_ROUNDS),
+            Property::always("it goes back a few times at most", |m: &Self, s: &Now| s.turns as u32 <= m.rounds),
             Property::always("nothing passes while it waits for the user", |_, s: &Now| s.flow.5.is_empty() || s.flow.2 != s.files.to_string() || s.flow.3 != s.flow.2),
             // With nobody writing, it always ends: passed, or the user is asked.
-            Property::eventually("it comes to an end", |_, s: &Now| !s.agent && s.next() == Next::Rest),
-            Property::sometimes("something passes after three rounds", |_, s: &Now| s.flow.6 == MAX_ROUNDS && s.flow.2 == s.files.to_string()),
+            Property::eventually("it comes to an end", |m: &Self, s: &Now| !s.agent && m.next(s) == Next::Rest),
+            Property::sometimes("something passes, however often it may go back", |m: &Self, s: &Now| (s.flow.6 == m.rounds || !m.test && m.reviews == 0) && s.flow.2 == s.files.to_string()),
         ]
     }
 }
 
 #[test]
 fn nothing_slips_through_in_any_order() {
-    let c = Rules.checker().threads(4).spawn_bfs().join();
-    c.assert_properties();
-    assert!(c.unique_state_count() > 1_000, "{}", c.unique_state_count());
+    // As Tota brings it, and what the user can make of it.
+    for (test, reviews, rounds) in [(true, 1, 3), (true, 2, 2), (false, 2, 1), (false, 1, 4), (true, 0, 3), (false, 0, 3)] {
+        let c = Rules { test, reviews, rounds }.checker().threads(4).spawn_bfs().join();
+        c.assert_properties();
+        assert!(c.unique_state_count() > if test || reviews > 0 { 1_000 } else { 10 }, "{}", c.unique_state_count());
+    }
 }
 
 /// Bugs that a review of this code found, and what is like them.
@@ -461,6 +474,48 @@ async fn each_round_may_be_reminded_of_the_check() {
     }
     let r = t.done(&id).await;
     assert!(!r.flow.as_ref().unwrap().passed.is_empty() && reviews("nudge") == 2, "{r:#?}");
+}
+
+/// A workflow of the user's own: other reviewers, in their order, with their own instructions, and one round.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_can_be_made_ones_own() {
+    let Some(t) = setup("flow-own") else { return };
+    t.checks_with("exit 1").await;
+    let look = |id: &str, name: &str, notes: &str| Review { id: id.into(), name: name.into(), notes: notes.into(), ..Default::default() };
+    let mine = Workflow {
+        id: "careful".into(), name: "Careful".into(), notes: "Say hello in every file.".into(), test: false, rounds: 1,
+        reviews: vec![look("security", "Security", "Look for leaks."), look("review", "Review", "")], ..Default::default()
+    };
+    let mut c = t.engine.config();
+    c.workflows = vec![mine];
+    c.workspaces.entry(t.place().await).or_default().workflow = "careful".into();
+    t.engine.save_config(c).unwrap();
+    let leaves_out = json!([["submit_verdict", { "summary": "Read it.", "points": [], "findings": [] }]]);
+    let work = json!([[plan(), write("a.txt", "bad\n")], [write("a.txt", "good\n")]]);
+    let id = t.flows(&flow("own", work, json!([wrong("Leaks", false), fine(), leaves_out])), |r| r.flow = "usual".into()).await;
+    // It keeps the workflow it began with, whatever happens to that.
+    let mut c = t.engine.config();
+    c.workflows.clear();
+    t.engine.save_config(c).unwrap();
+    let r = t.done(&id).await;
+    let f = r.flow.as_ref().unwrap();
+    assert_eq!(f.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["plan", "code", "security", "review", "fix", "pr"]);
+    // The failing check is not part of it, and both saw the files that passed.
+    assert!(!f.passed.is_empty() && r.messages.iter().all(|m| m.tool.as_deref() != Some("check")), "{r:#?}");
+    assert_eq!((reviews("own"), f.round, state(&r, "security"), state(&r, "review")), (3, 1, State::Done, State::Done));
+    let order: Vec<_> = marks(&r).into_iter().filter(|(s, _)| *s != "plan").collect();
+    assert_eq!(order, [("security", State::Now), ("security", State::Failed), ("security", State::Now), ("security", State::Done), ("review", State::Now), ("review", State::Done)]);
+    // What the first one proved still stands.
+    assert!(f.goals.iter().all(|g| g.met == "yes"), "{:?}", f.goals);
+
+    // One round is one round.
+    let mut c = t.engine.config();
+    c.workflows = vec![Workflow { rounds: 1, test: false, ..Default::default() }];
+    t.engine.save_config(c).unwrap();
+    let work = json!([[plan(), write("a.txt", "1\n")], [write("a.txt", "2\n")]]);
+    let id = t.flows(&flow("once", work, json!([wrong("One", false), wrong("Two", false)])), |_| {}).await;
+    let r = t.done(&id).await;
+    assert!(r.flow.as_ref().unwrap().held.contains("went back once"), "{:?}", r.flow);
 }
 
 /// Both workflows with the real pi and the model it is set up with, which costs money. Run it alone:
