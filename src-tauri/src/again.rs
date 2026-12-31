@@ -28,19 +28,25 @@ pub async fn gather(e: &Engine, r: &Run) {
     };
     // Its own report is an earlier one too, once there are new commits. One that ran the code stays with its commit.
     let moved = async {
-        // If that can't be told there may be some, and then nothing is left out.
-        r.report.is_some() && r.tries.is_none() && integrations::pr_head(e, &src.url, repo).await.is_none_or(|h| r.reviewed_sha.as_ref() != Some(&h))
+        if r.report.is_none() || r.tries.is_some() {
+            return Some(false);
+        }
+        integrations::pr_head(e, &src.url, repo).await.map(|h| r.reviewed_sha.as_ref() != Some(&h))
     };
     let (talks, moved) = tokio::join!(talks, moved);
     let known = |kind: &str| r.before.items.iter().filter(|i| i.kind == kind).cloned().collect::<Vec<_>>();
     let others = e.runs_where(|o| o.id != r.id && o.mode == "review" && o.report.is_some() && o.source.as_ref().is_some_and(|s| s.url == src.url));
     // About the same commit its own findings are not from before, and what it was given then still is.
-    let own = r.report.clone().map(|own| if moved { own } else { Report { earlier: known("finding"), ..Default::default() } });
+    let own = r.report.clone().map(|own| if moved == Some(true) { own } else { Report { earlier: known("finding"), ..Default::default() } });
     let findings = earlier(own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())));
     let (comments, mut miss) = match talks {
         Ok(talks) => (talks.iter().map(comment).collect(), String::new()),
         Err(why) => (known("comment"), format!("The open review comments could not be read, so this review does not go through them. {}", line(&why, 300))),
     };
+    // It may be a second look at the same commit, so it is not made to answer itself. But it is said.
+    if moved.is_none() {
+        miss = format!("{miss} It could not be told whether there are new commits, so this review does not go through what it found itself before.").trim().into();
+    }
     let (items, left) = number(findings, comments);
     if left > 0 {
         miss = format!("{miss} {left} earlier points did not fit, so this review does not go through them.").trim().into();

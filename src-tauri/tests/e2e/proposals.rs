@@ -413,14 +413,14 @@ async fn a_second_review_goes_through_what_was_said_before() {
     let first = start(&tools(&[review("First look.", "critical")])).await;
     let report = first.report.clone().unwrap();
     assert!(report.earlier.is_empty() && report.missed.is_empty() && report.breaking == Some(vec![]), "{report:#?}");
-    // It goes on. On the same commit its own report is not an earlier one, unless it can't be told that it is the same.
+    // It goes on. On the same commit its own report is not an earlier one. If that can't be told, it says so.
     let goes_on = async || {
         t.engine.send(&first.id, "ECHO").unwrap();
         t.done(&first.id).await.before.items.into_iter().map(|i| i.title).collect::<Vec<_>>()
     };
     assert!(goes_on().await.is_empty());
     std::fs::write(dir.join("pr-view.fail"), "GitHub is down").unwrap();
-    assert_eq!(goes_on().await.len(), 1);
+    assert!(goes_on().await.is_empty() && t.engine.get_run(&first.id).unwrap().before.miss.contains("whether there are new commits"));
     std::fs::remove_file(dir.join("pr-view.fail")).unwrap();
     std::fs::write(dir.join("api-graphql.fail"), "GitHub is down").unwrap();
     let r = start("ECHO").await;
