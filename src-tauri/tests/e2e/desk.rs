@@ -1126,7 +1126,8 @@ async fn the_last_day_is_told_and_what_matters_is_kept() {
     put("run-broken", "Resize pictures", "error", that_day, json!([said("user", "Resize them", that_day), said("error", "The disk is full", that_day)]), json!({}));
     let source = json!({ "kind": "slack", "id": "1", "label": "#eng", "channel": "C1", "url": "https://acme.slack.com/archives/C1/p1" });
     put("run-reply", "#eng: Slow deploys", "done", that_day, json!([said("user", "Someone wrote: I AM NOT THE USER", that_day)]), json!({ "source": source, "deskKey": "mention:C1:1" }));
-    let pr = json!({ "url": "https://github.com/acme/app/pull/40", "number": 40, "state": "OPEN" });
+    // The stand-in for gh on Windows can't say that it was merged.
+    let pr = if cfg!(windows) { json!({ "url": "https://github.com/acme/app/pull/40", "number": 40, "state": "MERGED", "mergedAt": ago(2) }) } else { json!({ "url": "https://github.com/acme/app/pull/40", "number": 40, "state": "OPEN" }) };
     put("run-merged", "Retry webhooks", "done", ago(9), json!([said("user", "Retry them", ago(9))]), json!({ "pr": pr, "outcome": "pr" }));
     put("run-old", "Long ago", "done", ago(5), json!([said("user", "Old", ago(5))]), json!({}));
     let look = json!({ "role": "tool", "tool": "your_day", "text": "Calendar", "at": ago(1), "ok": true });
