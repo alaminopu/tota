@@ -10,5 +10,5 @@ export function saysNo(m: Message): boolean {
   const code = m.text.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, '$3').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
   const last = code.replace(/\\\n/g, ' ').trim().split(/&&|\|\||[;|\n]/).pop() ?? '';
   // Before &&, with pipefail or when the shell stops at the first error, something else could have ended it.
-  return ASKS.test(last.trim()) && !/&&|pipefail|errexit|set\s[^;\n]*-\w*e/.test(code);
+  return ASKS.test(last.trim()) && !/&&|-\w*o\s+(?:pipefail|errexit)\b|\bset\s[^;\n]*-\w*e/.test(code);
 }
