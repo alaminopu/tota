@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
 
 use crate::engine::Engine;
 use crate::store::{load, save};
@@ -73,46 +74,63 @@ impl Shared {
     }
 }
 
-/// By project folder.
 #[derive(Default)]
-pub struct Kept(Mutex<BTreeMap<String, Shared>>);
+pub struct Kept {
+    /// By project folder.
+    all: Mutex<BTreeMap<String, Shared>>,
+    /// One look at a project at a time, so that what an earlier one read can't replace what a later one did.
+    looks: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
 
 impl Kept {
     pub fn load(file: &Path) -> Self {
-        Kept(Mutex::new(load(file).unwrap_or_default()))
+        Kept { all: Mutex::new(load(file).unwrap_or_default()), ..Default::default() }
     }
 }
 
 pub fn all(e: &Engine) -> BTreeMap<String, Shared> {
-    e.shared.0.lock().unwrap().clone()
+    e.shared.all.lock().unwrap().clone()
 }
 
 /// The ones tasks in this project can go through.
 pub fn agreed(e: &Engine, workspace: &str) -> Vec<Workflow> {
-    e.shared.0.lock().unwrap().get(workspace).map(|s| s.agreed.clone()).unwrap_or_default()
+    e.shared.all.lock().unwrap().get(workspace).map(|s| s.agreed.clone()).unwrap_or_default()
 }
 
 fn change(e: &Engine, workspace: &str, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String> {
-    let now = {
-        let mut all = e.shared.0.lock().unwrap();
-        let mut next = all.clone();
-        f(next.entry(workspace.into()).or_default())?;
-        next.retain(|_, s| *s != Shared::default());
-        if *all == next {
-            return Ok(());
-        }
-        save(&e.paths.shared(), &next, true)?;
-        *all = next.clone();
-        next
-    };
-    e.emit("tota:shared", serde_json::to_value(now).unwrap_or_default());
+    let mut all = e.shared.all.lock().unwrap();
+    let mut next = all.clone();
+    f(next.entry(workspace.into()).or_default())?;
+    next.retain(|_, s| *s != Shared::default());
+    if *all == next {
+        return Ok(());
+    }
+    save(&e.paths.shared(), &next, true)?;
+    *all = next;
+    // Before anyone else can change it, so the window hears of each change in order and ends with the last.
+    e.emit("tota:shared", serde_json::to_value(&*all).unwrap_or_default());
     Ok(())
 }
 
 /// See what the project shares now.
 pub async fn look(e: &Engine, workspace: &str) {
+    let turn = turn(e, workspace);
+    let _turn = turn.lock().await;
+    take(e, workspace, on_main(workspace)).await;
+}
+
+fn turn(e: &Engine, workspace: &str) -> Arc<tokio::sync::Mutex<()>> {
+    e.shared.looks.lock().unwrap().entry(workspace.into()).or_default().clone()
+}
+
+async fn on_main(workspace: &str) -> Result<Vec<Workflow>, String> {
     let text = crate::git::on_main(Path::new(workspace), FILE, MAX_BYTES).await;
-    let read = text.and_then(|t| t.map_or(Ok(vec![]), |t| workflow::read(&t)));
+    text.and_then(|t| t.map_or(Ok(vec![]), |t| workflow::read(&t)))
+}
+
+/// Only in a turn that began before the reading did.
+async fn take(e: &Engine, workspace: &str, read: impl Future<Output = Result<Vec<Workflow>, String>>) {
+    let read = read.await;
     if let Err(why) = change(e, workspace, |s| {
         s.found(read);
         Ok(())
@@ -121,12 +139,19 @@ pub async fn look(e: &Engine, workspace: &str) {
     }
 }
 
-pub async fn look_all(e: &Engine) {
+/// Each on its own, because a project on a drive that doesn't answer holds up its own look, and nothing else.
+pub fn look_all(e: Arc<Engine>) {
     for w in e.config().recent_workspaces {
-        // A folder that is away for now, such as on a drive, has nothing wrong with its file.
-        if Path::new(&w).join(".git").exists() {
-            look(e, &w).await;
-        }
+        let e = e.clone();
+        tokio::spawn(async move {
+            let turn = turn(&e, &w);
+            // One that still waits for the last look gets no second one on top.
+            let Ok(_turn) = turn.try_lock() else { return };
+            // A folder that is away for now, such as on a drive, has nothing wrong with its file.
+            if tokio::fs::try_exists(Path::new(&w).join(".git")).await.unwrap_or(false) {
+                take(&e, &w, on_main(&w)).await;
+            }
+        });
     }
 }
 
@@ -219,5 +244,63 @@ mod tests {
         assert_eq!((s.there.len(), s.agreed.len(), s.wrong.as_str()), (1, 1, "It is larger than 200 KB."));
         s.found(Ok(vec![w("two")]));
         assert!(s.wrong.is_empty());
+    }
+
+    use std::time::Duration;
+
+    fn engine(name: &str, emit: crate::engine::Emit) -> Arc<Engine> {
+        let home = std::env::temp_dir().join(format!("tota-shared-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        Engine::new(home, emit)
+    }
+
+    #[test]
+    fn the_window_ends_with_the_last_change() {
+        let heard = Arc::new(Mutex::new(vec![]));
+        let (h, first) = (heard.clone(), std::sync::atomic::AtomicBool::new(true));
+        // The first message is slow to leave.
+        let e = engine("order", Arc::new(move |_, v| {
+            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            h.lock().unwrap().push(v);
+        }));
+        std::thread::scope(|s| {
+            s.spawn(|| change(&e, "/p", |s| Ok(s.found(Ok(vec![w("one")])))).unwrap());
+            std::thread::sleep(Duration::from_millis(100));
+            s.spawn(|| answer(&e, "/p", "project:a", Some(w("one")), true).unwrap());
+        });
+        let heard: Vec<_> = heard.lock().unwrap().iter().filter(|v| v.get("/p").is_some()).cloned().collect();
+        assert_eq!((heard.len(), heard.last()), (2, Some(&serde_json::to_value(all(&e)).unwrap())));
+        let _ = std::fs::remove_dir_all(&e.paths.home);
+    }
+
+    #[tokio::test]
+    async fn a_look_waits_for_the_one_before_it() {
+        let e = engine("turns", Arc::new(|_, _| {}));
+        // One that began earlier and is slow.
+        let earlier = async {
+            let turn = turn(&e, "/p");
+            let _turn = turn.lock().await;
+            let read = async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Ok(vec![w("old")])
+            };
+            take(&e, "/p", read).await;
+        };
+        let later = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            look(&e, "/p").await;
+            // "/p" is no repository, which is what the later one found.
+            all(&e)["/p"].wrong.clone()
+        };
+        let (_, wrong) = tokio::join!(earlier, later);
+        let s = all(&e).remove("/p").unwrap();
+        assert!(!wrong.is_empty() && s.wrong == wrong && s.there == [w("old")], "{s:?}");
+        // Another project doesn't wait for it.
+        let turn = turn(&e, "/p");
+        let _stuck = turn.lock().await;
+        tokio::time::timeout(Duration::from_secs(20), look(&e, "/q")).await.unwrap();
+        let _ = std::fs::remove_dir_all(&e.paths.home);
     }
 }

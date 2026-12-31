@@ -38,10 +38,8 @@ pub fn spawn(engine: Arc<Engine>) {
                 engine.refresh_prs().await;
                 // On its own, so a slow service doesn't hold up routines.
                 let e = engine.clone();
-                tokio::spawn(async move {
-                    crate::shared::look_all(&e).await;
-                    crate::desk::tick(&e).await;
-                });
+                tokio::spawn(async move { crate::desk::tick(&e).await });
+                crate::shared::look_all(engine.clone());
             }
             if n % 60 == 1 {
                 let e = engine.clone();
