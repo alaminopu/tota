@@ -142,6 +142,41 @@ async fn the_user_can_let_a_failure_by_that_is_not_about_the_change() {
     assert_ne!(state(&r, "test"), State::Skipped, "{r:#?}");
 }
 
+/// Letting one command by is not letting the others by, and a failure without a word is one too.
+#[tokio::test(flavor = "multi_thread")]
+async fn letting_one_failure_by_leaves_the_other_checks() {
+    let Some(t) = setup("flow-let-one") else { return };
+    // Shows the bug until the end, without a word.
+    let shows = "test -f fixed.txt";
+    t.checks_with("cat other.txt").await;
+    let show = || json!(["show_bug", { "command": shows }]);
+    let work = json!([
+        [plan(), bash(shows), show(), write("other.txt", "x\n"), write("a.txt", "x\n"), bash("cat other.txt"), bash(shows)],
+        [],
+        [write("b.txt", "x\n"), bash("cat other.txt"), bash(shows)],
+        [bash("rm other.txt"), write("c.txt", "x\n"), bash("cat other.txt"), bash(shows)],
+        [],
+    ]);
+    let id = t.flows(&flow("let-one", work, json!([fine(), fine(), fine()])), |r| r.flow = "bug".into()).await;
+    let r = t.done(&id).await;
+    assert!(r.flow.as_ref().unwrap().can_let_by(), "{r:#?}");
+    t.engine.skip(&id).unwrap();
+    let r = t.done(&id).await;
+    assert_eq!((state(&r, "test"), state(&r, "pr"), reviews("let-one")), (State::Skipped, State::Now, 1), "{r:#?}");
+    t.engine.send(&id, "And b").unwrap();
+    let r = t.done(&id).await;
+    assert_eq!((state(&r, "test"), state(&r, "pr"), reviews("let-one")), (State::Skipped, State::Now, 2), "{r:#?}");
+    // The project's check breaks. That one was never let by.
+    t.engine.send(&id, "And c").unwrap();
+    let r = t.done(&id).await;
+    let f = r.flow.as_ref().unwrap();
+    assert!(f.can_let_by() && f.failing == "cat other.txt" && reviews("let-one") == 2, "{r:#?}");
+    // Nothing brings a discarded task back.
+    t.engine.discard(&id).await.unwrap();
+    assert!(t.engine.skip(&id).is_err());
+    assert!(!t.engine.get_run(&id).unwrap().active());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_check_goes_back_before_anyone_reviews() {
     let Some(t) = setup("flow-check") else { return };

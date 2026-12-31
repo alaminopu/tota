@@ -1328,7 +1328,7 @@ impl Engine {
         use crate::flow::{Flow, State};
         // Held throughout, so nothing else can take the task in between.
         let mut live = self.live.lock().unwrap();
-        let waits = |r: &Run| !r.active() && crate::flow::applies(r) && r.flow.as_ref().is_some_and(Flow::can_let_by);
+        let waits = |r: &Run| !r.active() && r.outcome.as_deref() != Some("discarded") && crate::flow::applies(r) && r.flow.as_ref().is_some_and(Flow::can_let_by);
         if !live.contains_key(id) && self.get_run(id).is_ok_and(|r| waits(&r)) {
             self.check_task(id)?;
             crate::flow::mark(self, id, "test", State::Skipped, "You let this by.", String::new());

@@ -86,7 +86,7 @@ async fn the_agent_looks_after_tasks_and_the_queue() {
     let Some(t) = setup("manage-tasks") else { return };
     let e = &t.engine;
     let here = t.place().await;
-    let busy = t.start("SLEEP 40", "code").await;
+    let busy = t.start("SLEEP 600", "code").await;
     t.until(&busy, "start", |r| r.status == Status::Running).await;
     e.update_config(|c| {
         c.workspaces.entry(here.clone()).or_default().access = "plan".into();

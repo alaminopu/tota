@@ -86,12 +86,25 @@ pub struct Flow {
     pub wants_pr: bool,
     /// The user does not want to wait for the step it is at.
     pub skip: bool,
-    /// How the tests failed when the user let that by. Failing in the same way doesn't stop it again.
-    pub let_by: String,
+    /// The command of the test step that failed last.
+    pub failing: String,
+    /// What the user let by. Failing in the same way doesn't stop it again.
+    pub let_by: Vec<LetBy>,
     /// It goes on with the next step. The agent has nothing to do first.
     pub go_on: bool,
     /// What the reviewer handed in.
     pub verdict: Option<Value>,
+}
+
+/// A command that fails for another reason than the change, as the user judged it. Any other command still has to pass.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LetBy {
+    pub command: String,
+    /// What it said. A command can fail without a word.
+    pub trouble: String,
+    /// The files it was about. For these it is settled, however it fails.
+    pub tree: String,
 }
 
 /// What comes next for these files.
@@ -172,10 +185,18 @@ impl Flow {
         !self.held.is_empty() && self.failed_at == "test" && self.state("test") == Some(State::Failed)
     }
 
+    /// Whether the user has let this failure by. Without what it said: for exactly these files.
+    fn lets_by(&self, command: &str, tree: &str, trouble: Option<&str>) -> bool {
+        self.let_by.iter().any(|l| l.command == command && (l.tree == tree || trouble.is_some_and(|t| t == l.trouble)))
+    }
+
     pub fn let_by(&mut self) {
         let (trouble, tree) = (std::mem::take(&mut self.trouble), std::mem::take(&mut self.failed));
         self.heard();
-        (self.let_by, self.tested, self.go_on) = (trouble, tree, true);
+        let command = std::mem::take(&mut self.failing);
+        self.let_by.retain(|l| l.command != command);
+        self.let_by.push(LetBy { command, trouble, tree });
+        self.go_on = true;
         self.set("test", State::Skipped, "You let it by");
         if self.state("fix") == Some(State::Failed) {
             self.set("fix", State::Todo, "");
@@ -439,19 +460,6 @@ fn skipped(e: &Engine, id: &str, step: &str) -> bool {
     skip
 }
 
-/// Whether the tests fail in the way the user has let by.
-fn known(e: &Engine, id: &str, f: &Flow, tree: &str, trouble: &str) -> bool {
-    let known = !f.let_by.is_empty() && f.let_by == trouble;
-    if known {
-        change(e, id, |f| {
-            f.tested = tree.into();
-            f.set("test", State::Skipped, "Fails as before");
-        });
-        mark(e, id, "test", State::Skipped, "This fails in the same way as when you let it by.", String::new());
-    }
-    known
-}
-
 /// How this command went the last time the agent ran it, if it changed no file since.
 fn seen(r: &Run, command: &str) -> Option<bool> {
     let last = r.messages.iter().rev().take_while(|m| !matches!(m.tool.as_deref(), Some("write" | "edit")));
@@ -474,15 +482,23 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
     if !check.is_empty() && !own && check != f.shows {
         want.push(&check);
     }
+    let failing = |command: &str| change(e, id, |f| f.failing = command.into());
+    let mut let_by = false;
     // What Tota may not run itself, it has to have seen.
     for command in &want {
+        if f.lets_by(command, tree, None) {
+            let_by = true;
+            continue;
+        }
         match seen(r, command) {
             Some(true) => {}
             Some(false) => {
                 let more = r.messages.iter().rev().find(|m| m.text.trim() == command.trim()).and_then(|m| m.output.clone()).unwrap_or_default();
-                if known(e, id, f, tree, &trace(&more)) {
-                    return Ok(None);
+                if f.lets_by(command, tree, Some(&trace(&more))) {
+                    let_by = true;
+                    continue;
                 }
+                failing(command);
                 return Ok(Some(back(e, id, "test", tree, &trace(&more), false, "Failed", format!("`{command}` fails."), fenced(&more), format!("`{command}` failed when you last ran it. Fix the cause, run it again, and finish once it passes. If it fails for another reason than your change, leave it and say why."))));
             }
             None if f.nudges < 2 => {
@@ -491,6 +507,7 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
             }
             None => {
                 let why = format!("Tota has not seen `{command}` pass.");
+                failing(command);
                 change(e, id, |f| (f.failed, f.failed_at, f.held) = (tree.into(), "test".into(), why.clone()));
                 change(e, id, |f| f.set("test", State::Failed, "Not run"));
                 hold(e, id, &why);
@@ -499,7 +516,9 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
         }
     }
     let mut now = tree.to_string();
-    if own {
+    let settled = own && f.lets_by(&check, tree, None);
+    let_by |= settled;
+    if own && !settled {
         let (ok, output) = e.check(r, &check, rx).await?;
         if !e.get_run(id).is_ok_and(|r| r.unsent.is_empty()) {
             return Ok(Some(After::Again));
@@ -508,10 +527,10 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
             change(e, id, |f| f.tested = tree.into());
             return Ok(None);
         }
-        if !ok && known(e, id, f, tree, &trace(&output)) {
-            return Ok(None);
-        }
-        if !ok {
+        let same = !ok && f.lets_by(&check, tree, Some(&trace(&output)));
+        let_by |= same;
+        if !ok && !same {
+            failing(&check);
             let message = format!("Tota ran the project's check, `{check}`, and it failed:\n\n{}\n\nFix the cause and finish. If it fails for another reason than your change, leave it and say why.", fenced(&tail(&output, 6000)));
             return Ok(Some(back(e, id, "test", tree, &trace(&output), false, "Failed", format!("`{check}` fails."), String::new(), message)));
         }
@@ -519,6 +538,7 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
         now = e.tree_now(r).await.map_err(crate::engine::End::Failed)?;
     }
     let (state, note, said) = match (own || !want.is_empty(), check.is_empty()) {
+        _ if let_by => (State::Skipped, "Fails as before", "This fails in the same way as when you let it by. Nothing else does.".into()),
         (true, false) => (State::Done, "Passed", format!("`{check}` passes.")),
         (true, true) => (State::Done, "Passed", format!("`{}` failed before the fix and passes now.", f.shows)),
         // The reviewer still tries it.
