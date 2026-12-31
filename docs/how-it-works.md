@@ -45,7 +45,7 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 You can run tasks in several projects at once. The sidebar lists your projects and what is waiting in each.
 
-Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. A task that edits always works in its own copy.
+Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. **Don't ask** still asks about what leaves its copy, such as deleting or moving a branch, because the copy shares its branches with your project. A task that edits always works in its own copy.
 
 ## Projects
 

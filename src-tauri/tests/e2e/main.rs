@@ -1941,32 +1941,35 @@ async fn pictures_go_with_the_message_to_either_agent() {
     assert!(r.status == Status::Done && said(&r) == "sees 0 of 0", "{r:#?}");
 }
 
-/// Someone who said not to ask is not asked about git either: the sandbox keeps it inside the task's copy.
+/// Someone who said not to ask is not asked about git that stays in the task's copy. The copy shares its branches with the project, so about those Tota still asks.
 #[tokio::test(flavor = "multi_thread")]
-async fn git_stays_in_the_copy_without_asking() {
+async fn git_asks_only_about_what_leaves_the_copy() {
     let Some(t) = setup("git-held") else { return };
     let bash = |c: &str| ("bash", json!({ "command": c }));
     sh(&t.repo, "git branch keep");
-    let steps = [
+    let own = [
         // Only a text that has it in it.
         bash("cat > setup.sh <<'EOF'\ngit remote add origin https://example.com/x.git\nEOF"),
-        bash("git remote add mine https://example.com/x.git; git config user.name Other; git config --global user.nick Other; git branch -D keep; echo tried"),
-        bash("sudo true"),
+        bash("git remote add mine https://example.com/x.git; git config user.name Other; git config --global user.nick Other; echo tried"),
+        bash("echo more > README.md; git reset --hard; git clean -fd"),
     ];
-    let id = t.start_with(&proposals::tools(&steps), "code", |r| r.no_ask = true).await;
-    if !boxed() {
-        // Nothing holds it there, so it asks.
-        t.until(&id, "a question", |r| !r.gates.is_empty()).await;
-        return t.engine.stop(&id);
+    for ask in ["git branch -D keep", "git branch -qD keep", "git branch --delete --force keep", "git branch -f keep HEAD", "git branch -M keep gone"] {
+        let steps: Vec<_> = own.iter().cloned().chain([bash(ask)]).collect();
+        let id = t.start_with(&proposals::tools(&steps), "code", |r| r.no_ask = true).await;
+        let r = t.until(&id, "a question", |r| !r.gates.is_empty()).await;
+        if !boxed() {
+            // Nothing holds any of it there, so the first one asks.
+            assert_ne!(r.gates[0].payload["command"], json!(ask));
+            t.engine.stop(&id);
+            return;
+        }
+        assert_eq!(r.gates[0].payload["command"], json!(ask), "{r:#?}");
+        t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
+        t.done(&id).await;
+        assert_eq!(sh(&t.repo, "git branch --list keep").trim(), "keep");
+        assert!(!sh(&t.repo, "cat .git/config").contains("[remote"));
+        assert_eq!(sh(&t.repo, "git config user.name; git config user.nick || true"), "t");
     }
-    // What the sandbox can't judge still asks.
-    let r = t.until(&id, "sudo", |r| !r.gates.is_empty()).await;
-    assert_eq!((&r.gates[0].payload["command"], tool(&r, "bash").len()), (&json!("sudo true"), 3), "{r:#?}");
-    t.engine.answer(&id, &r.gates[0].id, json!({ "approved": false })).unwrap();
-    t.done(&id).await;
-    assert_eq!(sh(&t.repo, "git branch --list keep | tr -d ' ' && git config user.nick || true"), "keep");
-    assert!(!sh(&t.repo, "cat .git/config").contains("[remote"));
-    assert_eq!(sh(&t.repo, "git config user.name"), "t");
 }
 
 /// Tools such as Swift start a sandbox of their own, which can't work in ours. The bare error says nothing of that.
