@@ -252,6 +252,8 @@ export interface Flow {
   round: number;
   /** Why it waits for you. */
   held: string;
+  /** The step that found the last problem. */
+  failedAt?: string;
 }
 
 export interface Run {

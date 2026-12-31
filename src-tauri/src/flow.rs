@@ -19,6 +19,8 @@ use crate::util::truncate;
 use crate::workflow::{Review, Workflow};
 
 const MAX_GOALS: usize = 8;
+/// Longer than anyone writes. The reviewer goes by these words, so half a sentence would be judged wrong.
+const MAX_GOAL: usize = 1500;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,8 +86,25 @@ pub struct Flow {
     pub wants_pr: bool,
     /// The user does not want to wait for the step it is at.
     pub skip: bool,
+    /// The command of the test step that failed last.
+    pub failing: String,
+    /// What the user let by. Failing in the same way doesn't stop it again.
+    pub waived: Vec<LetBy>,
+    /// It goes on with the next step. The agent has nothing to do first.
+    pub go_on: bool,
     /// What the reviewer handed in.
     pub verdict: Option<Value>,
+}
+
+/// A command that fails for another reason than the change, as the user judged it. Any other command still has to pass.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LetBy {
+    pub command: String,
+    /// What it said. A command can fail without a word.
+    pub trouble: String,
+    /// The files it was about. For these it is settled, however it fails.
+    pub tree: String,
 }
 
 /// What comes next for these files.
@@ -157,7 +176,36 @@ impl Flow {
     pub fn heard(&mut self) {
         (self.round, self.reminded, self.skip, self.nudges) = (0, false, false, 0);
         (self.trouble, self.held) = Default::default();
+        self.go_on = false;
         self.open.clear();
+    }
+
+    /// Whether it waits because of the tests, which the user can judge to be about something else.
+    pub fn can_let_by(&self) -> bool {
+        !self.held.is_empty() && self.failed_at == "test" && self.state("test") == Some(State::Failed)
+    }
+
+    /// Whether the user has let this failure by. Without what it said: for exactly these files.
+    fn lets_by(&self, command: &str, tree: &str, trouble: Option<&str>) -> bool {
+        self.waived.iter().any(|l| l.command == command && (l.tree == tree || trouble.is_some_and(|t| t == l.trouble)))
+    }
+
+    pub fn let_by(&mut self) {
+        let (trouble, tree) = (std::mem::take(&mut self.trouble), std::mem::take(&mut self.failed));
+        self.heard();
+        let command = std::mem::take(&mut self.failing);
+        if command.is_empty() {
+            // It was held before Tota noted which one it was, so the step as a whole is let by.
+            self.tested = tree;
+        } else {
+            self.waived.retain(|l| l.command != command);
+            self.waived.push(LetBy { command, trouble, tree });
+        }
+        self.go_on = true;
+        self.set("test", State::Skipped, "You let it by");
+        if self.state("fix") == Some(State::Failed) {
+            self.set("fix", State::Todo, "");
+        }
     }
 
     fn set(&mut self, id: &str, state: State, note: impl Into<String>) {
@@ -222,7 +270,7 @@ fn change<T>(e: &Engine, id: &str, f: impl FnOnce(&mut Flow) -> T) -> Option<T> 
 }
 
 /// Say in the conversation how a step went.
-fn mark(e: &Engine, id: &str, step: &str, state: State, text: impl Into<String>, more: String) {
+pub(crate) fn mark(e: &Engine, id: &str, step: &str, state: State, text: impl Into<String>, more: String) {
     let said = e.update(id, |r| {
         let name = r.flow.as_ref()?.steps.iter().find(|s| s.id == step)?.name.clone();
         r.push("info", text);
@@ -439,12 +487,23 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
     if !check.is_empty() && !own && check != f.shows {
         want.push(&check);
     }
+    let failing = |command: &str| change(e, id, |f| f.failing = command.into());
+    let mut let_by = false;
     // What Tota may not run itself, it has to have seen.
     for command in &want {
+        if f.lets_by(command, tree, None) {
+            let_by = true;
+            continue;
+        }
         match seen(r, command) {
             Some(true) => {}
             Some(false) => {
                 let more = r.messages.iter().rev().find(|m| m.text.trim() == command.trim()).and_then(|m| m.output.clone()).unwrap_or_default();
+                if f.lets_by(command, tree, Some(&trace(&more))) {
+                    let_by = true;
+                    continue;
+                }
+                failing(command);
                 return Ok(Some(back(e, id, "test", tree, &trace(&more), false, "Failed", format!("`{command}` fails."), fenced(&more), format!("`{command}` failed when you last ran it. Fix the cause, run it again, and finish once it passes. If it fails for another reason than your change, leave it and say why."))));
             }
             None if f.nudges < 2 => {
@@ -453,7 +512,8 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
             }
             None => {
                 let why = format!("Tota has not seen `{command}` pass.");
-                change(e, id, |f| (f.failed, f.held) = (tree.into(), why.clone()));
+                failing(command);
+                change(e, id, |f| (f.failed, f.failed_at, f.held) = (tree.into(), "test".into(), why.clone()));
                 change(e, id, |f| f.set("test", State::Failed, "Not run"));
                 hold(e, id, &why);
                 return Ok(Some(After::Rest));
@@ -461,7 +521,9 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
         }
     }
     let mut now = tree.to_string();
-    if own {
+    let settled = own && f.lets_by(&check, tree, None);
+    let_by |= settled;
+    if own && !settled {
         let (ok, output) = e.check(r, &check, rx).await?;
         if !e.get_run(id).is_ok_and(|r| r.unsent.is_empty()) {
             return Ok(Some(After::Again));
@@ -470,7 +532,10 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
             change(e, id, |f| f.tested = tree.into());
             return Ok(None);
         }
-        if !ok {
+        let same = !ok && f.lets_by(&check, tree, Some(&trace(&output)));
+        let_by |= same;
+        if !ok && !same {
+            failing(&check);
             let message = format!("Tota ran the project's check, `{check}`, and it failed:\n\n{}\n\nFix the cause and finish. If it fails for another reason than your change, leave it and say why.", fenced(&tail(&output, 6000)));
             return Ok(Some(back(e, id, "test", tree, &trace(&output), false, "Failed", format!("`{check}` fails."), String::new(), message)));
         }
@@ -478,6 +543,7 @@ async fn test(e: &Arc<Engine>, r: &Run, f: &Flow, tree: &str, rx: &mut crate::en
         now = e.tree_now(r).await.map_err(crate::engine::End::Failed)?;
     }
     let (state, note, said) = match (own || !want.is_empty(), check.is_empty()) {
+        _ if let_by => (State::Skipped, "Fails as before", "This fails in the same way as when you let it by. Nothing else does.".into()),
         (true, false) => (State::Done, "Passed", format!("`{check}` passes.")),
         (true, true) => (State::Done, "Passed", format!("`{}` failed before the fix and passes now.", f.shows)),
         // The reviewer still tries it.
@@ -645,7 +711,7 @@ pub fn plan(e: &Engine, id: &str, args: &Value) -> Result<String, String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|t| truncate(&t.split_whitespace().collect::<Vec<_>>().join(" "), 300))
+        .map(|t| truncate(&t.split_whitespace().collect::<Vec<_>>().join(" "), MAX_GOAL))
         .filter(|t| !t.is_empty())
         .take(MAX_GOALS)
         .map(|text| Goal { text, ..Default::default() })
@@ -882,6 +948,21 @@ mod tests {
         // A task from before workflows could be changed is reviewed as it was.
         let old: Flow = serde_json::from_value(json!({ "kind": "feature", "tested": "a", "reviewed": "a", "found": ["x"] })).unwrap();
         assert_eq!(old.next("a"), Next::Review);
+    }
+
+    #[test]
+    fn what_older_versions_held_can_be_let_by() {
+        // Which command it was is not in there, and the first way to keep what was let by was a text.
+        let mut old = json!(Flow::new(Workflow::default()));
+        for (k, v) in [("failed", "a"), ("failedAt", "test"), ("held", "Why"), ("trouble", "x"), ("letBy", "")] {
+            old[k] = json!(v);
+        }
+        old["steps"].as_array_mut().unwrap().iter_mut().filter(|s| s["id"] == "test").for_each(|s| s["state"] = json!("failed"));
+        old.as_object_mut().unwrap().remove("failing");
+        let mut f: Flow = serde_json::from_value(old).unwrap();
+        assert!(f.can_let_by());
+        f.let_by();
+        assert_eq!((f.next("a"), f.next("b")), (Next::Review, Next::Test));
     }
 
     #[test]

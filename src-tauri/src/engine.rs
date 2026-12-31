@@ -1038,11 +1038,14 @@ impl Engine {
 
     /// Let the agent work, and take what it made through the steps of its workflow.
     async fn go_through(self: &Arc<Self>, id: &str, rx: &mut Inbox, opening: &mut Option<tokio::task::JoinHandle<()>>) -> End {
+        let mut straight = self.update(id, |r| r.flow.as_mut().is_some_and(|f| std::mem::take(&mut f.go_on))) == Some(true);
         loop {
-            crate::flow::begin(self, id);
-            match self.work(id, rx, opening, None).await {
-                End::Finished => {}
-                end => return end,
+            if !std::mem::take(&mut straight) {
+                crate::flow::begin(self, id);
+                match self.work(id, rx, opening, None).await {
+                    End::Finished => {}
+                    end => return end,
+                }
             }
             match crate::flow::after(self, id, rx).await {
                 Ok(crate::flow::After::Again) => {}
@@ -1321,8 +1324,22 @@ impl Engine {
     }
 
     /// The user does not want to wait for the tests or the review.
-    pub fn skip(&self, id: &str) -> Result<(), String> {
-        use crate::flow::State;
+    pub fn skip(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        use crate::flow::{Flow, State};
+        // Held throughout, so nothing else can take the task in between.
+        let mut live = self.live.lock().unwrap();
+        let waits = |r: &Run| !r.active() && r.outcome.as_deref() != Some("discarded") && crate::flow::applies(r) && r.flow.as_ref().is_some_and(Flow::can_let_by);
+        if !live.contains_key(id) && self.get_run(id).is_ok_and(|r| waits(&r)) {
+            self.check_task(id)?;
+            crate::flow::mark(self, id, "test", State::Skipped, "You let this by.", String::new());
+            self.update(id, |r| {
+                r.flow.iter_mut().for_each(Flow::let_by);
+                (r.auto_held, r.auto_rounds, r.status) = (false, 0, Status::Queued);
+            });
+            self.spawn(&mut live, id);
+            return Ok(());
+        }
+        drop(live);
         let at = |r: &Run| r.active() && r.flow.as_ref().is_some_and(|f| f.state("test") == Some(State::Now) || f.at_review().is_some());
         // Noted first, so it is known by the time the step ends.
         if self.update(id, |r| at(r) && r.flow.as_mut().is_some_and(|f| std::mem::replace(&mut f.skip, true) || f.skip)) == Some(true) && self.command(id, Cmd::Skip) {
@@ -3017,12 +3034,14 @@ fn kill_trees(pids: &[u32]) {
             unsafe { libc::kill(p, sig) };
         };
         // Freeze before looking, or a child started in between would escape. A busy computer takes a moment to freeze
-        // them, so a look only counts once they all are.
+        // them, so a look only counts once they all are. One that shows as frozen may still be starting a child, which
+        // then shows up a moment later. So nothing new has to be seen twice.
         for p in &pids {
             signal(-(*p as i32), libc::SIGSTOP);
         }
         let mut tree = pids.clone();
         let mut failed = 0;
+        let mut quiet = 0;
         let until = std::time::Instant::now() + FREEZE;
         loop {
             let table = processes();
@@ -3035,12 +3054,11 @@ fn kill_trees(pids: &[u32]) {
                 }
             }
             let frozen = !table.is_empty() && table.iter().all(|(p, _, still)| *still || !tree.contains(p));
-            if (frozen && tree.len() == before) || failed > LOOKS || std::time::Instant::now() > until {
+            quiet = if frozen && tree.len() == before { quiet + 1 } else { 0 };
+            if quiet == 2 || failed > LOOKS || std::time::Instant::now() > until {
                 break;
             }
-            if !frozen {
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            std::thread::sleep(Duration::from_millis(5));
         }
         for p in &pids {
             signal(-(*p as i32), libc::SIGKILL);

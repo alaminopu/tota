@@ -77,6 +77,12 @@ export function canSkip(run: Run): string | null {
   return now ? (now.id === 'test' ? 'the tests' : now.name === 'Review' ? 'the review' : now.name) : null;
 }
 
+/** It waits because of the tests, and the user can judge that they fail for another reason. The same as `can_let_by` in flow.rs. */
+export function canGoOn(run: Run): boolean {
+  const f = run.flow;
+  return !isActive(run.status) && run.outcome !== 'discarded' && !!f?.held && f.failedAt === 'test' && f.steps.some((s) => s.id === 'test' && s.state === 'failed');
+}
+
 /** For the pull request: what was checked, point by point. The same as `proof` in flow.rs. */
 export function proofOf(f: Flow | null | undefined): string {
   const lines = (f?.goals ?? [])

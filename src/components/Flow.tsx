@@ -4,7 +4,7 @@ import type { FlowGoal, FlowStep, Message, Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { api } from '../lib/api';
 import { isActive } from '../lib/format';
-import { canSkip, flowOf } from '../lib/flow';
+import { canGoOn, canSkip, flowOf } from '../lib/flow';
 import { Md, Reveal } from './ui';
 
 const ICONS: Record<string, LucideIcon> = { plan: ClipboardList, reproduce: Bug, code: Code2, test: FlaskConical, review: SearchCheck, fix: Wrench, pr: GitPullRequest };
@@ -41,6 +41,12 @@ export function FlowBar({ run, tota }: { run: Run; tota: Tota }) {
         <p className="flow-held" role="status">
           <AlertTriangle size={13} aria-hidden />
           <span>{held} Write what to do about it, or open the pull request yourself.</span>
+          {canGoOn(run) && (
+            <button className="btn small" title="It fails for another reason than this change. The same failure won’t stop it again" onClick={() => void tota.attempt(() => api.skipStep(run.id))}>
+              <SkipForward size={13} aria-hidden />
+              Go on anyway
+            </button>
+          )}
         </p>
       )}
       {(goals.length > 0 || skip) && (

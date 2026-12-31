@@ -68,13 +68,16 @@ const SENDS = "Sends data to another server";
 const DELETES = "Deletes files recursively";
 const FETCHES = "Runs a script from the internet";
 const CREDENTIALS = "Reads stored credentials";
+const GIT_OWN = "Rewrites git state";
 /** The sandbox keeps what these do inside the task's copy, so someone who asked not to be asked is not. */
-const HELD = [DELETES, FETCHES];
+const HELD = [DELETES, FETCHES, GIT_OWN];
 const OUTSIDE = "This task goes by what other people wrote, so each command needs your OK";
 const RISKY: [RegExp, string][] = [
 	[/\bsudo\b/, "Runs with administrator rights"],
 	[/\brm\s+(-\w*[rR]\w*|--recursive)/, DELETES],
-	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|branch\s+-D|config|remote)\b/, "Rewrites git state"],
+	// The copy shares its branches with the user's own folder, so the sandbox can't hold this one.
+	[/\bgit\b[^|;&\n]*\sbranch\s+(-\w*[dDfmM]|--(delete|force|move))/, "Deletes or moves branches of your project"],
+	[/\bgit\b[^|;&\n]*\s(reset\s+--hard|clean\s+-\w*f|config|remote)\b/, GIT_OWN],
 	[/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry)\s+(publish|push)\b/, "Publishes a package"],
 	[/\b(curl|wget)\b[^|\n]*\|\s*(ba|z)?sh\b/, FETCHES],
 	[/\b(curl|wget)\b.*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--?d(ata\S*)?\b|\s-F\b|\s-T\b|--upload)/i, SENDS],
