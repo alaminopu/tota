@@ -1925,7 +1925,8 @@ async fn a_pull_request_shows_only_the_pictures_that_were_chosen() {
 
     // Nothing goes online for a pull request that could not be opened, or can't show it.
     #[cfg(unix)]
-    for (fails, opened) in [("pr-create.fail", false), ("api---hostname.fail", true)] {
+    for (fails, opened, seen) in [("pr-create.fail", false, ""), ("api---hostname.fail", true, r#"{"body":"Why"}"#), ("api---hostname.fail", true, "{}")] {
+        std::fs::write(t.repo.join("../gh.d/pr-view"), seen).unwrap();
         let file = t.repo.join("../gh.d").join(fails);
         std::fs::write(&file, "GitHub is down").unwrap();
         let id = t.start("COMMIT it", "code").await;
@@ -1935,8 +1936,11 @@ async fn a_pull_request_shows_only_the_pictures_that_were_chosen() {
         let done = t.engine.publish(PublishRequest { run_id: id.clone(), tree, title: "Add it".into(), pictures, ..Default::default() }).await;
         assert_eq!(done.is_ok(), opened, "{done:?}");
         assert!(done.map_or_else(|e| e, |(_, w)| w.unwrap()).contains("GitHub is down"));
-        assert_eq!(kept(), sha, "only the ones from before");
+        // The answer of a change that was made can get lost. While nobody can tell, they stay.
+        assert_eq!(kept().lines().count(), if seen == "{}" { 2 } else { 1 }, "{seen}");
+        assert!(kept().contains(&sha), "the ones from before");
         std::fs::remove_file(file).unwrap();
+        std::fs::remove_file(t.repo.join("../gh.d/pr-view")).unwrap();
     }
 
     // One that is gone is no reason to lose the pull request.

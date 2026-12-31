@@ -44,8 +44,12 @@ pub async fn share(e: &Engine, id: &str, pictures: &[String], url: &str, body: &
         (1..=files.len()).map(|n| format!("https://{site}/blob/{sha}/{n}.png?raw=true")).collect()
     };
     let done = integrations::describe_pr(e, url, format!("{body}{}", section(&captions, &addresses)).trim(), repo).await;
-    if let (Err(_), Some(sha)) = (&done, pushed) {
-        git::drop_pictures(repo, &sha).await;
+    let (Err(why), Some(sha)) = (&done, pushed) else { return done };
+    // The answer can get lost after GitHub took it, and then the description needs them.
+    match integrations::pr_body(url, repo).await {
+        Ok(now) if now.contains(&sha) => return Ok(()),
+        Ok(_) => git::drop_pictures(repo, &sha).await,
+        Err(e) => eprintln!("tota: the pictures {sha} stay, because it is unknown whether {url} shows them: {why} {e}"),
     }
     done
 }
@@ -53,7 +57,8 @@ pub async fn share(e: &Engine, id: &str, pictures: &[String], url: &str, body: &
 fn section(captions: &[String], addresses: &[String]) -> String {
     let shown = captions.iter().zip(addresses).map(|(c, a)| {
         let c = plain(c);
-        format!("\n\n_{c}_\n\n![{c}]({a})")
+        let above = if c.is_empty() { String::new() } else { format!("\n\n_{c}_") };
+        format!("{above}\n\n![{c}]({a})")
     });
     format!("\n\n**What it looks like**{}", shown.collect::<String>())
 }
@@ -65,7 +70,9 @@ fn plain(caption: &str) -> String {
     // These become links without any markup.
     let word = |w: &str| {
         let low = w.to_ascii_lowercase();
-        if low.contains("www.") || low.contains("gh-") { w.replace(['.', '-'], " ") } else { w.to_string() }
+        // GH-3 is an issue, high-level is a word.
+        let issue = low.match_indices("gh-").any(|(i, _)| !low[..i].ends_with(char::is_alphanumeric) && low[i + 3..].starts_with(|c: char| c.is_ascii_digit()));
+        if low.contains("www.") || issue { w.replace(['.', '-'], " ") } else { w.to_string() }
     };
     text.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
 }
@@ -79,5 +86,7 @@ mod tests {
         let out = section(&["Cart](https://evil.example) @lena\nfixes #3 <img src=x>".into(), "Ein Körbchen, 390 px".into()], &["u1".into(), "u2".into()]);
         assert_eq!(out, "\n\n**What it looks like**\n\n_Cart https: evil.example lena fixes 3 img src=x_\n\n![Cart https: evil.example lena fixes 3 img src=x](u1)\n\n_Ein Körbchen, 390 px_\n\n![Ein Körbchen, 390 px](u2)");
         assert_eq!(plain("- See www.example.com, closes GH-3"), "- See www example com, closes GH 3");
+        assert_eq!(plain("High-level view, high-5, (gh-7) über-gh-8"), "High-level view, high-5, gh 7 über gh 8");
+        assert_eq!(section(&[" \n".into(), "``".into()], &["u1".into(), "u2".into()]), "\n\n**What it looks like**\n\n![](u1)\n\n![](u2)");
     }
 }
