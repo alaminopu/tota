@@ -86,6 +86,11 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     assert!(r.cold && r.updated_at == old && !there("node_modules") && !there("own/node_modules") && there("hello.txt") && there("setups") && there("package.json"), "{r:#?}");
     assert!(!t.engine.paths.worktrees().join(".trash").exists() && t.repo.join("node_modules/a/index.js").exists());
 
+    // What was left when the app quit in the middle goes too, and that is no news either.
+    put(&copy.join("node_modules/g.js"), "");
+    tota_lib::warm::cool(&t.engine).await;
+    assert!(!there("node_modules") && t.engine.get_run(&id).unwrap().updated_at == old);
+
     // Going on with it makes it ready again.
     t.engine.send(&id, "MORE").unwrap();
     let r = t.done(&id).await;

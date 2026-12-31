@@ -100,7 +100,7 @@ fn clone(_: &Path, _: &Path) -> bool {
 pub async fn cool(e: &Arc<Engine>) {
     let Ok(all) = real_path(&e.paths.worktrees()) else { return };
     let trash = all.join(TRASH);
-    let old = |r: &crate::store::Run| !r.active() && !r.cold && r.worktree.is_some() && now_ms().saturating_sub(r.updated_at) > LEFT_ALONE_MS;
+    let old = |r: &crate::store::Run| !r.active() && r.worktree.is_some() && now_ms().saturating_sub(r.updated_at) > LEFT_ALONE_MS;
     for r in e.runs_where(old) {
         let Some(copy) = r.worktree.as_deref().and_then(|w| real_path(Path::new(w)).ok()).filter(|w| w.starts_with(&all) && *w != all) else { continue };
         // Only its own folder. Without git in it, git would answer for whatever is around it.
@@ -116,8 +116,11 @@ pub async fn cool(e: &Arc<Engine>) {
         if std::fs::create_dir_all(&trash).is_err() {
             return;
         }
-        // Said first: if the app quits in the middle, going on with the task makes them all the same.
-        e.update(&r.id, |r| r.cold = true);
+        // Said first: if the app quits in the middle, going on with the task makes them all the same, and what is left
+        // goes the next time.
+        if !r.cold {
+            e.update(&r.id, |r| r.cold = true);
+        }
         // Moved away they are gone at once. Deleting thousands of files takes longer.
         for (n, p) in found.iter().enumerate() {
             let _ = std::fs::rename(copy.join(p), trash.join(format!("{}-{}-{n}", r.id, now_ms())));
