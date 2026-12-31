@@ -36,17 +36,20 @@ pub async fn gather(e: &Engine, r: &Run) {
     let (talks, moved) = tokio::join!(talks, moved);
     let known = |kind: &str| r.before.items.iter().filter(|i| i.kind == kind).cloned().collect::<Vec<_>>();
     let others = e.runs_where(|o| o.id != r.id && o.mode == "review" && o.report.is_some() && o.source.as_ref().is_some_and(|s| s.url == src.url));
-    // About the same commit its own findings are not from before, and what it was given then still is.
-    let own = r.report.clone().map(|own| if moved == Some(true) { own } else { Report { earlier: known("finding"), ..Default::default() } });
+    // About the same commit its own findings are not from before, and what it was given then still is. If it can't be told
+    // whether it is the same, they count as from before, so that none gets lost. Once it can, they don't any more.
+    let own = r.report.clone().map(|own| {
+        if moved != Some(false) {
+            return own;
+        }
+        let mine = |i: &Earlier| own.findings.iter().any(|f| f.file == i.file && f.line == i.line && f.title == i.title && f.detail == i.detail);
+        Report { earlier: known("finding").into_iter().filter(|i| !mine(i)).collect(), ..Default::default() }
+    });
     let findings = earlier(own.iter().chain(others.iter().filter_map(|o| o.report.as_ref())));
     let (comments, mut miss) = match talks {
         Ok(talks) => (talks.iter().map(comment).collect(), String::new()),
         Err(why) => (known("comment"), format!("The open review comments could not be read, so this review does not go through them. {}", line(&why, 300))),
     };
-    // It may be a second look at the same commit, so it is not made to answer itself. But it is said.
-    if moved.is_none() {
-        miss = format!("{miss} It could not be told whether there are new commits, so this review does not go through what it found itself before.").trim().into();
-    }
     let (items, left) = number(findings, comments);
     if left > 0 {
         miss = format!("{miss} {left} earlier points did not fit, so this review does not go through them.").trim().into();

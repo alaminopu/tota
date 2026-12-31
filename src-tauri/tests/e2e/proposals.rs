@@ -106,6 +106,7 @@ async fn a_review_reports_and_prepares_its_comment() {
         return;
     }
     std::fs::create_dir_all(t.repo.join("../gh.d")).unwrap();
+    std::fs::write(t.repo.join("../gh.d/pr-view"), json!({ "headRefOid": "a" }).to_string()).unwrap();
     let (t, seen) = restart(&t);
     let pr = Source { kind: "github".into(), id: "12".into(), label: "PR #12".into(), url: "https://github.com/acme/app/pull/12".into(), ..Default::default() };
     let id = t.start_with(&tools(&[review("First look.", "Blocker")]), "review", from(pr)).await;
@@ -413,15 +414,16 @@ async fn a_second_review_goes_through_what_was_said_before() {
     let first = start(&tools(&[review("First look.", "critical")])).await;
     let report = first.report.clone().unwrap();
     assert!(report.earlier.is_empty() && report.missed.is_empty() && report.breaking == Some(vec![]), "{report:#?}");
-    // It goes on. On the same commit its own report is not an earlier one. If that can't be told, it says so.
+    // It goes on. On the same commit its own report is not an earlier one. If that can't be told it is, until it can.
     let goes_on = async || {
         t.engine.send(&first.id, "ECHO").unwrap();
         t.done(&first.id).await.before.items.into_iter().map(|i| i.title).collect::<Vec<_>>()
     };
     assert!(goes_on().await.is_empty());
     std::fs::write(dir.join("pr-view.fail"), "GitHub is down").unwrap();
-    assert!(goes_on().await.is_empty() && t.engine.get_run(&first.id).unwrap().before.miss.contains("whether there are new commits"));
+    assert_eq!(goes_on().await.len(), 1);
     std::fs::remove_file(dir.join("pr-view.fail")).unwrap();
+    assert!(goes_on().await.is_empty());
     std::fs::write(dir.join("api-graphql.fail"), "GitHub is down").unwrap();
     let r = start("ECHO").await;
     assert!(r.before.miss.contains("GitHub is down") && r.before.items.len() == 1 && r.messages.iter().any(|m| m.role == "info" && m.text.contains("could not be read")), "{r:#?}");
