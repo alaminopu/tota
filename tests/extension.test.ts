@@ -10,6 +10,15 @@ const take = (from: string, to: string, name: string) => {
 const staysHere = take('function staysHere', '\n}\n', 'staysHere') as (command: string) => boolean;
 const ghPlan = take('const GH_READS', '\n}\n', 'ghPlan') as (args: string[], own: string) => { deny?: string; write?: boolean; other?: boolean };
 const runsGh = take('const SHELL_GH', '\treturn found || SHELL_GH.test(code);\n}\n', 'runsGh') as (command: string) => boolean;
+const reads = take('const READS =', '/;\n', 'READS') as RegExp;
+
+test('a command that only looks is not taken for a change', () => {
+  // Every step of a command has to be one, as here: the first thing an agent did in Tota's own project.
+  for (const c of ['git status --short', 'ls -la', 'cat .github/workflows/ci.yml', 'node -v', 'npm --version', 'time bun test tests', 'which bun cargo', 'command -v gh', 'set -o pipefail', 'sort --version'])
+    expect([c, reads.test(c)]).toEqual([c, true]);
+  for (const c of ['node -v .env', 'node build.js', 'rm -v .env', 'cp -v a .env', './run -v', '/tmp/x --version', 'time rm .env', 'set -x', 'command rm .env', 'sort -o .env a', 'tee .env', 'touch -v .env'])
+    expect([c, reads.test(c)]).toEqual([c, false]);
+});
 
 test('only requests that surely stay on this computer count as local', () => {
   for (const c of [

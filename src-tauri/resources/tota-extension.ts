@@ -264,6 +264,9 @@ function globToRegex(glob: string): RegExp {
 }
 const sensitive = policy.sensitive.filter((s) => s.trim()).map(globToRegex);
 
+/** Tools such as Swift and Chromium start a sandbox of their own, which macOS refuses inside another. */
+const NESTED = "Commands here run in a sandbox already, and macOS allows none inside another. Run this without its own sandbox, if it has an option for that, such as --disable-sandbox. Otherwise leave it out and say so.";
+
 /** Resolve symlinks through the closest existing parent, so links can't hide the target. */
 function resolveReal(p: string): string {
 	let target = p.replace(/^@/, "");
@@ -294,9 +297,9 @@ function exposesCredentials(p: string, search: boolean): boolean {
 	});
 }
 
-/** Commands that only read, so naming a sensitive file in them is fine. */
+/** Commands that only read, so naming a sensitive file in them is fine. So is asking an installed program for its version. */
 const READS =
-	/^(cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n\s+['"]?[\d,$]+p['"]?(?=(\s+[^\s'"\\$-]\S*)*$)|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
+	/^(?:time\s+)?([\w.-]+\s+(-v|-V|--version)$|set\s+-o\s+pipefail$|command\s+-v|which|type|sleep|tr|nl|uname|cat|head|tail|less|ls|grep|rg|wc|diff|cmp|stat|file|cut|jq|test|\[|cd|pwd|echo|printf|true|git\s+(status|diff|log|show|blame|add|commit|ls-files|grep)|sed\s+-n\s+['"]?[\d,$]+p['"]?(?=(\s+[^\s'"\\$-]\S*)*$)|(npm|pnpm|yarn|bun|cargo|go)\s+(run\s+)?test|jest|vitest|pytest)(\s|$)/;
 
 /** The sensitive file a shell command may change, judging by the paths it names. */
 function sensitiveTarget(command: string): string | undefined {
@@ -464,15 +467,26 @@ export default function (pi: any) {
 	// pi's own tools, with everything they do on disk moved into the sandbox.
 	const use = (tool: any) =>
 		pi.registerTool({ ...tool, execute: (id: string, p: any, signal: any, onUpdate: any) => tool.execute(id, p, signal, onUpdate) });
-	use(
-		createBashTool(root, {
-			spawnHook: ({ command, cwd, env }: any) => ({
-				command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
-				cwd,
-				env: childEnv(env),
-			}),
+	const bash = createBashTool(root, {
+		spawnHook: ({ command, cwd, env }: any) => ({
+			command: policy.sandbox ? `exec /usr/bin/sandbox-exec -f ${shellQuote(policy.sandbox)} /bin/bash -c ${shellQuote(command)}` : command,
+			cwd,
+			env: childEnv(env),
 		}),
-	);
+	});
+	const nested = (said: unknown) => !!policy.sandbox && /sandbox_apply: Operation not permitted/.test(String(said));
+	use({
+		...bash,
+		// pi has told of a failed command in both ways.
+		execute: async (...a: any[]) => {
+			try {
+				const r = await (bash.execute as any)(...a);
+				return r?.content?.some((c: any) => nested(c.text)) ? { ...r, content: [...r.content, { type: "text", text: NESTED }] } : r;
+			} catch (e: any) {
+				throw nested(e?.message) ? new Error(`${e.message}\n\n${NESTED}`) : e;
+			}
+		},
+	});
 	if (policy.sandbox) {
 		const must = async (args: string[], input?: string) => {
 			const r = await run(args[0], args.slice(1), { input });
