@@ -23,6 +23,7 @@ mod term;
 mod threads;
 #[cfg(target_os = "macos")]
 mod tryout;
+mod warm;
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
