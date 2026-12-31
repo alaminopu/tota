@@ -65,20 +65,25 @@ pub async fn packages(copy: &Path) -> Vec<String> {
 }
 
 /// Give a task's new copy the project's own. The disk keeps one copy of what stays the same, so this takes no space and
-/// only a moment. Where the disk can't do that, nothing happens.
-pub async fn up(repo: &Path, copy: &Path) {
+/// only a moment. Where the disk can't do that, nothing happens. Gives the folders with installed packages it got.
+pub async fn up(repo: &Path, copy: &Path) -> Vec<String> {
+    let mut got = vec![];
     if !cfg!(target_os = "macos") {
-        return;
+        return got;
     }
-    let (Some(from), Some(to)) = (top(repo).await, top(copy).await) else { return };
-    for (p, _) in made(&from).await.into_iter().filter(|(_, m)| m.moves) {
+    let (Some(from), Some(to)) = (top(repo).await, top(copy).await) else { return got };
+    for (p, m) in made(&from).await.into_iter().filter(|(_, m)| m.moves) {
         let (from, to) = (from.join(&p), to.join(&p));
         // The task may start from a commit that has no such part, or that doesn't ignore it.
         let fits = kind(&to).is_some() && to.symlink_metadata().is_err();
         if fits && run("git", &["check-ignore", "-q", "--", &format!("{}/", to.display())], copy).await.is_ok() {
-            let _ = tokio::task::spawn_blocking(move || clone(&from, &to)).await;
+            let done = tokio::task::spawn_blocking(move || clone(&from, &to)).await.unwrap_or(false);
+            if done && m.installed {
+                got.push(p.display().to_string());
+            }
         }
     }
+    got
 }
 
 #[cfg(target_os = "macos")]

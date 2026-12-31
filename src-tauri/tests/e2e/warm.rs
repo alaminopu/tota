@@ -98,11 +98,14 @@ async fn a_task_starts_warm_and_gives_its_space_back() {
     tota_lib::warm::cool(&t.engine).await;
     assert!(!there("rust/target") && t.engine.get_run(&id).unwrap().updated_at == old);
 
-    // Going on with it makes it ready again.
+    // Going on with it makes it ready again. The project has more packages by now.
+    put(&t.repo.join("web/more/package.json"), "{}");
+    put(&copy.join("web/more/package.json"), "{}");
+    put(&t.repo.join("web/more/node_modules/h.js"), "");
     t.engine.send(&id, "MORE").unwrap();
     let r = t.done(&id).await;
     assert_eq!((r.cold, tool(&r, "setup").len(), there("node_modules/a/index.js")), (false, 2, true), "{r:#?}");
-    assert_eq!(r.packages.len(), if mac { 2 } else { 0 }, "what the agent installed doesn't count as coming by itself: {r:#?}");
+    assert_eq!(r.packages.len(), if mac { 3 } else { 0 }, "what the agent installed doesn't count as coming by itself: {r:#?}");
 
     // So does one whose copy somebody deleted.
     std::fs::remove_dir_all(&copy).unwrap();

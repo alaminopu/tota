@@ -1183,13 +1183,13 @@ impl Engine {
     /// What a new copy needs before the agent can start, also when it was freed or deleted meanwhile.
     async fn make_ready(&self, r: &Run, dest: &Path, rx: &mut Inbox) -> Result<Option<End>, String> {
         // The first task of a project finds out how to get there from nothing.
-        if !r.sets_up {
-            crate::warm::up(Path::new(&r.workspace), dest).await;
-        }
+        let got = if r.sets_up { vec![] } else { crate::warm::up(Path::new(&r.workspace), dest).await };
         let (ok, end) = self.set_up(r, dest, rx).await?;
         if ok {
             // After a cleanup, what the agent installed is still there, and that doesn't come by itself.
-            let packages = if r.cold { r.packages.clone() } else { crate::warm::packages(dest).await };
+            let mut packages = if r.cold { [r.packages.clone(), got].concat() } else { crate::warm::packages(dest).await };
+            packages.sort();
+            packages.dedup();
             self.update(&r.id, |r| (r.cold, r.packages) = (false, packages));
         }
         if !ok && end.is_none() {

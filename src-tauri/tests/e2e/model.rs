@@ -426,6 +426,16 @@ async fn replay(seed: u64, projects: &[u8], max: usize, steps: usize) {
             Act::Restart => {
                 // The files as they are now, for another Tota. The old one ends with what it still does.
                 let home = e.paths.home.clone();
+                // A change is there for a moment before it is on the disk.
+                let written = |id: &String| {
+                    let file = std::fs::read_to_string(e.paths.run(id)).unwrap_or_default();
+                    serde_json::from_str::<Value>(&file).ok() == serde_json::to_value(e.get_run(id).unwrap()).ok()
+                };
+                let until = std::time::Instant::now() + Duration::from_secs(30);
+                while !ids.iter().flatten().all(written) {
+                    assert!(std::time::Instant::now() < until, "not written down after {story:?}");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
                 let new = t.repo.with_file_name(format!("home-{step}"));
                 copy(&home, &new);
                 for id in ids.iter().flatten() {
