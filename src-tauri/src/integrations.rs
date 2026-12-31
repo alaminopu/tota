@@ -1102,6 +1102,16 @@ pub async fn open_pr(e: &Engine, title: &str, body: &str, base: &str, branch: &s
     Ok(out.lines().rev().find(|l| l.starts_with("https://")).unwrap_or(out.trim()).trim().to_string())
 }
 
+/// Replace the description of a pull request that is open.
+pub async fn describe_pr(e: &Engine, url: &str, body: &str, cwd: &Path) -> Result<(), String> {
+    if let Some(mr) = gitlab::at(e, url)? {
+        return mr.describe(body).await;
+    }
+    let at = crate::pr::place(url)?;
+    let path = format!("repos/{}/pulls/{}", at.repo, at.number);
+    gh(&["api", "--hostname", &at.host, "-X", "PATCH", &path, "-f", &format!("body={body}")], cwd).await.map(|_| ())
+}
+
 pub async fn review_pr(e: &Engine, src: &Source, body: &str, cwd: &Path) -> Result<(), String> {
     if let Some(mr) = gitlab::at(e, &src.url)? {
         return mr.comment(body).await;

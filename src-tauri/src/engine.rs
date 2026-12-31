@@ -2294,12 +2294,12 @@ impl Engine {
         let mut warning = None;
         let url = match (&r.pr, &to) {
             (_, Some(to)) => {
-                let mut body = req.body.trim().to_string();
-                match proof::share(self, id, &req.pictures, &repo).await {
-                    Ok(pictures) => body += &pictures,
-                    Err(e) => warning = Some(format!("The pull request is open, but without the pictures: {e}")),
+                let url = integrations::open_pr(self, title, req.body.trim(), &to.base, &branch, req.draft, &repo).await?;
+                // Only now, so that no picture is online for a pull request that never was.
+                if let Err(e) = proof::share(self, id, &req.pictures, &url, req.body.trim(), &repo).await {
+                    warning = Some(format!("The pull request is open, but without the pictures: {e}"));
                 }
-                integrations::open_pr(self, title, body.trim(), &to.base, &branch, req.draft, &repo).await?
+                url
             }
             (Some(pr), None) => pr.url.clone(),
             (None, None) => return Err("The pull request to update is gone.".into()),

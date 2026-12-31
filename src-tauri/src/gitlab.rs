@@ -541,6 +541,10 @@ impl Request {
         send(&self.repo.login, Method::GET, &at, None).await?.text().await.map_err(|e| net_error("GitLab", e))
     }
 
+    pub async fn describe(&self, body: &str) -> Result<(), String> {
+        self.ask(Method::PUT, "", Some(json!({ "description": body }))).await.map(|_| ())
+    }
+
     pub async fn comment(&self, body: &str) -> Result<(), String> {
         self.ask(Method::POST, "/notes", Some(json!({ "body": body }))).await.map(|_| ())
     }

@@ -1921,7 +1921,23 @@ async fn a_pull_request_shows_only_the_pictures_that_were_chosen() {
     assert_eq!(bare(&format!("rev-parse '{branch}^{{tree}}'")), tree);
     assert_eq!(bare(&format!("log -1 --format=%B {branch}")).trim(), "Add it\n\nWhy");
     #[cfg(unix)]
-    assert!(std::fs::read_to_string(t.repo.join("../gh.log")).unwrap().contains(&format!("--body Why\n\n**What it looks like**\n\nAfter\n\n![After](https://github.com/acme/app/blob/{sha}/1.png?raw=true) --base main")));
+    assert!(std::fs::read_to_string(t.repo.join("../gh.log")).unwrap().contains(&format!("body=Why\n\n**What it looks like**\n\n_After_\n\n![After](https://github.com/acme/app/blob/{sha}/1.png?raw=true)")));
+
+    // Nothing goes online for a pull request that could not be opened, or can't show it.
+    #[cfg(unix)]
+    for (fails, opened) in [("pr-create.fail", false), ("api---hostname.fail", true)] {
+        let file = t.repo.join("../gh.d").join(fails);
+        std::fs::write(&file, "GitHub is down").unwrap();
+        let id = t.start("COMMIT it", "code").await;
+        t.done(&id).await;
+        let tree = t.engine.changes(&id, false).await.unwrap().tree;
+        let pictures = took_pictures(&t, &id, &["Before"]);
+        let done = t.engine.publish(PublishRequest { run_id: id.clone(), tree, title: "Add it".into(), pictures, ..Default::default() }).await;
+        assert_eq!(done.is_ok(), opened, "{done:?}");
+        assert!(done.map_or_else(|e| e, |(_, w)| w.unwrap()).contains("GitHub is down"));
+        assert_eq!(kept(), sha, "only the ones from before");
+        std::fs::remove_file(file).unwrap();
+    }
 
     // One that is gone is no reason to lose the pull request.
     let (r, _, warning) = open(&|_| vec!["../../config".into()]).await;

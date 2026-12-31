@@ -476,6 +476,11 @@ pub async fn push_pictures(repo: &Path, pictures: &[Vec<u8>]) -> Result<String, 
     Ok(sha)
 }
 
+/// Take back what nothing shows, if the server lets us.
+pub async fn drop_pictures(repo: &Path, sha: &str) {
+    let _ = run_env("git", &["push", "--no-verify", "origin", "--delete", &format!("refs/tota/pictures/{sha}")], repo, &[], 60).await;
+}
+
 /// Bring the task's branch and index to the pushed commit, so git in its
 /// worktree shows only what changed since. Files are left as they are.
 pub async fn follow(repo: &Path, worktree: &Path, commit: &str, branch: &str) {
