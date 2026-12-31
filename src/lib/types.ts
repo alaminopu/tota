@@ -1,4 +1,6 @@
 export type Mode = 'code' | 'review' | 'ask';
+/** What a task is to the user. Research is a question underneath. */
+export type Kind = Mode | 'research';
 /** What a task may do: only look, edit after you approve a plan, edit right away, also run its commands without asking, or do everything up to the pull request. */
 export type Access = 'read' | 'plan' | 'edit' | 'free' | 'auto';
 export type Status = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'stopped' | 'error';
@@ -311,7 +313,25 @@ export interface Flow {
   failedAt?: string;
 }
 
+/** A part of the work that a research ended with. */
+export interface Part {
+  id: string;
+  title: string;
+  text: string;
+  doneWhen: string[];
+  flow: 'feature' | 'bug' | 'quick';
+  /** The earlier parts it builds on, by their ids. */
+  needs: string[];
+  /** The task made from it, which may be deleted by now. */
+  run?: string | null;
+}
+
 export interface Run {
+  /** Ends with a design and parts, and never changes files. */
+  research?: boolean;
+  parts?: Part[];
+  /** The part of its parent's work it does. */
+  part?: { id: string; needs: string[] };
   /** The steps it goes through, if it has a workflow. */
   flow?: Flow;
   /** Its place in the project's queue, lowest first, until its turn. */
@@ -699,6 +719,8 @@ export interface StartRequest {
   source?: Source;
   /** The id of the workflow of a Code task, or `usual` for the project's. Unset: none. */
   flow?: string;
+  /** For Ask: end with a design and a split into parts. */
+  research?: boolean;
   /** Makes it a sub-thread of that task. */
   parent?: string;
 }

@@ -4,7 +4,7 @@ import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { agentReady, CLAUDE_CODE, usesClaudeCode } from '../lib/agent';
 import { api } from '../lib/api';
-import { agoShort, fullTime, isActive, money, plural } from '../lib/format';
+import { agoShort, fullTime, isActive, kindOf, money, plural } from '../lib/format';
 import { brief, dayKey, glance, fromKey, greeting, todoCount } from '../lib/desk';
 import { nested, settled } from '../lib/tasks';
 import { useWork, type Work } from '../lib/work';
@@ -32,7 +32,7 @@ export function RunRow({ run, tota, onOpen, onFold, showRepo, showCost, open, de
   return (
     <div className={`run-line ${depth ? `sub depth-${Math.min(depth, 3)}` : ''}`}>
       <button className="run-row" onClick={() => onOpen(run.id)}>
-        <ModeIcon mode={run.mode} />
+        <ModeIcon mode={kindOf(run)} />
         <span className="run-main">
           <span className="run-title">{run.title}</span>
           <Bits className="run-meta">

@@ -1,5 +1,5 @@
 import { prLabel } from './pr';
-import type { Mode, Run, Status } from './types';
+import type { Kind, Run, Status } from './types';
 
 export function timeAgo(ts: number): string {
   const min = Math.floor((Date.now() - ts) / 60_000);
@@ -25,7 +25,8 @@ export const money = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : `$${n.toFixe
 export const listed = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-export const modeName: Record<Mode, string> = { code: 'Code', review: 'Review', ask: 'Ask' };
+export const modeName: Record<Kind, string> = { code: 'Code', review: 'Review', ask: 'Ask', research: 'Research' };
+export const kindOf = (r: Pick<Run, 'mode' | 'research'>): Kind => (r.research ? 'research' : r.mode);
 
 export const isActive = (s: Status) => s === 'queued' || s === 'running' || s === 'waiting';
 /** Decisions count until they are made. A failure is only news, so it counts until it is seen. */

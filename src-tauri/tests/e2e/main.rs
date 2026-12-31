@@ -13,6 +13,7 @@ mod jira;
 mod own;
 mod pages;
 mod proposals;
+mod research;
 mod sentry;
 mod line;
 mod manage;

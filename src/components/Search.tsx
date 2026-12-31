@@ -4,7 +4,7 @@ import type { Run } from '../lib/types';
 import type { Tota } from '../lib/useTota';
 import { usesClaudeCode } from '../lib/agent';
 import { sortNeeds } from '../lib/desk';
-import { baseName, needsYou } from '../lib/format';
+import { kindOf, baseName, needsYou } from '../lib/format';
 import { search, SETTINGS, type Found } from '../lib/search';
 import { PLANS } from './AgentTab';
 import { ROWS } from './Automation';
@@ -40,7 +40,7 @@ function entries(tota: Tota, goes: Goes): Entry[] {
   const task = (r: Run, group: Found['group'], first: boolean): Entry => ({
     id: `task:${r.id}`, group, title: r.title, sub: baseName(r.workspace), at: r.updatedAt, first,
     words: `${r.source?.label ?? ''} ${r.pr ? `pr #${r.pr.number}` : ''} ${r.branch ?? ''} ${r.archived ? 'archived' : ''}`,
-    icon: <ModeIcon mode={r.mode} bare />, end: <StatusTag run={r} />, go: () => goes.task(r.id),
+    icon: <ModeIcon mode={kindOf(r)} bare />, end: <StatusTag run={r} />, go: () => goes.task(r.id),
   });
   const rest = tota.runs.filter((r) => !needs.includes(r)).sort((a, b) => b.updatedAt - a.updatedAt);
   let recent = 0;

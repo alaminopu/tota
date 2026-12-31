@@ -1,10 +1,12 @@
 /** A stand-in for the engine: plays a believable task, so every button in the browser demo does something. */
 import { emit } from '@tauri-apps/api/event';
 import { queueOf } from '../lib/queue';
+import { taskOf } from '../lib/parts';
 import type { Boot, Changes, Desk, Integration, Message, Routine, Run, StartRequest } from '../lib/types';
 import { PLAN_TITLE } from '../lib/plan';
 import { briefFor } from './brief';
 import { wait } from './pace';
+import { PARTS } from './research';
 
 const PLAN = `1. Apply each line's discount in \`total()\`
 2. Round once per line, so cents never drift
@@ -102,6 +104,20 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     show(r, { status: 'done' });
   };
 
+  const research = async (r: Run) => {
+    await wait(700);
+    await tool(r, 'read', 'src/cart/save.ts', 900);
+    await tool(r, 'grep', 'expires', 700);
+    if (!live(r)) return;
+    say(r, { id: `design-${r.id}`, role: 'tool', tool: 'show_page', text: 'Sharing a cart with a link', ok: true });
+    await wait(900);
+    if (!live(r)) return;
+    show(r, { parts: structuredClone(PARTS) });
+    say(r, { role: 'tool', tool: 'submit_parts', text: PARTS.map((p) => p.title).join('\n'), ok: true });
+    say(r, { role: 'assistant', text: 'This demo has no real agent behind it, so here is a sample: a design on a page, and the work in parts. Nothing starts until you choose.' });
+    show(r, { status: 'done' });
+  };
+
   const pictures: string[] = [];
   const PROMPT = '\x1b[32m➜\x1b[0m  \x1b[36mstorefront\x1b[0m ';
   const terms: Record<string, { key: number; text: string; n: number; line: string }> = {};
@@ -113,29 +129,41 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
     waiting.get(r.id)?.();
     waiting.delete(r.id);
   };
+  /** Why a part can't start yet. The same as `blocked` in research.rs. */
+  const blocked = (r: Run) => {
+    for (const need of r.part?.needs ?? []) {
+      const x = boot.runs.find((o) => o.parent === r.parent && o.part?.id === need);
+      const bad = !x ? 'What it needs was deleted' : x.outcome === 'discarded' ? `“${x.title}” was discarded` : x.status === 'error' ? `“${x.title}” failed` : x.status === 'stopped' ? `“${x.title}” was stopped` : '';
+      if (bad) return `${bad}, so this does not start by itself`;
+      if (x!.status !== 'done') return x!.status === 'review' ? `Waits for your decision on “${x!.title}”` : `Waits until “${x!.title}” is done`;
+    }
+    return '';
+  };
   /** The first of each queue starts, or says what it waits for. */
   const queueNews = () => {
     for (const w of new Set(boot.runs.map((r) => r.workspace))) {
       const busy = boot.runs.find((r) => r.workspace === w && r.status === 'running');
-      const [first, ...others] = queueOf(boot.runs, w);
+      const lined = queueOf(boot.runs, w);
+      for (const r of lined) if (blocked(r) && r.lineWhy !== blocked(r)) show(r, { lineWhy: blocked(r) });
+      const [first, ...others] = lined.filter((r) => !blocked(r));
       if (!first) continue;
       others.forEach((r) => r.lineWhy && show(r, { lineWhy: '' }));
       if (busy || boot.paused) show(first, { lineWhy: busy ? `Starts after “${busy.title}”` : 'Tota is paused. Resume it first.' });
       else begin(first);
     }
   };
-  const start = (req: StartRequest, play?: (r: Run) => Promise<void>) => {
+  const start = (req: StartRequest & Pick<Run, 'part'>, play?: (r: Run) => Promise<void>) => {
     const now = Date.now();
     const edits = req.canEdit ?? req.mode === 'code';
     const r: Run = {
       id: newId(), title: req.title ?? req.prompt.split('\n')[0].slice(0, 80), mode: req.mode, allowEdits: edits, autopilot: !!req.autopilot, workspace: req.workspace, status: 'running', createdAt: now, updatedAt: now,
       untrusted: false, costUsd: 0.02, steps: 0, filesChanged: 0, additions: 0, deletions: 0, gates: [], messages: [], baseBranch: 'main', branch: edits ? 'tota/cart-discounts' : undefined,
-      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, parent: req.parent, setsUp: play === setUp,
+      model: 'anthropic/claude-sonnet', source: req.source, worktree: edits ? '/w' : undefined, parent: req.parent, research: req.research, part: req.part, setsUp: play === setUp,
     };
     boot.runs.unshift(r);
     say(r, { role: 'user', text: req.prompt, pictures: keep(req.pictures) });
     show(r);
-    const go = play ?? (edits ? code : read);
+    const go = play ?? (req.research ? research : edits ? code : read);
     if (req.queue) {
       waiting.set(r.id, () => void go(r));
       show(r, { status: 'queued', line: Math.max(0, ...boot.runs.map((x) => x.line ?? 0)) + 1 });
@@ -314,6 +342,16 @@ export function simulate({ boot, transcript, changes, integrations, desk }: { bo
       show(r, { status: 'running', gates: [] });
       void wait(3000).then(() => live(r) && show(r, { status: 'done' }));
     },
+    start_parts: async ({ id, parts }) => {
+      await wait(300);
+      const r = find(id);
+      for (const p of r.parts!.filter((x) => parts.includes(x.id) && !taskOf(boot.runs, id, x))) {
+        const made = start({ prompt: p.text, title: p.title, mode: 'code', workspace: r.workspace, parent: id, queue: true, part: { id: p.id, needs: p.needs } });
+        show(r, { parts: r.parts!.map((x) => (x.id === p.id ? { ...x, run: made.id } : x)) });
+      }
+    },
+    save_part: ({ id, part }) => show(find(id), { parts: find(id).parts!.map((p) => (p.id === part.id ? part : p)) }),
+    remove_part: ({ id, part }) => show(find(id), { parts: find(id).parts!.filter((p) => p.id !== part).map((p) => ({ ...p, needs: p.needs.filter((n) => n !== part) })) }),
     change_queue: ({ op, ids }) => {
       const r = find(ids[0]);
       if (op === 'order') queueOf(boot.runs, r.workspace).map((x) => x.line).forEach((line, i) => show(find(ids[i]), { line }));

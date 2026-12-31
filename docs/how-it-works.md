@@ -5,7 +5,7 @@
 3. It asks you when it has a plan to approve, a question, a risky command or an edit to a sensitive file.
 4. You read the diff and the checks that ran, then **apply** it to your working tree, **open a pull request**, ask for changes, or discard it.
 
-**Workflows:** a new Code task goes through steps, which you see at the top of it. You choose what a task is in one list: **Feature**, **Bug fix**, your own workflows, **Quick change** (one agent, no review), **Review** or **Ask**.
+**Workflows:** a new Code task goes through steps, which you see at the top of it. You choose what a task is in one list: **Feature**, **Bug fix**, your own workflows, **Quick change** (one agent, no review), **Review**, **Ask** or **Research**.
 
 - **Done when:** before it changes a file, the agent writes down what has to be true in the end. With **Plan first** you approve that list, otherwise it goes on right away. For a bug, it first runs a test that fails because of it. That has to come before the fix, or Tota doesn't accept it. If no test can show the bug, it has to say why.
 - **Test:** Tota runs the project's check command itself where the macOS sandbox holds it. Elsewhere, and in tasks that ask you before each command, Tota wants to have seen the agent run it successfully after its last edit. If no check command is known, the step is skipped and says so.
@@ -24,6 +24,16 @@ Each project has a usual workflow, in its settings. New tasks start with it, and
 **Your day:** on Today, **Plan my day** has an agent look at the last day you worked, your calendar and everything that waits for you, and put it in order with a reason for each. Things are ticked off as you get them done. What it keeps of that last day is in a card above the plan, see [The last day you worked](#the-last-day-you-worked). You can also ask any read-only task "What should I work on?", or have a routine make the plan before you start. Ask it to start some of the work, and it shows you what it would hand to Tota first. Choose **Plan and start** next to the button to skip that question: Tota then also starts up to five things in the plan. A plan that is on its way, and a routine that plans your day, can be switched too. How far each piece of work goes by itself still follows **Settings → Automation**.
 
 **Pages:** ask for an explanation, an overview or a comparison, and the agent can make a page with diagrams. It opens in the task's **Page** tab, and you can ask for changes to it like to anything else. On a pull request, **Explain** starts a task that makes one, to understand a change before you review it. Diagrams also show in answers and pull request descriptions that have Mermaid in them.
+
+**Research:** choose it when the work starts with finding out: a feature, a security question, a choice between two ways to build something. The agent looks into the code and your connected services, compares at least two ways where there is a real choice, and says which one it recommends and what is still open. It writes that down as a page. It never changes files, also not later on.
+
+It ends with the work split into up to 12 parts, in the task's **Parts** tab. Each says what to do, when it is done, its workflow (Feature, Bug fix or Quick change) and which earlier parts it needs. Untick, edit or remove what you don't want, then start the rest with one click. Nothing starts before that.
+
+- Each part becomes a sub-thread in the project's queue, with the access that new Code tasks have there. The list then shows whether it waits, works, needs you or is done, and a click opens it. A part never gets a second task, unless you deleted the first one.
+- A part waits until the ones it needs are done: applied, with a pull request, or finished without changes. While one of them waits for your decision, the rest of the queue goes on.
+- If an earlier part failed or was stopped, discarded or deleted, what needs it does not start by itself, and the list says why. Try the earlier one again, take it off the list, or open the part and choose **Start now**.
+- What you applied but did not commit is in the copy of the parts that need it, with your other uncommitted changes. If the earlier part has a pull request that is not merged, the agent is told which commit to build on.
+- Ask for changes to the design or the parts in the same task. A new list replaces the parts that have not started, also what you edited in them.
 
 **Pictures:** paste or drop a screenshot into the message box, or choose one with the picture button, up to 8 at a time. It goes to the model you use, and Tota says so if that model can't see pictures. Large ones are made smaller first. They are kept with the task and deleted with it.
 
@@ -47,7 +57,7 @@ If the changes differ from the ones you reviewed, applying and publishing are re
 
 You can run tasks in several projects at once. The sidebar lists your projects and what is waiting in each.
 
-Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. **Don't ask** still asks about what leaves its copy, such as deleting or moving a branch, because the copy shares its branches with your project. A task that edits always works in its own copy.
+Every task has an access level, next to its type: **Read only**, **Plan first** (you approve a plan before it edits), **Edit**, **Don't ask** (edits and runs its commands without asking) or **Autopilot**. Code starts on Edit, Review and Ask on Read only, and a finished read-only task can be switched in your next reply. Research always only reads. A task that edits can go between the last three at any time, also while it works: what it waits for is answered too. **Don't ask** still asks about what leaves its copy, such as deleting or moving a branch, because the copy shares its branches with your project. A task that edits always works in its own copy.
 
 ## Projects
 
@@ -71,7 +81,7 @@ If the change shows on a page, the task looks at it in a browser and fixes what 
 
 Removing a project takes it off the list, turns off its routines and stops automatic work there. The folder and its tasks stay. New work from its Linear teams, Jira and Sentry projects and Slack channels waits on Today until you choose another project for it.
 
-**The queue:** the button next to Send (Option-Enter, or Alt-Enter) adds a new task to its project's queue instead of starting it. Queued tasks run one after the other, each when nothing else runs in that project. **Up next** on Today and on the project's page shows them: drag them into another order, start one now, or remove it. A task that waits for you doesn't hold up the rest. The queue is kept when you pause, quit, or reach the spending limit, and goes on afterwards. If two in a row fail, it waits until you have looked at them. Every task starts from your last commit, so one doesn't see what the one before it changed until you apply that and commit it.
+**The queue:** the button next to Send (Option-Enter, or Alt-Enter) adds a new task to its project's queue instead of starting it. Queued tasks run one after the other, each when nothing else runs in that project. **Up next** on Today and on the project's page shows them: drag them into another order, start one now, or remove it. A task that waits for you doesn't hold up the rest. The queue is kept when you pause, quit, or reach the spending limit, and goes on afterwards. If two in a row fail, it waits until you have looked at them. Every task starts from your last commit, so one doesn't see what the one before it changed until you apply that and commit it. Parts of a research that need each other are the exception, see above.
 
 **Routines** start tasks on a schedule or when something new arrives, while Tota runs. They push only when you turn on Autopilot for them, and never post. Each one shows its last runs as dots: green worked, amber needs you, red failed. Click them for the list, where a click opens the task. What kept it from starting is in there too, and a run stays listed when you delete its task.
 

@@ -29,6 +29,10 @@ export const api = {
   getRun: (id: string) => invoke<T.Run>('get_run', { id }),
   /** `now` and `remove` take one task, `order` a project's whole queue. */
   changeQueue: (op: 'now' | 'remove' | 'order', ids: string[]) => invoke<void>('change_queue', { op, ids }),
+  /** Starts these parts of a research in the project's queue. */
+  startParts: (id: string, parts: string[]) => invoke<void>('start_parts', { id, parts }),
+  savePart: (id: string, part: T.Part) => invoke<void>('save_part', { id, part }),
+  removePart: (id: string, part: string) => invoke<void>('remove_part', { id, part }),
   /** Goes on without waiting for the tests or the review. */
   skipStep: (id: string) => invoke<void>('skip_step', { id }),
   start: (req: T.StartRequest) => invoke<T.Run>('start_run', { req }),

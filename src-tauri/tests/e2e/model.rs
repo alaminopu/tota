@@ -7,6 +7,7 @@ use stateright::{Checker, Model, Property};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use tota_lib::line;
+use tota_lib::store::PartOf;
 
 /// A task, as far as this goes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -62,6 +63,8 @@ struct Tota {
     /// The project of each task.
     projects: Vec<u8>,
     max: usize,
+    /// The second of the two is a part that needs the first. See `research`.
+    needs: Option<(usize, usize)>,
 }
 
 static BLANK: LazyLock<Run> = LazyLock::new(|| {
@@ -73,11 +76,20 @@ fn name(i: usize) -> String {
 }
 
 impl Tota {
+    fn part(&self, i: usize) -> PartOf {
+        PartOf { id: name(i), needs: self.needs.iter().filter(|(_, needy)| *needy == i).map(|(first, _)| name(*first)).collect() }
+    }
+
+    /// It is in the queue, and what it needs did not end well, or not yet.
+    fn held(&self, s: &State, i: usize) -> bool {
+        self.needs.is_some_and(|(first, needy)| needy == i && s.tasks[first].status != Some(Status::Done))
+    }
+
     /// The same tasks as the engine has them.
     fn runs(&self, s: &State) -> HashMap<String, Run> {
         let all = s.tasks.iter().enumerate();
         all.filter_map(|(i, t)| {
-            let run = Run { id: name(i), workspace: self.projects[i].to_string(), status: t.status?, line: t.line, line_at: t.went, seen: t.seen, ..BLANK.clone() };
+            let run = Run { id: name(i), workspace: self.projects[i].to_string(), status: t.status?, line: t.line, line_at: t.went, seen: t.seen, part: Some(self.part(i)), ..BLANK.clone() };
             Some((name(i), run))
         })
         .collect()
@@ -125,11 +137,14 @@ impl Tota {
                 (s.tasks[i].status, s.tasks[i].line, s.tasks[i].went) = (Some(r.status), r.line, r.line_at);
                 // What the user counts on, said without the code that decides.
                 if lined(&last.tasks[i]) {
-                    let others = || last.tasks.iter().enumerate().filter(|(j, _)| *j != i && self.projects[*j] == self.projects[i]).map(|(_, t)| t);
-                    if others().any(|t| t.status == Some(Status::Running) || (t.status == Some(Status::Queued) && t.line.is_none())) {
+                    let others = || last.tasks.iter().enumerate().filter(|(j, _)| *j != i && self.projects[*j] == self.projects[i]);
+                    if self.held(last, i) {
+                        s.wrong = Some("a part started before what it needs was done");
+                    }
+                    if others().any(|(_, t)| t.status == Some(Status::Running) || (t.status == Some(Status::Queued) && t.line.is_none())) {
                         s.wrong = Some("a queued task started next to another one");
                     }
-                    if others().any(|t| lined(t) && t.line < last.tasks[i].line) {
+                    if others().any(|(j, t)| lined(t) && t.line < last.tasks[i].line && !self.held(last, j)) {
                         s.wrong = Some("a queued task started before its turn");
                     }
                 }
@@ -245,7 +260,7 @@ impl Tota {
             let mut went: Vec<&Task> = of(*p).filter(|t| t.went.is_some() && !(t.status == Some(Status::Queued) && t.line.is_some())).collect();
             went.sort_by_key(|t| std::cmp::Reverse(t.went));
             let failing = went.len() > 1 && went[..2].iter().all(|t| t.status == Some(Status::Error) && !t.seen);
-            let mut queue = runs.values().filter(|r| r.lined() && r.workspace == p.to_string()).peekable();
+            let mut queue = runs.values().filter(|r| r.lined() && r.workspace == p.to_string() && !(0..s.tasks.len()).any(|i| r.id == name(i) && self.held(s, i))).peekable();
             busy || failing || queue.peek().is_none() || queue.any(|r| line::claim(&mut runs.clone(), &r.id, false, self.max, 9))
         })
     }
@@ -281,20 +296,25 @@ impl Model for Tota {
     }
 }
 
-fn check(projects: &[u8], max: usize) {
-    let done = Tota { projects: projects.to_vec(), max }.checker().threads(4).spawn_bfs().join();
+fn check(projects: &[u8], max: usize, needs: Option<(usize, usize)>) {
+    let done = Tota { projects: projects.to_vec(), max, needs }.checker().threads(4).spawn_bfs().join();
     println!("{projects:?}, {max} at once: {} states", done.unique_state_count());
     done.assert_properties();
 }
 
 #[test]
 fn one_project_in_every_order() {
-    check(&[0, 0, 0], 2);
+    check(&[0, 0, 0], 2, None);
+}
+
+#[test]
+fn a_part_that_needs_another_in_every_order() {
+    check(&[0, 0, 0], 2, Some((0, 1)));
 }
 
 #[test]
 fn two_projects_that_share_a_slot_in_every_order() {
-    check(&[0, 0, 1], 1);
+    check(&[0, 0, 1], 1, None);
 }
 
 // ---- the real engine ---------------------------------------------------------
@@ -365,9 +385,9 @@ impl Tota {
 }
 
 /// Goes through steps that a user could take, in the model and in the engine, and compares the two after each.
-async fn replay(seed: u64, projects: &[u8], max: usize, steps: usize) {
+async fn replay(seed: u64, projects: &[u8], max: usize, needs: Option<(usize, usize)>, steps: usize) {
     let Some(mut t) = setup(&format!("model-{seed}-0")) else { return };
-    let m = Tota { projects: projects.to_vec(), max };
+    let m = Tota { projects: projects.to_vec(), max, needs };
     let mut cfg = t.engine.config();
     cfg.max_concurrent = max;
     t.engine.save_config(cfg).unwrap();
@@ -408,7 +428,7 @@ async fn replay(seed: u64, projects: &[u8], max: usize, steps: usize) {
             Act::Start(i) if ids[i].is_some() => e.send(&id(i), &format!("HELD {}", name(i))).unwrap(),
             Act::Start(i) | Act::Queue(i) => {
                 let there = if projects[i] == 0 { &t.repo } else { &elsewhere }.display().to_string();
-                ids[i] = Some(t.start_with(&format!("HELD {}", name(i)), "ask", |r| (r.queue, r.workspace) = (matches!(act, Act::Queue(_)), there)).await);
+                ids[i] = Some(t.start_with(&format!("HELD {}", name(i)), "ask", |r| (r.queue, r.workspace, r.part) = (matches!(act, Act::Queue(_)), there, Some(m.part(i)))).await);
             }
             Act::Finish(i, Status::Error) => next(i, json!({ "error": "bad key" })),
             Act::Finish(i, _) => next(i, say("Done.")),
@@ -485,5 +505,5 @@ fn copy(from: &Path, to: &Path) {
 async fn the_engine_does_what_the_model_says() {
     // Other steps with other numbers: `TOTA_SEED=40 cargo test --test e2e the_engine_does`.
     let n = std::env::var("TOTA_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
-    tokio::join!(replay(n, &[0; 5], 2, 20), replay(n + 1, &[0, 0, 1, 0, 1], 1, 20), replay(n + 2, &[0, 1, 0, 0, 1], 2, 20));
+    tokio::join!(replay(n, &[0; 5], 2, Some((1, 2)), 20), replay(n + 1, &[0, 0, 1, 0, 1], 1, None, 20), replay(n + 2, &[0, 1, 0, 0, 1], 2, None, 20));
 }

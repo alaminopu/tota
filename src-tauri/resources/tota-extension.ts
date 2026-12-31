@@ -44,6 +44,8 @@ interface Policy {
 	day: boolean;
 	/** The steps this task goes through, if it has a workflow. */
 	flow: { bug: boolean; /** What has to be true in the end is agreed. */ listed: boolean; /** This agent checks what another one made. */ reviewing: boolean } | null;
+	/** It ends with a design and the work split into parts. */
+	research: boolean;
 	/** There are review comments to answer. */
 	care: boolean;
 	/** Where pictures of the running app are kept for the user. */
@@ -361,7 +363,7 @@ export default function (pi: any) {
 
 	pi.on("tool_call", async (event: any, ctx: any) => {
 		const { toolName, input } = event;
-		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "answer_comments", "propose", "save_project_notes", "open_pull_request"].includes(toolName)) return undefined;
+		if (["ask_user", "submit_plan", "submit_evidence", "submit_review", "submit_parts", "answer_comments", "propose", "save_project_notes", "open_pull_request"].includes(toolName)) return undefined;
 
 		steps++;
 		if (steps > limit) {
@@ -639,6 +641,28 @@ A good page starts with the answer in one or two sentences, then the one diagram
 				fs.writeFileSync(path.join(policy.shots, `${id.replace(/[^\w-]/g, "_").slice(0, 120)}.html`), html, { mode: 0o600 });
 				return text("The user sees the page. Don't repeat it in your answer.");
 			},
+		});
+	}
+
+	if (policy.research) {
+		pi.registerTool({
+			name: "submit_parts",
+			label: "Hand in the parts",
+			description:
+				"Hand in the work as a list of 1 to 12 parts, once the page with the design is there. The user picks which to start, and each becomes a task of its own. They run one after the other, and a part waits until those it needs are done. This starts nothing. Calling it again replaces the parts that have not started.",
+			parameters: Type.Object({
+				parts: Type.Array(
+					Type.Object({
+						title: Type.String({ description: "A few words that say what changes, at most 90 characters" }),
+						text: Type.String({ description: "Markdown: what to do, where in the code, and what was decided. The agent that does it has not seen this conversation or the page, so include all it needs" }),
+						doneWhen: Type.Array(Type.String(), { description: "1 to 8 points, each one sentence about what someone can see or run in the end. Not how it is built" }),
+						workflow: Type.Union(["feature", "bug", "quick"].map((v) => Type.Literal(v)), { description: "feature: planned, tested and reviewed. bug: begins with a test that fails. quick: small and safe, without a review" }),
+						needs: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { description: "The numbers of the earlier parts this one builds on, the first part being 1. Leave it out if it can be done by itself" })),
+					}),
+					{ description: "1 to 12, in the order they are best done. Each can be reviewed by itself and leaves the project working" },
+				),
+			}),
+			execute: (_id: string, p: any, _s: any, _u: any, ctx: any) => handIn(ctx, "parts", p),
 		});
 	}
 

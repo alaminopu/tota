@@ -753,6 +753,31 @@ pub struct Join {
     pub files: Vec<String>,
 }
 
+/// A part of the work that a research ended with. See `research`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Part {
+    pub id: String,
+    pub title: String,
+    /// What to do, for an agent that knows nothing else.
+    pub text: String,
+    pub done_when: Vec<String>,
+    /// feature | bug | quick
+    pub flow: String,
+    /// The earlier parts it builds on, by their ids.
+    pub needs: Vec<String>,
+    /// The task that was made from it. The user may have deleted that since.
+    pub run: Option<String>,
+}
+
+/// Which part of its parent's work a task does, and which others have to be done before.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PartOf {
+    pub id: String,
+    pub needs: Vec<String>,
+}
+
 fn yes() -> bool {
     true
 }
@@ -907,6 +932,14 @@ pub struct Run {
     /// The task it was started from. That one may be gone by now.
     #[serde(default)]
     pub parent: Option<String>,
+    /// A question that ends with a design and a split into parts. It never changes files. See `research`.
+    #[serde(default)]
+    pub research: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+    /// The part it was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<PartOf>,
     /// How many tasks are above it, also when those are deleted.
     #[serde(default)]
     pub depth: u8,

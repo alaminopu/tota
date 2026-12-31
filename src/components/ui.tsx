@@ -3,8 +3,8 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Diagram } from './Page';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck, type LucideIcon } from 'lucide-react';
-import type { Mode } from '../lib/types';
+import { Code2, MessageCircleQuestion, MoreHorizontal, SearchCheck, Telescope, type LucideIcon } from 'lucide-react';
+import type { Kind } from '../lib/types';
 import { modeName } from '../lib/format';
 import { looksLikeShell } from '../lib/highlight';
 import { Code } from './Code';
@@ -52,10 +52,10 @@ export const Md = React.memo(function Md({ text }: { text: string }) {
   );
 });
 
-const MODE_ICONS = { code: Code2, review: SearchCheck, ask: MessageCircleQuestion };
+export const MODE_ICONS = { code: Code2, review: SearchCheck, ask: MessageCircleQuestion, research: Telescope };
 
 /** The kind of task, as a small colored tile or a bare icon. */
-export function ModeIcon({ mode, bare }: { mode: Mode; bare?: boolean }) {
+export function ModeIcon({ mode, bare }: { mode: Kind; bare?: boolean }) {
   const Icon = MODE_ICONS[mode];
   return bare ? <Icon size={13} aria-hidden /> : (
     <span className={`tile ${mode}`} role="img" aria-label={modeName[mode]} title={modeName[mode]}>
